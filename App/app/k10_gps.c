@@ -1,11 +1,14 @@
 /* UV-K10 Pro built-in GNSS (CASIC AT6558-class module).
  *
  * Hardware (stock 8.02.16): module power = BK4829 GPIO6, NMEA on USART1
- * (PA9/PA10, shared with the K-port programming cable) at 115200; stock
- * switches USART1 back to 38400 when GPS is off (0x801a93c).
+ * (PA9/PA10, shared with the K-port programming cable). The module talks at
+ * 9600 baud (measured 2026-12-05: at 115200 only 0x00 bytes arrive, so no
+ * sentence was ever parsed). Like stock, 1 s after power-on it gets
+ * "$PCAS03,1,1,1,0,1,1,1,1*03" (no GSV, so 9600 is never full). USART1
+ * goes back to 38400 for the K port when GPS is off.
  *
  * This is a modal status page opened with the K10 beacon key on the main
- * screen: GPS powered and USART1 at 115200 while it is open, RMC/GGA parsed
+ * screen: GPS powered and USART1 at 9600 while it is open, RMC/GGA parsed
  * from the USART1 RX DMA ring, EXIT (or the beacon key again) leaves and
  * restores 38400 so the K-port programming protocol works again.
  * Soft power-off still works here through the SysTick fallback (board.c). */
@@ -150,7 +153,7 @@ static void apply(bool on)
         return;
     gApplied = on;
     K10_GpsPower(on);
-    UART_SetBaudRate(on ? 115200 : 38400);   /* 38400 = K-port programming */
+    UART_SetBaudRate(on ? 9600 : 38400);     /* GPS 9600 / K-port programming 38400 */
     gRd = (uint8_t)(sizeof(UART_DMA_Buffer) - LL_DMA_GetDataLength(DMA1, GPS_DMA_CHANNEL));
     if (on) {
         memset(&gGps, 0, sizeof(gGps));
@@ -169,6 +172,12 @@ void K10_GPS_SetEnabled(bool on)
 {
     gSetting_k10_gps = on;
     apply(on);
+}
+
+/* GPS on and NMEA coming (status bar "G") */
+bool K10_GPS_Active(void)
+{
+    return gApplied && gGps.sentences != 0;
 }
 
 bool K10_GPS_HasFix(void)
@@ -243,16 +252,25 @@ bool K10_GPS_Epoch(uint32_t *t)
 
 void K10_GPS_Service10ms(void)
 {
+    static uint8_t boot;
+    const bool was = gApplied;
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     apply(gSetting_k10_gps && !gWakeUp);      /* follows the menu / side-key setting, off in deep sleep */
 #else
     apply(gSetting_k10_gps);      /* follows the menu / side-key setting */
 #endif
-    if (gApplied)
+    if (gApplied && !was)
+        boot = 100;                           /* send the stock sentence setup in 1 s */
+    if (gApplied) {
+        if (boot && --boot == 0) {
+            static const char pcas[] = "$PCAS03,1,1,1,0,1,1,1,1*03\r\n";
+            UART_Send(pcas, sizeof(pcas) - 1);
+        }
         drain();
-    {   /* status-bar "G" icon: redraw when the setting or the fix changes */
+    }
+    {   /* status-bar "G" icon: redraw when NMEA starts or the fix changes */
         static uint8_t shown = 0xFF;
-        const uint8_t now = (uint8_t)(gSetting_k10_gps | (K10_GPS_HasFix() << 1));
+        const uint8_t now = (uint8_t)(K10_GPS_Active() | (K10_GPS_HasFix() << 1));
         if (now != shown) { shown = now; gUpdateStatus = true; }
     }
 }

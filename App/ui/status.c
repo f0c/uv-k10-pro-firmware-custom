@@ -80,13 +80,10 @@ static __attribute__((always_inline)) inline void UI_DrawStatusBattery(uint8_t *
     UI_DrawBattery(line + x, gBatteryDisplayLevel, gLowBatteryBlink);
 
 #ifdef ENABLE_K10
-    /* stock K10: voltage with one decimal ("7.5"), no percentage */
-    if (gSetting_battery_text != 0) {
-        const uint16_t voltage = MIN(gBatteryVoltageAverage + 5u, 999);
-        sprintf(str, "%u.%u", voltage / 100, (voltage % 100) / 10);
-    } else
-#endif
+    if (true) {     /* as K1 APRS r84: always the voltage, never the percentage */
+#else
     if (gSetting_battery_text == 1) {
+#endif
         const uint16_t voltage = MIN(gBatteryVoltageAverage, 999);
         sprintf(str, "%u.%02u", voltage / 100, voltage % 100);
     } else if (gSetting_battery_text == 2) {
@@ -316,11 +313,7 @@ void UI_DisplayStatus()
         FW_ASSETS_COPY(line + x, gFontVox);
         x1 = x + sizeof(gFontVox) + 1u;
     }
-#ifdef ENABLE_K10
-    x += sizeof(gFontVox) + 4u;   /* K10: BT + G need the room before F / voltage */
-#else
     x += sizeof(gFontVox) + 5u;
-#endif
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
@@ -333,45 +326,10 @@ void UI_DisplayStatus()
         FW_ASSETS_Read(src, line + x, sizeof(gFontPttClassic));
         x1 = x + sizeof(gFontPttClassic) + 1u;
     }
-#ifdef ENABLE_K10
-    x += sizeof(gFontPttClassic) + 4u;
-#else
     x += sizeof(gFontPttClassic) + 5u;
 #endif
-#endif
 
-#ifdef ENABLE_K10
-    // K10 BLE module powered: bluetooth rune, white background; inverted
-    // (white on black) while a phone is connected (as K1 APRS r87)
-    if (gSetting_k10_ble) {
-        static const uint8_t bt[] = { 0x14, 0x08, 0x7F, 0x2A, 0x14 };
-        memcpy(line + x, bt, sizeof(bt));
-        if (K10_BLE_Linked())
-            for (uint8_t i = 0; i < 7; i++)
-                line[x - 1 + i] ^= 0x7F;
-        x1 = x + sizeof(bt) + 1u;
-    }
-    x += 5u + 2u;
-
-    // K10 GPS on: "G"; inverted (white on black) once it has a fix
-    if (gSetting_k10_gps) {
-        static const uint8_t g[] = { 0x3E, 0x41, 0x49, 0x49, 0x3A };
-        memcpy(line + x, g, sizeof(g));
-        if (K10_GPS_HasFix())
-            for (uint8_t i = 0; i < 7; i++)
-                line[x - 1 + i] ^= 0x7F;
-        x1 = x + sizeof(g) + 1u;
-    }
-    x += 5u + 2u;
-#endif
-
-#ifdef ENABLE_K10
-    /* VOX 51, PTT 67, BT 67-71, G 74-78 (fix box 73-79): F / lock / mute (up to
-     * 12 px) then fits in 81-92, before the voltage text at 93 */
-    x = MAX(x1, 67u);
-#else
     x = MAX(x1, 69u);
-#endif
 
     const void *src = NULL;   // Pointer to the font/bitmap to copy
     size_t size = 0;          // Size of the font/bitmap
@@ -413,10 +371,40 @@ void UI_DisplayStatus()
     }
     #endif
 
+#ifdef ENABLE_K10
+    /* as K1 APRS r84: right to left = battery, voltage, F (lock / mute /
+     * backlight share it, against the voltage), G, bluetooth. G = GPS on
+     * (NMEA coming), boxed white on black once it has a fix, nothing when
+     * GPS is off. Bluetooth = module on, boxed while a phone is connected.
+     * 9 px rounded box. */
+    {
+        static const uint8_t gG[5]  = { 0x1C, 0x22, 0x2A, 0x2A, 0x18 };
+        static const uint8_t gBt[5] = { 0x14, 0x08, 0x3E, 0x2A, 0x14 };
+        x = LCD_WIDTH - sizeof(BITMAP_BatteryLevel1) - FONT_SMALL_PITCH * 4u - 1u;
+        if (src) {
+            x -= size;
+            FW_ASSETS_Read(src, line + x, size);
+        } else {
+            x -= sizeof(gFontF);
+        }
+        for (uint8_t k = 0; k < 2; k++) {
+            const uint8_t *g  = k ? gBt : gG;
+            const uint8_t  st = k ? (!gSetting_k10_ble ? 0u : K10_BLE_Linked() ? 2u : 1u)
+                                  : (K10_GPS_HasFix() ? 2u : K10_GPS_Active() ? 1u : 0u);
+            x -= 10u;
+            if (st)
+                for (uint8_t i = 0; i < 9; i++) {
+                    const uint8_t c = (i >= 2 && i <= 6) ? g[i - 2] : 0u;
+                    line[x + i] = (st == 2) ? (uint8_t)(((i == 0 || i == 8) ? 0x3Eu : 0x7Fu) ^ c) : c;
+                }
+        }
+    }
+#else
     // Perform the memcpy if a source was selected
     if (src) {
         FW_ASSETS_Read(src, line + x + 1, size);
     }
+#endif
 
     UI_DrawStatusBattery(line, str);
 
