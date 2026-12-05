@@ -170,10 +170,13 @@ int32_t TX_freq_check(const uint32_t Frequency)
     {
         case F_LOCK_DEF:
 #ifdef ENABLE_K10
-            /* UV-K10 Pro factory calibration natively covers all 7 bands (0..6) */
-            for (uint32_t i = 0; i < ARRAY_SIZE(frequencyBandTable); i++)
-                if (Frequency >= frequencyBandTable[i].lower && Frequency < frequencyBandTable[i].upper)
-                    return 0;
+            /* UV-K10 Pro default: the 2 m and 70 cm amateur bands only,
+             * 144-148 and 430-440 MHz (the narrowest common set). Other
+             * ranges are an explicit F Lock choice, at the user's risk. */
+            if (Frequency >= 14400000 && Frequency < 14800000)
+                return 0;
+            if (Frequency >= 43000000 && Frequency < 44000000)
+                return 0;
             break;
 #else
             if (Frequency >= frequencyBandTable[BAND3_137MHz].lower && Frequency < frequencyBandTable[BAND3_137MHz].upper)

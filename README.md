@@ -24,24 +24,32 @@ APRS 等可选功能是外置 flash 里的小程序。
 ## Transmit frequencies / 发射频率限制
 
 > [!CAUTION]
-> With the default F Lock setting (`DEFAULT`, "ALL 7 BANDS") this firmware
-> **does not restrict transmission**: it transmits on any frequency the radio
-> tunes, about 18 MHz to 1.3 GHz. That includes bands where you may not
-> transmit (air band 108-137 MHz, marine, public-safety and other services)
-> and frequencies the K10's transmitter was never designed or calibrated for,
-> where it can radiate spurious signals or damage the power amplifier.
-> The firmware does not know your licence or your local rules: **you alone are
-> responsible for transmitting only where you are licensed.**
+> **You must comply with the radio regulations of your country, and you alone
+> are responsible for how you use this firmware and for every transmission you
+> make.** Transmit only on frequencies, with the power and the modes your
+> licence allows. The authors accept no liability for any use of it.
 >
-> Limit transmission with the hidden **F Lock** menu (hold PTT and side key 1
-> while switching the radio on): `FCC HAM`, `CE HAM`, `GB HAM`,
-> `137-174 / 400-430`, `137-174 / 400-438`, `PMR 446`, `DISABLE ALL`.
+> By default (F Lock `DEFAULT`) this firmware transmits only in
+> **144-148 MHz and 430-440 MHz**, the 2 m and 70 cm amateur bands. These
+> are not allowed everywhere either: check your own licence and band plan.
 >
-> 默认 F Lock 设置（`DEFAULT`，"ALL 7 BANDS"）下，本固件**不限制发射频率**：约 18 MHz 到
-> 1.3 GHz 之间能调到的频率都能发射，包括航空、海事、公共安全等禁止发射的频段，以及 K10
-> 发射电路没有设计和校准的频率（可能产生杂散发射或损坏功放）。固件无法判断你的执照和当地
-> 法规，**只在你获准使用的频率上发射，责任完全由使用者承担。**请在隐藏的 **F Lock** 菜单
-> （按住 PTT 和侧键 1 开机）里限制发射范围，例如 `CE HAM`、`137-174 / 400-438` 或 `DISABLE ALL`。
+> The hidden **F Lock** menu (hold PTT and side key 1 while switching the
+> radio on) can narrow it (`CE HAM` 144-146 / 430-440, `DISABLE ALL`) or widen
+> it (`FCC HAM`, `GB HAM`, `137-174 / 400-430`, `137-174 / 400-438`, `PMR 446`,
+> `UNLOCK ALL`). A wider setting can transmit where you may not (air band,
+> marine, public-safety and other services) and on frequencies the K10's
+> transmitter is not calibrated for, where it can radiate spurious signals or
+> damage the power amplifier. Choosing it is your decision and your
+> responsibility.
+>
+> **使用者必须遵守所在国家或地区的无线电管理法规，并对自己使用本固件的行为和每一次发射承担全部责任。**
+> 只在执照允许的频率、功率和方式下发射，作者不对任何使用后果负责。
+>
+> 默认（F Lock 为 `DEFAULT`）只允许在 **144–148 MHz 和 430–440 MHz**（2 米和 70 厘米业余波段）
+> 发射。这两个波段也不是所有地方都能用，请核对你的执照和当地频率规划。隐藏的 **F Lock** 菜单
+> （按住 PTT 和侧键 1 开机）可以收窄（`CE HAM`、`DISABLE ALL`）或放宽（`FCC HAM`、`UNLOCK ALL`
+> 等）。放宽后可能在航空、海事、公共安全等禁止发射的频率上发射，也可能在 K10 发射电路未校准的
+> 频率上产生杂散或损坏功放，是否放宽由你决定，后果由你负责。
 
 ## Source only / 仅源码
 

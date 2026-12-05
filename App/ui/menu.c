@@ -221,7 +221,7 @@ const char gSubMenu_RESET[][4] FW_ASSET =
 const char gSubMenu_F_LOCK[][25] FW_ASSET =
 {
 #ifdef ENABLE_K10
-    "DEFAULT\nALL 7\nBANDS",
+    "DEFAULT\n144-148\n430-440",
 #else
     "DEFAULT+\n137-174\n400-470",
 #endif
