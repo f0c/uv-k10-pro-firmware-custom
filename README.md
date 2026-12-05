@@ -21,6 +21,33 @@ APRS 等可选功能是外置 flash 里的小程序。
 
 `main` is the UV-K10 Pro port, on top of upstream v7.0 (armel's `main`).
 
+## Transmit frequencies / 发射频率限制
+
+> [!CAUTION]
+> With the default F Lock setting (`DEFAULT`, "ALL 7 BANDS") this firmware
+> **does not restrict transmission**: it transmits on any frequency the radio
+> tunes, about 18 MHz to 1.3 GHz. That includes bands where you may not
+> transmit (air band 108-137 MHz, marine, public-safety and other services)
+> and frequencies the K10's transmitter was never designed or calibrated for,
+> where it can radiate spurious signals or damage the power amplifier.
+> The firmware does not know your licence or your local rules: **you alone are
+> responsible for transmitting only where you are licensed.**
+>
+> Limit transmission with the hidden **F Lock** menu (hold PTT and side key 1
+> while switching the radio on): `FCC HAM`, `CE HAM`, `GB HAM`,
+> `137-174 / 400-430`, `137-174 / 400-438`, `PMR 446`, `DISABLE ALL`.
+>
+> 默认 F Lock 设置（`DEFAULT`，"ALL 7 BANDS"）下，本固件**不限制发射频率**：约 18 MHz 到
+> 1.3 GHz 之间能调到的频率都能发射，包括航空、海事、公共安全等禁止发射的频段，以及 K10
+> 发射电路没有设计和校准的频率（可能产生杂散发射或损坏功放）。固件无法判断你的执照和当地
+> 法规，**只在你获准使用的频率上发射，责任完全由使用者承担。**请在隐藏的 **F Lock** 菜单
+> （按住 PTT 和侧键 1 开机）里限制发射范围，例如 `CE HAM`、`137-174 / 400-438` 或 `DISABLE ALL`。
+
+## Source only / 仅源码
+
+No binary releases are published: build the firmware from source (see below).
+本仓库只提供源码，不发布编译好的固件。
+
 ## UV-K10 Pro specifics
 
 - **Board**: application at 0x08002000 (120 KiB; the K10 bootloader is 8 KiB),
