@@ -29,8 +29,14 @@
 #include "driver/systick.h"
 
 #define PIN_CSN GPIO_MAKE_PIN(GPIOF, LL_GPIO_PIN_9)
+#ifdef ENABLE_K10
+/* K10: BK4829 SCK/SDA on PF5/PF6, CS still PF9 */
+#define PIN_SCL GPIO_MAKE_PIN(GPIOF, LL_GPIO_PIN_5)
+#define PIN_SDA GPIO_MAKE_PIN(GPIOF, LL_GPIO_PIN_6)
+#else
 #define PIN_SCL GPIO_MAKE_PIN(GPIOB, LL_GPIO_PIN_8)
 #define PIN_SDA GPIO_MAKE_PIN(GPIOB, LL_GPIO_PIN_9)
+#endif
 
 static const uint16_t FSK_RogerTable[7] = {0xF1A2, 0x7446, 0x61A4, 0x6544, 0x4E8A, 0xE044, 0xEA84};
 
@@ -195,9 +201,15 @@ void BK4819_Init(void)
     BK4819_WriteRegister(0x4A, 0x5430);
     BK4819_WriteRegister(BK4819_REG_07, 0x61CE);
 
+#ifdef ENABLE_K10
+    /* Stock K10 initialises REG_33 to 0x8000 (BLE/GPS power and LEDs off) */
+    gBK4819_GpioOutState = 0x8000;
+    BK4819_WriteRegister(BK4819_REG_33, 0x8000);
+#else
     gBK4819_GpioOutState = 0x9000;
 
     BK4819_WriteRegister(BK4819_REG_33, 0x9000);
+#endif
     BK4819_WriteRegister(BK4819_REG_3F, 0);
 }
 
@@ -209,9 +221,20 @@ static uint16_t BK4819_ReadU16(void)
     SDA_SetDir(false);
     SHORT_DELAY();
     Value = 0;
+#ifdef ENABLE_K10
+    /* K10: the BK4829 drives SDA high slowly on this board; sampling after
+     * one SHORT_DELAY lost 1-bits (REG_10 0x0318 read back 0x0308 / 0x0118),
+     * which corrupted every read-modify-write and the RSSI. Pull-up + wait. */
+    LL_GPIO_SetPinPull(GPIO_PORT(PIN_SDA), GPIO_PIN_MASK(PIN_SDA), LL_GPIO_PULL_UP);
+#endif
     for (i = 0; i < 16; i++)
     {
         Value <<= 1;
+#ifdef ENABLE_K10
+        SHORT_DELAY();
+        SHORT_DELAY();
+        SHORT_DELAY();
+#endif
         Value |= SDA_ReadInput();
         SCL_Set();
         SHORT_DELAY();
@@ -425,14 +448,30 @@ int8_t BK4819_GetRxGain_dB(void)
     return lnaShortTab[agcGainReg.lnaS] + lnaTab[agcGainReg.lna] + mixerTab[agcGainReg.mixer] + pgaTab[agcGainReg.pga];
 }
 
+#ifdef ENABLE_K10
+int16_t gK10RssiOffset = 160;      /* per band, from the stock calibration (radio.c) */
+#endif
 int16_t BK4819_GetRSSI_dBm(void)
 {
     uint16_t rssi = BK4819_GetRSSI();
+#ifdef ENABLE_K10
+    return (int16_t)((rssi / 2) - gK10RssiOffset);
+#else
     return (rssi / 2) - 160;// - BK4819_GetRxGain_dB();
+#endif
 }
 
 void BK4819_ToggleGpioOut(BK4819_GPIO_PIN_t Pin, bool bSet)
 {
+#ifdef ENABLE_K10
+    /* On the K10 GPIO5/GPIO6 are not LEDs but the BLE and GPS module power
+     * switches (use K10_ModulePower()). The generic RX/TX LED calls drive the
+     * RGB LED instead, as stock does: RX green (PA15), TX red (PB6). */
+    if (Pin == BK4819_GPIO6_PIN2_GREEN || Pin == BK4819_GPIO5_PIN1_RED) {
+        K10_RgbState(Pin == BK4819_GPIO6_PIN2_GREEN ? 1u : 2u, bSet);
+        return;
+    }
+#endif
     if (bSet)
         gBK4819_GpioOutState |=  (0x40u >> Pin);
     else
@@ -441,8 +480,86 @@ void BK4819_ToggleGpioOut(BK4819_GPIO_PIN_t Pin, bool bSet)
     BK4819_WriteRegister(BK4819_REG_33, gBK4819_GpioOutState);
 }
 
+#ifdef ENABLE_K10
+/* The RGB LED is the LCD backlight (stock 0x801a710: it switches together
+ * with the backlight, red on TX, green on RX, the menu colour otherwise).
+ * PA13 is the keypad light. Plain GPIO, no PWM: the DMA PWM flickered and
+ * was audible. */
+static uint8_t k10_rgb_flags;   /* bit0 RX, bit1 TX, bit7 backlight on */
+
+static void k10_rgb_apply(void)
+{
+    bool r = false, g = false, b = false;
+    if (k10_rgb_flags & 0x80u) {
+        if (k10_rgb_flags & 2u)      r = true;
+        else if (k10_rgb_flags & 1u) g = true;
+        else                         r = g = b = true;
+    } else if (k10_rgb_flags & 2u) {
+        r = true;   /* allow red LED pulse in deep sleep / TX when backlight is off */
+    }
+    if (r) LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_6);  else LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_6);
+    if (g) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_15); else LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_15);
+    if (b) LL_GPIO_SetOutputPin(GPIOB, LL_GPIO_PIN_5);  else LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_5);
+    if (k10_rgb_flags & 0x80u) LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_13);
+    else                       LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_13);
+}
+
+void K10_RgbState(uint8_t bit, bool on)
+{
+    if (on) k10_rgb_flags |= bit; else k10_rgb_flags &= (uint8_t)~bit;
+    k10_rgb_apply();
+}
+
+void K10_AudioPathGpio(bool on)
+{
+    const uint16_t bit = 0x40u >> 2;   /* BK4829 GPIO2 */
+    const uint16_t state = on ? (gBK4819_GpioOutState | bit) : (gBK4819_GpioOutState & ~bit);
+    if (state != gBK4819_GpioOutState) {
+        gBK4819_GpioOutState = state;
+        BK4819_WriteRegister(BK4819_REG_33, gBK4819_GpioOutState);
+    }
+}
+
+/* BLE (GPIO5) and GPS (GPIO6) module power, as in stock 0x8018994 / 0x8018f5c */
+void K10_ModulePower(bool ble, bool gps)
+{
+    uint16_t state = gBK4819_GpioOutState & ~((0x40u >> 5) | (0x40u >> 6));
+    if (ble) state |= 0x40u >> 5;
+    if (gps) state |= 0x40u >> 6;
+    gBK4819_GpioOutState = state;
+    BK4819_WriteRegister(BK4819_REG_33, gBK4819_GpioOutState);
+}
+
+void K10_BlePower(bool on)
+{
+    const uint16_t bit = 0x40u >> 5;   /* BK4829 GPIO5 = BLE module power */
+    gBK4819_GpioOutState = on ? (gBK4819_GpioOutState | bit) : (gBK4819_GpioOutState & ~bit);
+    BK4819_WriteRegister(BK4819_REG_33, gBK4819_GpioOutState);
+}
+
+void K10_GpsPower(bool on)
+{
+    const uint16_t bit = 0x40u >> 6;   /* BK4829 GPIO6 = GPS module power */
+    gBK4819_GpioOutState = on ? (gBK4819_GpioOutState | bit) : (gBK4819_GpioOutState & ~bit);
+    BK4819_WriteRegister(BK4819_REG_33, gBK4819_GpioOutState);
+}
+
+/* All BK4829 GPIO outputs low (RX/PA/LNA/audio/BLE/GPS), as stock power-off */
+void K10_AllGpioOff(void)
+{
+    gBK4819_GpioOutState = 0x8000;
+    BK4819_WriteRegister(BK4819_REG_33, gBK4819_GpioOutState);
+}
+#endif
+
 bool BK4819_IsGpioOutSet(BK4819_GPIO_PIN_t Pin)
 {
+#ifdef ENABLE_K10
+    if (Pin == BK4819_GPIO6_PIN2_GREEN)
+        return LL_GPIO_IsOutputPinSet(GPIOA, LL_GPIO_PIN_15);
+    if (Pin == BK4819_GPIO5_PIN1_RED)
+        return LL_GPIO_IsOutputPinSet(GPIOB, LL_GPIO_PIN_6);
+#endif
     return (gBK4819_GpioOutState & (0x40u >> Pin)) != 0;
 }
 

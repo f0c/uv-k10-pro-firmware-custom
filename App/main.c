@@ -20,6 +20,10 @@
 
 #include "audio.h"
 #include "board.h"
+#ifdef ENABLE_K10
+#include "app/k10_clock.h"
+#include "driver/keyboard.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
 #endif
@@ -144,6 +148,9 @@ void Main(void)
     #endif
 
     SETTINGS_LoadCalibration();
+#ifdef ENABLE_K10
+    K10_Clock_Init();
+#endif
 
     RADIO_ConfigureChannel(0, VFO_CONFIGURE_RELOAD);
     RADIO_ConfigureChannel(1, VFO_CONFIGURE_RELOAD);

@@ -25,8 +25,11 @@ void PY25Q16_ReadBuffer(uint32_t Address, void *pBuffer, uint32_t Size);
 void PY25Q16_ReadBufferSafe(uint32_t Address, void *pBuffer, uint32_t Size);
 void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, bool Append);
 void PY25Q16_SectorErase(uint32_t Address);
+#ifdef ENABLE_K10
+void PY25Q16_WriteBufferPhys(uint32_t Address, const void *pBuffer, uint32_t Size);
+#endif
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_FEAT_F4HWN_MULTIBOOT)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_FEAT_F4HWN_MULTIBOOT) || defined(ENABLE_K10)
 /* Raw read by physical address, bypassing the active config-bank mapping. */
 void PY25Q16_ReadBufferPhysical(uint32_t Address, void *pBuffer, uint32_t Size);
 #endif
@@ -45,7 +48,11 @@ void PY25Q16_ReadBufferPhysical(uint32_t Address, void *pBuffer, uint32_t Size);
 #define PY25Q16_SECTOR_SIZE 0x00001000u
 
 /* Device-specific calibration occupies the start of this protected sector. */
+#ifdef ENABLE_K10
+#define PY25Q16_CALIBRATION_SECTOR_BASE 0x00020000u   /* K10: stock calibration, physical */
+#else
 #define PY25Q16_CALIBRATION_SECTOR_BASE 0x00010000u
+#endif
 
 /* Largest raw transfer accepted by one host command. */
 #define PY25Q16_RAW_CHUNK_SIZE 128u

@@ -17,6 +17,8 @@
 #include <string.h>
 
 #include "driver/py25q16.h"
+#ifdef ENABLE_K10
+#endif
 #include "driver/gpio.h"
 #include "py32f071_ll_bus.h"
 #include "py32f071_ll_system.h"
@@ -43,7 +45,10 @@
 #define PAGE_SIZE 0x100
 
 static uint32_t SectorCacheAddr = 0x1000000;
-#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY
+#if defined(ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY) || \
+    (defined(ENABLE_K10) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS))
+/* K10 without multiboot: the sector cache is still placed in .bss.mb_workspace
+ * so overlay apps find their 4 KiB execution window at the pinned VMA. */
 /* The restore-only RAM stub is copied over this cache immediately before it
  * erases internal flash. A reset always follows, so the cache is never needed
  * again after the overlay becomes active. */
@@ -63,7 +68,26 @@ static volatile bool TC_Flag;
  * instruction. */
 #define DMA_BARRIER() __COMPILER_BARRIER()
 
-#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
+#if defined(ENABLE_FEAT_F4HWN_MULTIBOOT) && defined(ENABLE_K10)
+/* UV-K10 Pro with multiboot: logical 0x00000-0x0FFFF is the active config
+ * bank (physical, from MB_BankBase: bank 0 = 0xC0000), 0x10000-0x1FFFF the
+ * shared calibration mirror / logo / log at 0xD0000, >= 0x20000 physical
+ * (the stock data stays untouched). See the K10 map in mb_flash.h. */
+static uint32_t BankBase = 0x000C0000u;
+static bool gNoBankMap;   /* PY25Q16_WriteBufferPhys: stock-protocol writes by physical address */
+
+void PY25Q16_SetBankBase(uint32_t Base)
+{
+    BankBase = Base;
+}
+
+static inline uint32_t BankMap(uint32_t Address)
+{
+    if (gNoBankMap || Address >= 0x20000u)
+        return Address;
+    return Address < PY25Q16_BANK_SHARED_FROM ? Address + BankBase : Address + 0xC0000u;
+}
+#elif defined(ENABLE_FEAT_F4HWN_MULTIBOOT)
 /* Active settings-bank base (see py25q16.h). 0 = bank 0 / historical
  * config region, i.e. an identity mapping. */
 static uint32_t BankBase = 0;
@@ -79,6 +103,22 @@ void PY25Q16_SetBankBase(uint32_t Base)
 static inline uint32_t BankMap(uint32_t Address)
 {
     return (Address < PY25Q16_BANK_SHARED_FROM) ? (Address + BankBase) : Address;
+}
+#elif defined(ENABLE_K10)
+/* UV-K10 Pro: the stock firmware owns 0x000000-0x02FFFF (settings at
+ * 0x0/0x10000-0x1E000, calibration at 0x20000, APRS logs 0x22000-0x2E000),
+ * 0x45000 (logo), 0x50000-0xA5FFF (incl. the Si4732 SSB patch at 0xA0000) and
+ * 0x1FF000. Move the whole F4HWN low map (config 0x0-0xFFFF, calibration /
+ * logo / RX-TX log 0x10000-0x1FFFF) to the free 0xC0000-0xDFFFF window so the
+ * stock data stays untouched and a later return to stock firmware just works.
+ *   0x00000-0x0FFFF -> 0xC0000   config
+ *   0x10000-0x1FFFF -> 0xD0000   calibration mirror (built from 0x20000 on first
+ *                                boot, see SETTINGS_K10_InitCalibration), logo, log
+ * Addresses >= 0x20000 are physical (stock calibration is read there directly). */
+static bool gNoBankMap;   /* PY25Q16_WriteBufferPhys: stock-protocol writes by physical address */
+static inline uint32_t BankMap(uint32_t Address)
+{
+    return (Address < 0x20000u && !gNoBankMap) ? (Address + 0xC0000u) : Address;
 }
 #else
 static inline uint32_t BankMap(uint32_t Address)
@@ -278,6 +318,13 @@ void PY25Q16_Init()
 {
     CS_Release();
     SPI_Init();
+#ifdef ENABLE_K10
+    /* Release from Deep Power-Down (M42/M43 left the flash in it when switched off) */
+    CS_Assert();
+    SPI_WriteByte(0xAB);
+    CS_Release();
+    SYSTICK_DelayUs(10);
+#endif
 }
 
 static void ReadBufferRaw(uint32_t Address, void *pBuffer, uint32_t Size, uint8_t Cmd)
@@ -319,7 +366,7 @@ void PY25Q16_ReadBuffer(uint32_t Address, void *pBuffer, uint32_t Size)
     ReadBufferRaw(BankMap(Address), pBuffer, Size, CMD_READ);
 }
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_FEAT_F4HWN_MULTIBOOT)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_FEAT_F4HWN_MULTIBOOT) || defined(ENABLE_K10)
 // Raw physical read bypassing the active config-bank mapping (BankMap).
 void PY25Q16_ReadBufferPhysical(uint32_t Address, void *pBuffer, uint32_t Size)
 {
@@ -369,6 +416,9 @@ void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, b
     //#ifdef ENABLE_FEAT_F4HWN_DEBUG
     //    gDebug++;
     //#endif
+
+#ifdef ENABLE_K10
+#endif
 
     uint32_t SecIndex = Address / SECTOR_SIZE;
     uint32_t SecAddr = SecIndex * SECTOR_SIZE;
@@ -445,7 +495,19 @@ void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, b
 
     // CRITICAL FIX #3: Ensure all writes complete before function returns
     WaitWIP();
+#ifdef ENABLE_K10
+#endif
 }
+
+#ifdef ENABLE_K10
+/* Read-modify-write by physical address (stock K10 protocol 0x02C5). */
+void PY25Q16_WriteBufferPhys(uint32_t Address, const void *pBuffer, uint32_t Size)
+{
+    gNoBankMap = true;
+    PY25Q16_WriteBuffer(Address, pBuffer, Size, false);
+    gNoBankMap = false;
+}
+#endif
 
 void PY25Q16_SectorErase(uint32_t Address)
 {

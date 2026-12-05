@@ -34,9 +34,19 @@
 #include "driver/crc.h"
 #include "driver/eeprom.h"
 #include "driver/gpio.h"
+#include "driver/system.h"
+#include "radio.h"
 
 #if defined(ENABLE_UART)
 #include "driver/uart.h"
+#ifdef ENABLE_K10
+#include "driver/k10_ble.h"
+#include "app/k10_clock.h"
+#include "app/k10_proto.h"
+#include "app/k10_gps.h"
+#include "driver/si4732.h"
+#include "driver/py25q16.h"
+#endif
 #endif
 
 #if defined(ENABLE_USB)
@@ -209,11 +219,33 @@ typedef union
     static UART_Command_t VCP_Command;
     uint16_t VCP_ReadIndex;   /* also read by overlay apps (app_overlay.c) */
 #endif
+#if defined(ENABLE_K10)
+    static uint32_t BLE_Timestamp;
+    static UART_Command_t BLE_Command;
+    static uint16_t BLE_ReadIndex;
+    /* Two command dialects share every port: our K5 one (XOR + CRC-XMODEM) and
+     * the stock K10 one (8.02.16: plain or XOR, CRC-16/0x8408, IDs 0x02BC..). */
+    enum { K10_DIALECT_K5, K10_DIALECT_PLAIN, K10_DIALECT_XOR };
+    static uint8_t gK10Dialect[3] = { [UART_PORT_BLE] = K10_DIALECT_PLAIN };  /* BLE: stock app first */
+    static bool    gK10Session;                          /* 0x02D7 seen */
+    static bool k10_stock_id(uint16_t id)
+    {
+        return (id >= 0x02BCu && id <= 0x02E1u) || id == 0x05DDu ||
+               id == 0x0514u || id == 0x051Bu || id == 0x051Du ||
+               id == 0x07A0u || id == 0x07A2u ||
+               (id >= 0x07C0u && id <= 0x07E0u);
+    }
+#endif
 
 // static bool     bIsEncrypted = true;
 #define bIsEncrypted true
 
 #ifdef ENABLE_USB
+#if defined(ENABLE_K10)
+static bool gVcpPlain;
+#else
+#define gVcpPlain false
+#endif
 static void SendReply_VCP(void *pReply, uint16_t Size)
 {
     static uint8_t VCP_ReplyBuf[MAX_REPLY_SIZE + sizeof(Header_t) + sizeof(Footer_t)]
@@ -231,7 +263,7 @@ static void SendReply_VCP(void *pReply, uint16_t Size)
     memcpy(pBody, pReply, Size);
     pReply = pBody;
 
-    if (bIsEncrypted)
+    if (bIsEncrypted && !gVcpPlain)
     {
         uint8_t     *pBytes = (uint8_t *)pReply;
         unsigned int i;
@@ -250,7 +282,7 @@ static void SendReply_VCP(void *pReply, uint16_t Size)
     // VCP_Send((uint8_t *)&Header, sizeof(Header));
     // VCP_Send(pReply, Size);
 
-    if (bIsEncrypted)
+    if (bIsEncrypted && !gVcpPlain)
     {
         pFooter[0] = Obfuscation[(Size + 0) % 16] ^ 0xFF;
         pFooter[1] = Obfuscation[(Size + 1) % 16] ^ 0xFF;
@@ -271,9 +303,25 @@ static void SendReply_VCP(void *pReply, uint16_t Size)
 
 static void SendReply(uint32_t Port, void *pReply, uint16_t Size)
 {
+#if defined(ENABLE_K10)
+    if (Port == UART_PORT_BLE)
+    {
+        /* K5-obfuscated body, but a real CRC-0x8408 frame: the module drops
+         * anything else (see K10_BLE_SendFrame) */
+        uint8_t *pBytes = (uint8_t *)pReply;
+        if (gK10Dialect[Port] != K10_DIALECT_PLAIN)
+            for (unsigned int i = 0; i < Size; i++)
+                pBytes[i] ^= Obfuscation[i % 16];
+        K10_BLE_SendFrame(pReply, Size);
+        return;
+    }
+#endif
 #if defined(ENABLE_USB)
     if (Port == UART_PORT_VCP)
     {
+#if defined(ENABLE_K10)
+        gVcpPlain = gK10Dialect[Port] == K10_DIALECT_PLAIN;   /* stock: plain, CRC FF FF */
+#endif
         SendReply_VCP(pReply, Size);
         return;
     }
@@ -357,12 +405,14 @@ void UART_SendAircopy(const uint16_t *data, uint8_t words)
 }
 #endif
 
+static uint16_t gVersionReplyId = 0x0515;   /* 0x02BD for the stock K10 dialect */
 static void SendVersion(uint32_t Port)
 {
     REPLY_0514_t Reply;
 
     Reply.Data.Padding[0] = Reply.Data.Padding[1] = 0;
-    Reply.Header.ID = 0x0515;
+    Reply.Header.ID = gVersionReplyId;
+    gVersionReplyId = 0x0515;
     Reply.Header.Size = sizeof(Reply.Data);
     strncpy(Reply.Data.Version, Version, sizeof(Reply.Data.Version));
     Reply.Data.bHasCustomAesKey = bHasCustomAesKey;
@@ -418,6 +468,15 @@ static void CMD_0514(uint32_t Port, const uint8_t *pBuffer)
         VCP_Timestamp = pCmd->Timestamp;
     }
 #endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        BLE_Timestamp = pCmd->Timestamp;
+    }
+#endif
+#if defined(ENABLE_K10)
+    K10_Clock_FromHost(pCmd->Timestamp);   /* stock writes the RTC from it too */
+#endif
 
 #ifdef ENABLE_FMRADIO_EMBEDDED
     gFmRadioCountdown_500ms = fm_radio_countdown_500ms;
@@ -451,6 +510,12 @@ static void CMD_051B(uint32_t Port, const uint8_t *pBuffer)
     else if (Port == UART_PORT_VCP)
     {
         Timestamp = VCP_Timestamp;
+    }
+#endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        Timestamp = BLE_Timestamp;
     }
 #endif
     else
@@ -517,6 +582,12 @@ static void CMD_051D(uint32_t Port, const uint8_t *pBuffer)
     else if (Port == UART_PORT_VCP)
     {
         Timestamp = VCP_Timestamp;
+    }
+#endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        Timestamp = BLE_Timestamp;
     }
 #endif
     else
@@ -686,6 +757,12 @@ static void CMD_052F(uint32_t Port, const uint8_t *pBuffer)
         VCP_Timestamp = pCmd->Timestamp;
     }
 #endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        BLE_Timestamp = pCmd->Timestamp;
+    }
+#endif
 
     // Backlight left untouched: a serial session is neutral, so the normal BLTime
     // inactivity countdown keeps running from the last keypress (no forced turn-off).
@@ -749,7 +826,7 @@ bool UART_IsCommandAvailable(uint32_t Port)
 #if defined(ENABLE_UART)
     else if (Port == UART_PORT_UART)
     {
-        DmaLength = sizeof(UART_DMA_Buffer) - LL_DMA_GetDataLength(DMA1, DMA_CHANNEL);
+        DmaLength = (uint16_t)((sizeof(UART_DMA_Buffer) - LL_DMA_GetDataLength(DMA1, DMA_CHANNEL)) % sizeof(UART_DMA_Buffer));
         ReadBuf = UART_DMA_Buffer;
         ReadBufSize = sizeof(UART_DMA_Buffer);
         pReadPointer = &gUART_WriteIndex;
@@ -759,11 +836,23 @@ bool UART_IsCommandAvailable(uint32_t Port)
 #if defined(ENABLE_USB)
     else if (Port == UART_PORT_VCP)
     {
-        DmaLength = VCP_RxBufPointer;
+        DmaLength = (uint16_t)(VCP_RxBufPointer % sizeof(VCP_RxBuf));
         ReadBuf = VCP_RxBuf;
         ReadBufSize = sizeof(VCP_RxBuf);
         pReadPointer = &VCP_ReadIndex;
         pUART_Command = &VCP_Command;
+    }
+#endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        if (!K10_BLE_IsEnabled())
+            return false;
+        DmaLength = K10_BLE_RxPos();
+        ReadBuf = BLE_DMA_Buffer;
+        ReadBufSize = sizeof(BLE_DMA_Buffer);
+        pReadPointer = &BLE_ReadIndex;
+        pUART_Command = &BLE_Command;
     }
 #endif
     else
@@ -870,6 +959,16 @@ bool UART_IsCommandAvailable(uint32_t Port)
         bIsEncrypted = true;
     -- */
 
+#if defined(ENABLE_K10)
+    if (Size >= sizeof(Header_t) && k10_stock_id(pUART_Command->Header.ID) &&
+        K10_BLE_Crc8408(pUART_Command->Buffer, Size) ==
+            (pUART_Command->Buffer[Size] | (pUART_Command->Buffer[Size + 1] << 8)))
+    {   /* stock K10 frame, plain */
+        gK10Dialect[Port] = K10_DIALECT_PLAIN;
+        return pUART_Command->Header.Size <= Size - sizeof(Header_t);
+    }
+#endif
+
     if (bIsEncrypted)
     {
         unsigned int i;
@@ -879,12 +978,24 @@ bool UART_IsCommandAvailable(uint32_t Port)
 
     Crc = pUART_Command->Buffer[Size] | (pUART_Command->Buffer[Size + 1] << 8);
 
-    return Size >= sizeof(Header_t) &&
-           pUART_Command->Header.Size <= Size - sizeof(Header_t) &&
-           CRC_Calculate(pUART_Command->Buffer, Size) == Crc;
+    if (Size < sizeof(Header_t) || pUART_Command->Header.Size > Size - sizeof(Header_t))
+        return false;
+#if defined(ENABLE_K10)
+    if (CRC_Calculate(pUART_Command->Buffer, Size) == Crc) {
+        gK10Dialect[Port] = K10_DIALECT_K5;
+        return true;
+    }
+    if (k10_stock_id(pUART_Command->Header.ID) && K10_BLE_Crc8408(pUART_Command->Buffer, Size) == Crc) {
+        gK10Dialect[Port] = K10_DIALECT_XOR;      /* stock after 0x6EAA */
+        return true;
+    }
+    return false;
+#else
+    return CRC_Calculate(pUART_Command->Buffer, Size) == Crc;
+#endif
 }
 
-#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
+#if defined(ENABLE_FEAT_F4HWN_MULTIBOOT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_K10)
 /* Timestamp latched by the device-info handshake (0x0514) for this port. Slot
  * writes/erases require it to match, like the EEPROM write command (CMD_051D). */
 static uint32_t mb_port_timestamp(uint32_t Port)
@@ -897,8 +1008,183 @@ static uint32_t mb_port_timestamp(uint32_t Port)
     if (Port == UART_PORT_VCP)
         return VCP_Timestamp;
 #endif
+#if defined(ENABLE_K10)
+    if (Port == UART_PORT_BLE)
+        return BLE_Timestamp;
+#endif
     (void)Port;
     return 0;
+}
+#endif
+
+#if defined(ENABLE_K10)
+/* ---------------------------------------------------------------------------
+ * Stock UV-K10 Pro command set (8.02.16, dispatcher 0x8003468), so the stock
+ * phone app / PC tool features work on this firmware too. Payload offsets are
+ * from the frame payload start (ID u16, len u16, data...).
+ */
+static uint32_t *k10_ts(uint32_t Port)
+{
+#if defined(ENABLE_UART)
+    if (Port == UART_PORT_UART) return &UART_Timestamp;
+#endif
+#if defined(ENABLE_USB)
+    if (Port == UART_PORT_VCP) return &VCP_Timestamp;
+#endif
+    (void)Port;
+    return &BLE_Timestamp;
+}
+
+static inline uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+static inline uint32_t rd32(const uint8_t *p) { return p[0] | (p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+static void k10_reply(uint32_t Port, uint16_t id, uint8_t *r, uint16_t len)
+{
+    r[0] = (uint8_t)id; r[1] = (uint8_t)(id >> 8);
+    r[2] = (uint8_t)len; r[3] = (uint8_t)(len >> 8);
+    SendReply(Port, r, (uint16_t)(len + 4u));
+}
+
+/* 0x02E1: every decoded APRS frame goes to the connected phone (stock 0x8003644:
+ * u16 length, 2 pad bytes, 128 B of AX.25 without FCS) */
+void UART_K10_ForwardAprs(const uint8_t *f, uint16_t n)
+{
+    if (!K10_BLE_IsEnabled() || !K10_BLE_Linked())
+        return;
+    static uint8_t r[4 + 4 + 128] __attribute__((aligned(4)));
+    if (n > 128) n = 128;
+    memset(r, 0, sizeof(r));
+    r[4] = (uint8_t)n; r[5] = (uint8_t)(n >> 8);
+    memcpy(r + 8, f, n);
+    k10_reply(UART_PORT_BLE, 0x02E1, r, 0x84);
+}
+
+static bool K10_StockCommand(uint32_t Port, uint8_t *b)
+{
+    static uint8_t r[4 + 8 + 128] __attribute__((aligned(4)));
+    const uint16_t id = rd16(b);
+    memset(r, 0, 16);
+
+    switch (id) {
+    case 0x02BC:    /* handshake: session, UTC, [phone position] -> 0x02BD version */
+        *k10_ts(Port) = rd32(b + 4);
+        K10_Clock_FromHost(rd32(b + 8));
+        if (rd16(b + 2) >= 24 && b[12] == 1)    /* lat/lon ddmm.mmmm x 10000, 13/14 = N/S, E/W */
+            K10_GPS_SetPhonePos(rd32(b + 16), (char)b[13], rd32(b + 20), (char)b[14]);
+        gSerialConfigCountDown_500ms = 12;
+        gVersionReplyId = 0x02BD;
+        SendVersion(Port);
+        return true;
+
+    case 0x02D7:    /* enter remote / calibration session -> 0x02BD. Unlike K5
+                     * 0x052F it leaves dual watch / RX mode / VFO choice alone. */
+        K10_PROTO_StopTx();
+        gK10Session = true;
+        *k10_ts(Port) = rd32(b + 4);
+        gVersionReplyId = 0x02BD;
+        SendVersion(Port);
+        return true;
+
+    case 0x02C3: {  /* read external flash, physical: addr, size <= 128, session */
+        const uint32_t addr = rd32(b + 4);
+        const uint16_t n    = rd16(b + 8);
+        if (rd32(b + 12) != *k10_ts(Port) || n > 128 || addr >= 0x1FF000u || addr + n > 0x1FF000u)
+            return true;
+        memcpy(r + 4, b + 4, 4);
+        r[8] = (uint8_t)n; r[9] = (uint8_t)(n >> 8);
+        PY25Q16_ReadBufferPhysical(addr, r + 12, n);
+        k10_reply(Port, 0x02C4, r, (uint16_t)(n + 8u));
+        return true;
+    }
+
+    case 0x02C5: {  /* write external flash, physical: addr, size, flag, session, data */
+        const uint32_t addr = rd32(b + 4);
+        const uint16_t n    = rd16(b + 8);
+        if (rd32(b + 12) != *k10_ts(Port) || addr >= 0x1FF000u || addr + n > 0x1FF000u ||
+            n + 12u > rd16(b + 2))
+            return true;
+        PY25Q16_WriteBufferPhys(addr, b + 16, n);
+        memcpy(r + 4, b + 4, 4);
+        k10_reply(Port, 0x02C6, r, 4);
+        return true;
+    }
+
+    case 0x02CF:    /* RSSI: REG_67 & 0x1FF, noise REG_65 & 0x7F, glitch REG_63,
+                     * plus calibrated per-VFO dBm (gK10VfoRssi[0..1], int16 LE) */
+    {
+        extern int16_t gK10VfoRssi[2];
+        const uint16_t rssi = BK4819_ReadRegister(BK4819_REG_67) & 0x01FF;
+        const uint16_t a = (uint16_t)gK10VfoRssi[0];
+        const uint16_t b = (uint16_t)gK10VfoRssi[1];
+        r[4] = (uint8_t)rssi; r[5] = (uint8_t)(rssi >> 8);
+        r[6] = BK4819_ReadRegister(BK4819_REG_65) & 0x7F;
+        r[7] = (uint8_t)BK4819_ReadRegister(BK4819_REG_63);
+        r[8] = (uint8_t)a; r[9] = (uint8_t)(a >> 8);
+        r[10] = (uint8_t)b; r[11] = (uint8_t)(b >> 8);
+        k10_reply(Port, 0x02D0, r, 8);
+        return true;
+    }
+
+    case 0x02D1: {  /* battery: raw ADC */
+        uint16_t v, c;
+        BOARD_ADC_GetBatteryInfo(&v, &c);
+        r[4] = (uint8_t)v; r[5] = (uint8_t)(v >> 8);
+        k10_reply(Port, 0x02D2, r, 4);
+        return true;
+    }
+
+    case 0x02D5:    /* password check: no password here -> unlocked */
+        k10_reply(Port, 0x02D6, r, 4);
+        return true;
+
+    case 0x02C7:    /* RX calibration: freq Hz, 6 squelch thresholds, crystal */
+    case 0x02DF:    /* the same, frequency only */
+        if (!gK10Session)
+            return true;
+        if (id == 0x02C7) {
+            const int16_t x = (int16_t)rd16(b + 20);
+            K10_PROTO_Tune(rd32(b + 4), b + 8, &x);
+        } else {
+            K10_PROTO_Tune(rd32(b + 4), NULL, NULL);
+        }
+        k10_reply(Port, 0x02C8, r, 0);
+        return true;
+
+    case 0x02C9:    /* TX calibration: freq Hz, [bias], crystal, gain -> carrier */
+        if (!gK10Session)
+            return true;
+        K10_PROTO_CalTx(rd32(b + 4), b[8] == 1 ? (int16_t)b[9] : -1, b[12], (int16_t)rd16(b + 10));
+        k10_reply(Port, 0x02CA, r, 0);
+        return true;
+
+    case 0x02D9:    /* Si4732 (AM) tune + REFCLK_FREQ calibration (u16 at +8) */
+    case 0x02E0:    /* tune only */
+        if (!gK10Session)
+            return true;
+        {
+            const uint16_t ref = rd16(b + 8);
+            r[4] = K10_PROTO_SiTune(rd32(b + 4), id == 0x02D9 ? &ref : NULL);
+        }
+        k10_reply(Port, 0x02DA, r, 4);
+        return true;
+
+    case 0x02DB:    /* Si4732 RSQ: +4 SNR dB, +5 RSSI dBuV; no reply without the chip */
+        if (!K10_PROTO_SiRsq(&r[5], &r[4]))
+            return true;
+        k10_reply(Port, 0x02DC, r, 4);
+        return true;
+
+    case 0x02DD: {  /* transmit the phone's AX.25 frame (u16 length, data at +8) */
+        const uint16_t n = rd16(b + 4);
+        (void)n;
+        r[4] = 1;               /* no resident AFSK TX: APRS lives in the apps */
+        k10_reply(Port, 0x02DE, r, 4);
+        return true;
+    }
+
+    default:
+        return false;      /* 0x05DD reboot: shared with the K5 set */
+    }
 }
 #endif
 
@@ -919,10 +1205,21 @@ void UART_HandleCommand(uint32_t Port)
         pUART_Command = &VCP_Command;
     }
 #endif
+#if defined(ENABLE_K10)
+    else if (Port == UART_PORT_BLE)
+    {
+        pUART_Command = &BLE_Command;
+    }
+#endif
     else
     {
         return;
     }
+
+#if defined(ENABLE_K10)
+    if (gK10Dialect[Port] != K10_DIALECT_K5 && K10_StockCommand(Port, pUART_Command->Buffer))
+        return;
+#endif
 
     switch (pUART_Command->Header.ID)
     {
@@ -1437,6 +1734,53 @@ void UART_HandleCommand(uint32_t Port)
 #endif // ENABLE_FEAT_F4HWN_EXT_FLASH_RW
 #endif
 
+#ifdef ENABLE_K10
+        case 0x07D0: // K10 Live RAM Tune: RX/TX Hz + CTCSS + mode/bw (single VFO)
+        {
+            if (pUART_Command->Header.Size < 16u) break;
+            const uint32_t rx_hz   = rd32(&pUART_Command->Data[0]);
+            const uint32_t tx_hz   = rd32(&pUART_Command->Data[4]);
+            const uint16_t tx_tone = rd16(&pUART_Command->Data[8]);
+            const uint16_t rx_tone = rd16(&pUART_Command->Data[10]);
+            const uint8_t  flags   = pUART_Command->Data[12];
+            const uint8_t  vfo     = pUART_Command->Data[13];
+            const uint8_t  mod     = pUART_Command->Data[14];
+            const uint8_t  bw      = pUART_Command->Data[15];
+            const uint8_t  status  = K10_PROTO_LiveTune(rx_hz, tx_hz, tx_tone, rx_tone, flags, vfo, mod, bw);
+            if (!(flags & 0x01u)) {
+                struct __attribute__((packed)) {
+                    Header_t Header;
+                    uint8_t  Status;
+                    uint8_t  Reserved;
+                } Reply = { { 0x07D1, 2 }, status, 0u };
+                SendReply(Port, &Reply, sizeof(Reply));
+            }
+            break;
+        }
+        case 0x07D2: // K10 Reload F4HWN Settings & Channels from Flash without reboot
+        {
+            PY25Q16_InvalidateCache();
+#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
+            SETTINGS_InitEEPROM(false);
+#else
+            SETTINGS_InitEEPROM();
+#endif
+            RADIO_ConfigureChannel(0, VFO_CONFIGURE_RELOAD);
+            RADIO_ConfigureChannel(1, VFO_CONFIGURE_RELOAD);
+            RADIO_SelectVfos();
+            RADIO_SetupRegisters(true);
+            gUpdateStatus  = true;
+            gUpdateDisplay = true;
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Status;
+                uint8_t  Reserved;
+            } Reply = { { 0x07D3, 2 }, 0u, 0u };
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+#endif
+
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
         // ---- overlay-app slot management ("Apps") -------------------------
         // Parallels the firmware-slot family (0x072x); targets the external-flash
@@ -1620,5 +1964,9 @@ void UART_ServiceCommands(void)
 #ifdef ENABLE_UART
     if (UART_IsCommandAvailable(UART_PORT_UART))
         UART_HandleCommand(UART_PORT_UART);
+#endif
+#if defined(ENABLE_K10)
+    if (UART_IsCommandAvailable(UART_PORT_BLE))
+        UART_HandleCommand(UART_PORT_BLE);
 #endif
 }

@@ -32,6 +32,8 @@
 #include "driver/st7565.h"
 #include "frequencies.h"
 #include "functions.h"
+#ifdef ENABLE_K10
+#endif
 #include "helper/battery.h"
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
@@ -205,6 +207,10 @@ void FUNCTION_Transmit()
 
 void FUNCTION_Select(FUNCTION_Type_t Function)
 {
+#if defined(ENABLE_K10) && !defined(ENABLE_K10_TX)
+    if (Function == FUNCTION_TRANSMIT)   /* RX-only bring-up build, see RADIO_PrepareTX */
+        return;
+#endif
     const FUNCTION_Type_t PreviousFunction = gCurrentFunction;
     const bool bWasPowerSave = PreviousFunction == FUNCTION_POWER_SAVE;
 

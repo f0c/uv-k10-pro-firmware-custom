@@ -38,6 +38,8 @@
 #ifdef ENABLE_FEAT_F4HWN_SPECTRUM
 #include "driver/py25q16.h"
 #endif
+#ifdef ENABLE_K10
+#endif
 
 struct FrequencyBandInfo
 {
@@ -282,7 +284,11 @@ static uint8_t DBm2S(int dbm)
 
 static int Rssi2DBm(uint16_t rssi)
 {
+#ifdef ENABLE_K10
+    return (rssi / 2) - gK10RssiOffset + dBmCorrTable[gRxVfo->Band];
+#else
     return (rssi / 2) - 160 + dBmCorrTable[gRxVfo->Band];
+#endif
 }
 
 static uint16_t GetRegMenuValue(uint8_t st)
@@ -963,7 +969,11 @@ static void ResetSpectrumToDefaults()
 
 static uint16_t dbm2rssi(int dBm)
 {
+#ifdef ENABLE_K10
+    return (dBm + gK10RssiOffset - dBmCorrTable[gRxVfo->Band]) * 2;
+#else
     return (dBm + 160 - dBmCorrTable[gRxVfo->Band]) * 2;
+#endif
 }
 
 static void ClampRssiTriggerLevel()
@@ -1155,6 +1165,12 @@ static void ToggleListeningBW()
 static void ToggleBacklight()
 {
     settings.backlightState = !settings.backlightState;
+#ifdef ENABLE_K10
+    if (settings.backlightState)
+        BACKLIGHT_TurnOn();
+    else
+        BACKLIGHT_TurnOff();
+#else
     if (settings.backlightState)
     {
         // BACKLIGHT_TurnOn();
@@ -1165,6 +1181,7 @@ static void ToggleBacklight()
         // BACKLIGHT_TurnOff();
         BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MIN);
     }
+#endif
 }
 
 static void ToggleStepsCount()
@@ -2605,7 +2622,11 @@ void APP_RunSpectrum()
     // manualSetFlag = false;
     // settings.rssiTriggerLevel = RSSI_MAX_VALUE;
 
+    ResetBlacklist();
     RearmRuntimeState();
+    renderPage = 0;
+    UI_DisplayClear();
+    ST7565_BlitFullScreen();
 
     isInitialized = true;
 

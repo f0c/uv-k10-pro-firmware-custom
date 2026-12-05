@@ -49,6 +49,13 @@
 #include "py32f0xx.h"
 #include "audio.h"
 #include "board.h"
+#ifdef ENABLE_K10
+#include "app/k10_gps.h"
+#include "app/k10_clock.h"
+#include "app/k10_proto.h"
+int16_t gK10VfoRssi[2] = { -200, -200 };
+#include "driver/k10_ble.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     // #include "bsp/dp32g030/pwmplus.h"
 #endif
@@ -941,10 +948,12 @@ static VFO_Info_t *FullWatchLoadPriority(uint8_t priority, uint16_t channel, con
     vfo->SCANLIST_PARTICIPATION = attributes->scanlist;
     vfo->Compander = attributes->compander;
 
+#ifndef ENABLE_K10
     if (!gSetting_350EN &&
         vfo->pRX->Frequency >= 35000000 &&
         vfo->pRX->Frequency < 40000000)
         vfo->pRX->Frequency = 43300000;
+#endif
 
     SETTINGS_FetchChannelName(vfo->Name, channel);
     RADIO_ConfigureSquelchAndOutputPower(vfo);
@@ -1426,20 +1435,28 @@ void APP_Update(void)
             if (gEeprom.BACKLIGHT_TIME == 0) {
                 if (gBlinkCounter == 0 || gBlinkCounter == 250)
                 {
+#ifndef ENABLE_K10  /* no flashlight on the K10 */
                     GPIO_TogglePin(GPIO_PIN_FLASHLIGHT);
+#endif
                 }
             }
             else
             {
                 if (gBlinkCounter == 0)
                 {
-                    //BACKLIGHT_TurnOn();
+#ifdef ENABLE_K10
+                    K10_RgbState(0x80u, true);
+#else
                     BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MAX);
+#endif
                 }
                 else if(gBlinkCounter == 15000)
                 {
-                    //BACKLIGHT_TurnOff();
+#ifdef ENABLE_K10
+                    K10_RgbState(0x80u, false);
+#else
                     BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MIN);
+#endif
                 }
             }
         }
@@ -1471,8 +1488,11 @@ void APP_Update(void)
 #ifdef ENABLE_FEAT_F4HWN
         if(gBacklightCountdown_500ms > 0 || gEeprom.BACKLIGHT_TIME == 61)
         {
-            //BACKLIGHT_TurnOn();
+#ifdef ENABLE_K10
+            K10_RgbState(0x80u, true);
+#else
             BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MAX);
+#endif
         }
 
         gTxTimeoutReachedAlert = false;
@@ -1799,6 +1819,28 @@ void CheckKeys(void)
 
     // scan the hardware keys
     KEY_Code_t Key = KEYBOARD_Poll();
+#ifdef ENABLE_K10
+    /* K10 A/B, V/M, BAND: KEYBOARD_Poll returns KEY_2/3/1 for them; on the main
+     * screen they act as F+2 / F+3 / F+1 (the digit's release then runs the F
+     * function), elsewhere (menus) they are ignored so they never type digits. */
+    if (KEYBOARD_K10ExtraKey()) {
+        if (gScreenToDisplay == DISPLAY_MAIN)
+            gWasFKeyPressed = true;
+        else
+            Key = KEY_INVALID;
+    }
+    {
+        extern bool gK10ExtraF;
+        if (Key != KEY_INVALID)
+            gK10ExtraF = KEYBOARD_K10ExtraKey();
+    }
+    /* K10 left/right: left lowers values and frequency (KEY_DOWN), but in a
+     * menu list left must go to the previous entry, i.e. KEY_UP (user M10) */
+    if (gScreenToDisplay == DISPLAY_MENU && !gIsInSubMenu) {
+        if (Key == KEY_UP)        Key = KEY_DOWN;
+        else if (Key == KEY_DOWN) Key = KEY_UP;
+    }
+#endif
 
     if (Key != KEY_INVALID) // any key pressed
         boot_counter_10ms = 0;   // cancel boot screen/beeps if any key pressed
@@ -1867,6 +1909,111 @@ void APP_TimeSlice10ms(void)
 {
     gNextTimeslice = false;
 
+#ifdef ENABLE_K10
+    BOARD_K10_PowerPoll10ms();
+    K10_GPS_Service10ms();
+
+
+    /* dual watch: remember the level of whichever channel is being listened to
+     * (stock shows "A-128 B-130" on the centre line while idle) */
+    {
+        static uint8_t div, show;
+        if (++div >= 10) {                       /* 100 ms */
+            div = 0;
+            if (gCurrentFunction != FUNCTION_TRANSMIT && !gRxIdleMode && gRxVfo) {
+                const uint16_t raw = BK4819_GetRSSI();
+                if (raw > 20) {
+                    const uint8_t v = (gRxVfo == &gEeprom.VfoInfo[1]) ? 1 : 0;
+                    const int16_t d = (int16_t)(BK4819_GetRSSI_dBm() + dBmCorrTable[gRxVfo->Band]);
+                    gK10VfoRssi[v] = (gK10VfoRssi[v] < -199) ? d : (int16_t)((gK10VfoRssi[v] * 3 + d) / 4);
+                }
+            }
+            if (++show >= 5) {                   /* redraw twice a second */
+                show = 0;
+                if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF && gScreenToDisplay == DISPLAY_MAIN && !FUNCTION_IsRx())
+                    gUpdateDisplay = true;
+            }
+        }
+    }
+
+    /* K10 Side Key 3 (stock "APRS POS"): short/long press customizable via
+     * F3Shrt / F3Long (default: short = APRS beacon, long = APRS history);
+     * F + Side3 opens the GNSS status page. */
+    {
+        static uint8_t beaconHeld;
+        const bool beacon = KEYBOARD_K10BeaconDown();
+        if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT) {
+            bool runSide3 = false;
+            bool side3Long = false;
+            if (beacon) {
+                if (beaconHeld < 255) beaconHeld++;
+                if (beaconHeld == 80) {
+                    runSide3 = true;
+                    side3Long = true;
+                }
+            } else if (beaconHeld) {
+                if (beaconHeld < 80) {
+                    if (gWasFKeyPressed) {
+                        HideFKeyIcon();
+                        K10_GPS_Page();
+                        gUpdateStatus  = true;
+                        gUpdateDisplay = true;
+                        GUI_DisplayScreen();
+                    } else {
+                        runSide3 = true;
+                        side3Long = false;
+                    }
+                }
+                beaconHeld = 0;
+            }
+            if (runSide3) {
+                if (gEeprom.KEY_LOCK && (gSetting_set_lck & SET_LCK_ACTIONS)) {
+                    gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+                    gKeypadLocked = 4;
+                    gUpdateDisplay = true;
+                } else {
+                    BACKLIGHT_TurnOn();
+                    ACTION_K10Side3(side3Long);
+                }
+                if (gBeepToPlay != BEEP_NONE) {
+                    AUDIO_PlayBeep(gBeepToPlay);
+                    gBeepToPlay = BEEP_NONE;
+                }
+                if (gRequestSaveSettings) {
+                    SETTINGS_SaveSettings();
+                    gRequestSaveSettings = false;
+                    gUpdateStatus = true;
+                }
+                if (gRequestSaveChannel > 0) {
+                    SETTINGS_SaveChannel(gTxVfo->CHANNEL_SAVE, gEeprom.TX_VFO, gTxVfo, gRequestSaveChannel);
+                    gRequestSaveChannel = 0;
+                    gFlagReconfigureVfos = true;
+                }
+                if (gFlagReconfigureVfos) {
+                    RADIO_SelectVfos();
+                    RADIO_SetupRegisters(true);
+                    gFlagReconfigureVfos = false;
+                }
+                if (gRequestDisplayScreen != DISPLAY_INVALID) {
+                    GUI_SelectNextDisplay(gRequestDisplayScreen);
+                    gRequestDisplayScreen = DISPLAY_INVALID;
+                }
+                gUpdateDisplay = true;
+            }
+        } else {
+            beaconHeld = 0;
+        }
+    }
+
+    /* gFlagPrepareTX is otherwise only acted on at the end of ProcessKey: the
+     * beacon key, the periodic beacon, BLE 0x02DD and the TX calibration set
+     * it outside a key press, so start the TX here. */
+    if (gFlagPrepareTX) {
+        RADIO_PrepareTX();
+        gFlagPrepareTX = false;
+    }
+#endif
+
     SETTINGS_SaveVfoIndicesFlush();
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
@@ -1883,6 +2030,11 @@ void APP_TimeSlice10ms(void)
         UART_HandleCommand(UART_PORT_UART);
         // SCHEDULER_Enable();
     }
+#endif
+#ifdef ENABLE_K10
+    K10_BLE_Service10ms();
+    if (UART_IsCommandAvailable(UART_PORT_BLE))
+        UART_HandleCommand(UART_PORT_BLE);
 #endif
 
     if (gReducedService)
@@ -2046,6 +2198,10 @@ void cancelUserInputModes(void)
 void APP_TimeSlice500ms(void)
 {
     gNextTimeslice_500ms = false;
+#ifdef ENABLE_K10
+    K10_Clock_Tick500ms();
+    K10_PROTO_Tick500ms();
+#endif
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     if (gActionPickerKey != 0 && gActionPickerTimeout_500ms > 0 &&
         --gActionPickerTimeout_500ms == 0)
@@ -2184,22 +2340,30 @@ void APP_TimeSlice500ms(void)
 #ifdef ENABLE_FEAT_F4HWN_LOGO_SAV
             ScreenSaverExit();
 #endif
-            // TODO:
-            // PWM_PLUS0_CH0_COMP = 0;
+#ifdef ENABLE_K10
+            BACKLIGHT_TurnOff();
+#else
             BACKLIGHT_SetBrightness(0);
+#endif
             ST7565_ShutDown();
         }
         else if(gSleepModeCountdown_500ms != 0 && gSleepModeCountdown_500ms < 21 && gSetting_set_off != 0)
         {
             if(gSleepModeCountdown_500ms % 4 == 0)
             {
-                // PWM_PLUS0_CH0_COMP = value[gEeprom.BACKLIGHT_MAX] * 4; // Max brightness
+#ifdef ENABLE_K10
+                K10_RgbState(0x80u, true);
+#else
                 BACKLIGHT_SetBrightness(gEeprom.BACKLIGHT_MAX);
+#endif
             }
             else
             {
-                // PWM_PLUS0_CH0_COMP = 0;
+#ifdef ENABLE_K10
+                K10_RgbState(0x80u, false);
+#else
                 BACKLIGHT_SetBrightness(0);
+#endif
             }
         }
     }
@@ -2420,6 +2584,20 @@ static void TX1750_Off(void)
 
 static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
+#ifdef ENABLE_K10
+    if (K10_PROTO_CalTxActive() || K10_PROTO_SiActive()) {   /* any key ends 0x02C9 / Si4732 */
+        if (bKeyPressed) {
+            K10_PROTO_StopTx();
+            K10_PROTO_SiStop();
+        }
+        return;
+    }
+    /* stock APRS popup: up/down browse, other keys close it */
+    if (gScreenToDisplay == DISPLAY_MAIN && K10_Clock_EditKey(Key, bKeyPressed, bKeyHeld)) {
+        gUpdateDisplay = true;
+        return;
+    }
+#endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     if (gSleepWakeKey != KEY_INVALID) {
         if (Key == gSleepWakeKey && !bKeyPressed)

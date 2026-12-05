@@ -527,7 +527,20 @@ typedef struct app_api {
      * persisted: applications keep their own stored position as fallback. */
     bool     (*gps_position)(app_gps_position_t *out);
 
+#if defined(ENABLE_K10) || defined(APP_K10)
+    /* ---- UV-K10 Pro extension (this port only, after the shared layout) ----
+     * The Si4732 AM/SW/SSB receiver on the radio-chip bus (8-bit address
+     * 0x22). Probe with api_size >= APP_API_SIZE_K10. si_io: wait CTS, send
+     * cmd, wait CTS up to cts_ms, then read rn response bytes (status first).
+     * si_patch: the stock SSB patch (external flash 0xA0000), to send right
+     * after POWER_UP 01 31 05. si_refclk: the stored REFCLK_FREQ calibration. */
+    bool     (*si_detect)(void);
+    bool     (*si_io)(const uint8_t *cmd, uint8_t n, uint8_t *resp, uint8_t rn, uint16_t cts_ms);
+    bool     (*si_patch)(void);
+    uint16_t (*si_refclk)(void);
+#endif
 } app_api_t;
+#define APP_API_SIZE_K10 424u
 
 /* Serial ports and serial_ctl state bits (API level 3). */
 enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
@@ -550,7 +563,11 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, mr) == 396u &&
                offsetof(app_api_t, tx_power) == 400u &&
                offsetof(app_api_t, gps_position) == 404u &&
+#if defined(ENABLE_K10) || defined(APP_K10)
+               sizeof(app_api_t) == APP_API_SIZE_K10,
+#else
                sizeof(app_api_t) == 408u,
+#endif
                "app_api_t is append-only: every edition shares this layout");
 
 /* Wrap-safe modular ordering for deadlines less than half a cycle-counter

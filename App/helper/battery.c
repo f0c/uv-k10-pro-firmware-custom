@@ -51,6 +51,34 @@ const uint16_t    lowBatteryPeriod = 30;
 
 volatile uint16_t gPowerSave_10ms;
 
+#ifdef ENABLE_K10
+/* UV-K10 Pro fixed 2600 mAh 2S Li-ion pack curve */
+static const uint16_t Voltage2PercentageTable_K10[7][2] = {
+    {820, 100},
+    {805, 95 },
+    {760, 60 },
+    {730, 30 },
+    {700, 10 },
+    {660, 0  },
+    {0,   0  },
+};
+
+unsigned int BATTERY_VoltsToPercent(const unsigned int voltage_10mV)
+{
+    const uint16_t (*crv)[2] = Voltage2PercentageTable_K10;
+    const int mulipl = 1000;
+    for (unsigned int i = 1; i < ARRAY_SIZE(Voltage2PercentageTable_K10); i++) {
+        if (voltage_10mV > crv[i][0]) {
+            const int a = (crv[i - 1][1] - crv[i][1]) * mulipl / (crv[i - 1][0] - crv[i][0]);
+            const int b = crv[i][1] - a * crv[i][0] / mulipl;
+            const int p = a * voltage_10mV / mulipl + b;
+            return MIN(MAX(p, 0), 100);
+        }
+    }
+
+    return 0;
+}
+#else
 const uint16_t Voltage2PercentageTable[][7][2] = {
     [BATTERY_TYPE_1600_MAH] = {
         {828, 100},
@@ -105,15 +133,6 @@ const uint16_t Voltage2PercentageTable[][7][2] = {
     },
 };
 
-/* Useless (for compilator only)
-static_assert(
-    (ARRAY_SIZE(Voltage2PercentageTable[BATTERY_TYPE_1600_MAH]) ==
-    ARRAY_SIZE(Voltage2PercentageTable[BATTERY_TYPE_2200_MAH])) &&
-    (ARRAY_SIZE(Voltage2PercentageTable[BATTERY_TYPE_2200_MAH]) ==
-    ARRAY_SIZE(Voltage2PercentageTable[BATTERY_TYPE_3500_MAH]))
-    );
-*/
-
 unsigned int BATTERY_VoltsToPercent(const unsigned int voltage_10mV)
 {
     const uint16_t (*crv)[2] = Voltage2PercentageTable[gEeprom.BATTERY_TYPE];
@@ -129,6 +148,7 @@ unsigned int BATTERY_VoltsToPercent(const unsigned int voltage_10mV)
 
     return 0;
 }
+#endif
 
 #if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_BEACON)
 void BATTERY_Sample(const bool bDisplayBatteryLevel)
@@ -147,6 +167,26 @@ void BATTERY_GetReadings(const bool bDisplayBatteryLevel)
 
     gBatteryVoltageAverage = (Voltage * 760) / gBatteryCalibration[3];
 
+#ifdef ENABLE_K10
+    /* stock K10: bars from the factory calibration thresholds (raw ADC, about
+     * 6.9 / 7.3 / 7.6 / 8.0 V here), not from a percentage curve */
+    /* overvoltage (blocks TX): about 9.0 V, i.e. 9/8 of the 8.0 V threshold.
+     * The generic gBatteryCalibration[5] (forced to the K5's 2300) does not
+     * match the K10 ADC scale and flagged a full / charging battery. */
+    const uint16_t c4 = gBatteryCalibration[4];
+    if (c4 >= 1000u && c4 <= 4000u && (uint32_t)Voltage * 8u >= (uint32_t)c4 * 9u)
+        gBatteryDisplayLevel = 7;                 /* overvoltage */
+    else if (Voltage < gBatteryCalibration[1])
+        gBatteryDisplayLevel = 1;                 /* low: blinks */
+    else {
+        gBatteryDisplayLevel = 2;                 /* empty outline */
+        for (uint8_t i = 1; i <= 4; i++)
+            if (Voltage >= gBatteryCalibration[i]) gBatteryDisplayLevel = (uint8_t)(2 + i);
+        if (gBatteryDisplayLevel > 6) gBatteryDisplayLevel = 6;
+    }
+    if (1) {}                                     /* skip the generic curve below */
+    else
+#endif
     if(gBatteryVoltageAverage > 890)
         gBatteryDisplayLevel = 7; // battery overvoltage
     else if(gBatteryVoltageAverage < 630 && (gEeprom.BATTERY_TYPE == BATTERY_TYPE_1600_MAH || gEeprom.BATTERY_TYPE == BATTERY_TYPE_2200_MAH))

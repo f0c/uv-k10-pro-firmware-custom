@@ -31,6 +31,14 @@ void ACTION_Scan(bool bRestart);
 
 #ifdef ENABLE_FMRADIO
     void ACTION_FM(void);
+#ifdef ENABLE_SPECTRUM
+void ACTION_Spectrum(void);
+#endif
+#ifdef ENABLE_K10
+void ACTION_Gps(void);
+void ACTION_Ble(void);
+void ACTION_K10Side3(bool bLongPress);
+#endif
 #endif
 void ACTION_SwitchDemodul(void);
 

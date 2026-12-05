@@ -15,6 +15,11 @@
  */
 
 #include "apps/app_overlay.h"
+#ifdef ENABLE_K10
+#include "driver/si4732.h"
+#include "app/k10_proto.h"
+#include "app/k10_gps.h"
+#endif
 #include "apps/app_config_proxy.h"
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
@@ -25,6 +30,21 @@
 
 #include "driver/bk4819.h"
 #include "driver/bk4819-regs.h"
+#if defined(ENABLE_K10) && !defined(ENABLE_FEAT_F4HWN_MULTIBOOT)
+/* K10 builds have no multiboot (mb_flash.c); keep the CRC-32 the loader and
+ * pack_app.py agree on (zlib). */
+uint32_t MB_Crc32Bytes(const uint8_t *p, uint32_t len)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < len; i++) {
+        crc ^= p[i];
+        for (int k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+#endif
+
 #ifdef ENABLE_FMRADIO
 #include "driver/bk1080.h"
 #include "app/fm.h"
@@ -90,8 +110,13 @@ _Static_assert(APP_ASSET_MAX <= APP_OVERLAY_MAX,
                "assets are CRC-checked through the overlay buffer");
 _Static_assert(APP_SCREEN_SAVE_LEN == sizeof(gStatusLine) + sizeof(gFrameBuffer),
                "the saved screen is the status line plus the frame buffer");
+#ifdef ENABLE_K10
+_Static_assert(APP_SLOT_BASE(APP_SLOT_COUNT) <= 0x001FF000u,
+               "overlay app slots overlap the K10 device info");
+#else
 _Static_assert(APP_SLOT_BASE(APP_SLOT_COUNT) <= 0x001DE000u,
                "overlay app slots overlap the Sonic 4K reserve");
+#endif
 #ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
 /* The app region may grow up to 100 slots; the firmware asset zones follow. */
 #define APP_SLOT_CEILING 100u
@@ -198,7 +223,33 @@ static uint8_t app_get_key(void)
 #endif
     /* Every app polls keys: log a config cfg_save held back (see below). */
     app_journal_config();
+#ifdef ENABLE_K10
+    /* K10 A/B, V/M, BAND mean F+2, F+3, F+1 (as on the main screen): an app
+     * sees F pressed and released, then the digit for as long as the key is
+     * held (a quick tap still delivers the digit once). */
+    static uint8_t ex_state;          /* 0 idle, 1 F sent, 2 gap sent, 3 digit */
+    static KEY_Code_t ex_digit;
+    KEY_Code_t key = KEYBOARD_Poll();    /* GetKey drops the K10 extra keys */
+    if (key != KEY_INVALID && KEYBOARD_K10ExtraKey()) {
+        ex_digit = key;
+        if (ex_state == 0)      { ex_state = 1; key = KEY_F; }
+        else if (ex_state == 1) { ex_state = 2; key = KEY_INVALID; }
+        else                      ex_state = 3;
+    } else if (ex_state == 1 || ex_state == 2) {
+        ex_state = 3; key = ex_digit;   /* released before the digit went out */
+    } else {
+        ex_state = 0;
+        if (key == KEY_INVALID && GPIO_IsPttPressed())
+            key = KEY_PTT;
+    }
+    /* K10 left/right: apps treat UP/DOWN as list up/down (previous/next), and
+     * left must be the previous entry, as in the resident menus (app.c). The
+     * value direction is kept by app_nav_dir below. */
+    if (key == KEY_UP)        key = KEY_DOWN;
+    else if (key == KEY_DOWN) key = KEY_UP;
+#else
     const KEY_Code_t key = KEYBOARD_GetKey();
+#endif
 
     if (app_state.screen_saver_wake) {
         if (key == KEY_INVALID)
@@ -372,6 +423,9 @@ static int8_t  app_nav_dir(uint8_t key)
     else
         return 0;
 
+#ifdef ENABLE_K10
+    direction = -direction;          /* undo the app_get_key swap for values */
+#endif
     return gEeprom.SET_NAV ? direction : -direction;
 }
 
@@ -941,8 +995,15 @@ static void app_draw_frequency(uint32_t f_10hz, uint8_t x, uint8_t line)
  * software trigger) holds it at mid-scale for the whole capture; the ADC reads
  * channel 4 with the sample time the battery channel 8 was given. One app
  * runs at a time, so the snapshot lives here instead of in each overlay. */
+#ifdef ENABLE_K10
+/* UV-K10 Pro: RX audio is on PB1 = ADC channel 9 (analog from board init);
+ * the PA4 DAC bias below stays harmless (PA4 is unconnected on the K10). */
+#define APP_AFC_ADC_CH_PA4  9u
+#define APP_AFC_SMP4_POS    27u
+#else
 #define APP_AFC_ADC_CH_PA4  4u
 #define APP_AFC_SMP4_POS    12u
+#endif
 #define APP_AFC_SMP8_POS    24u
 #define APP_AFC_DAC_BIAS    ((1u << 0) | (1u << 1) | (1u << 2) | (7u << 3))  /* EN1 BOFF1 TEN1 TSEL1=111 */
 #define APP_AFC_BIAS_CODE   2048u
@@ -1099,6 +1160,11 @@ static uint8_t app_tx_power(uint8_t level)
 /* API level 4: RAM-only position supplied by the active K5Viewer link. */
 static bool app_gps_position(app_gps_position_t *out)
 {
+#ifdef ENABLE_K10
+    /* UV-K10 Pro: the built-in GNSS, else the phone's position over BLE */
+    if (out != NULL && K10_GPS_AppPos(&out->lat_cas, &out->lon_cas))
+        return true;
+#endif
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
     if (out != NULL)
         return K5VIEWER_GetGps(&out->lat_cas, &out->lon_cas);
@@ -1536,6 +1602,12 @@ static const app_api_t app_api = {
     .mr                  = app_mr,
     .tx_power            = app_tx_power,
     .gps_position        = app_gps_position,
+#ifdef ENABLE_K10
+    .si_detect        = SI4732_Detect,
+    .si_io            = SI4732_Io,
+    .si_patch         = SI4732_LoadSsbPatch,
+    .si_refclk        = K10_PROTO_SiRefclk
+#endif
 };
 
 /* Hand-off guards: a chain of apps that hand off to each other for ever (a
@@ -1598,6 +1670,8 @@ static uint8_t app_launch(uint8_t slot)
      * VMA it was linked for. The overlay VMA varies with the firmware's RAM
      * layout (per preset/features), so the app records its link VMA and we
      * refuse a mismatch cleanly instead of jumping into misaddressed code. */
+#ifdef ENABLE_K10
+#endif
     uint8_t *ws = PY25Q16_OverlayBuffer();
     if (h.link_vma != (uint32_t)ws)
         return APP_ERR_VMA;

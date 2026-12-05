@@ -20,7 +20,8 @@ command -v arm-none-eabi-gcc >/dev/null 2>&1 && { CC=arm-none-eabi-gcc; OBJCOPY=
 # The overlay is nearly full: -fno-guess-branch-probability saves 4 B (2.9),
 # the four -fno-tree-dominator-opts ... -fno-tree-sink 76 B (3.0, key 7). They
 # only turn optimisations off, chosen one by one on the size they give.
-CFLAGS="-mcpu=cortex-m0plus -mthumb -Os -fno-jump-tables -fno-guess-branch-probability -std=gnu11 -ffreestanding -fno-builtin -fno-common \
+# APP_EXTRA_CFLAGS: board defines from compile-app.sh (K10: -DAPP_K10).
+CFLAGS="-mcpu=cortex-m0plus ${APP_EXTRA_CFLAGS:-} -mthumb -Os -fno-jump-tables -fno-guess-branch-probability -std=gnu11 -ffreestanding -fno-builtin -fno-common \
   -fno-tree-dominator-opts -fno-move-loop-invariants -fno-tree-loop-optimize -fno-tree-sink \
   -fomit-frame-pointer -ffunction-sections -fdata-sections -Wall -Wextra"
 LDFLAGS="-nostdlib -nostartfiles -T app.ld -Wl,--defsym,APP_VMA=${APP_VMA} \

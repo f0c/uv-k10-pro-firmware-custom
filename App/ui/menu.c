@@ -35,6 +35,9 @@
 #include "../helper/battery.h"
 #include "../misc.h"
 #include "../settings.h"
+#ifdef ENABLE_K10
+#include "../app/k10_clock.h"
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN
     #include "../version.h"
@@ -92,6 +95,11 @@ _Static_assert(ARRAY_SIZE(gSetFntLabels) == FONT_VARIANT_COUNT,
 const char gSubMenu_TXP[][6] FW_ASSET =
 {
     "USER",
+#ifdef ENABLE_K10
+    "LOW",
+    "MID",
+    "HIGH"
+#else
     "LOW 1",
     "LOW 2",
     "LOW 3",
@@ -99,6 +107,7 @@ const char gSubMenu_TXP[][6] FW_ASSET =
     "LOW 5",
     "MID",
     "HIGH"
+#endif
 };
 
 const char gSubMenu_SFT_D[][4] FW_ASSET =
@@ -211,7 +220,11 @@ const char gSubMenu_RESET[][4] FW_ASSET =
 
 const char gSubMenu_F_LOCK[][25] FW_ASSET =
 {
+#ifdef ENABLE_K10
+    "DEFAULT\nALL 7\nBANDS",
+#else
     "DEFAULT+\n137-174\n400-470",
+#endif
     "FCC HAM\n144-148\n420-450",
 #ifdef ENABLE_FEAT_F4HWN_CA
     "CA HAM\n144-148\n430-450",
@@ -242,9 +255,12 @@ const char gSubMenu_BAT_TXT[][8] FW_ASSET =
 {
     "NONE",
     "VOLTAGE",
+#ifndef ENABLE_K10
     "PERCENT"
+#endif
 };
 
+#ifndef ENABLE_K10
 const char gSubMenu_BATTYP[][11] FW_ASSET =
 {
     "1600mAh K5",
@@ -259,6 +275,7 @@ const char gSubMenu_SET_NAV[][17] FW_ASSET =
     "LEFT\nRIGHT\nUV-K1",
     "UP\nDOWN\nUV-K5(8)",
 };
+#endif
 
 #ifndef ENABLE_FEAT_F4HWN
 const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
@@ -280,6 +297,11 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
 #ifdef ENABLE_FEAT_F4HWN
     const char gSubMenu_SET_PWR[][6] FW_ASSET =
     {
+#ifdef ENABLE_K10
+        "LOW",
+        "MID",
+        "HIGH"
+#else
         "< 20m",
         "125m",
         "250m",
@@ -287,6 +309,7 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
         "1",
         "2",
         "5"
+#endif
     };
 
     const char gSubMenu_SET_PTT[][8] FW_ASSET =
@@ -388,7 +411,10 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
     X(ACTION_OPT_REMOVE_OFFSET,  "REMOVE\nOFFSET") \
     X(ACTION_OPT_FOXHUNT,        "FOX HUNT") \
     X(ACTION_OPT_BEACON,         "BEACON") \
-    X(ACTION_OPT_TONECALL,       "TONE CALL")
+    X(ACTION_OPT_TONECALL,       "TONE CALL") \
+    X(ACTION_OPT_SPECTRUM,       "SPECTRUM") \
+    X(ACTION_OPT_GPS,            "GPS") \
+    X(ACTION_OPT_BLE,            "BLE")
 
 #define SIDEFUNCTION_NAME_ENTRY(action, name) [action] = name,
 const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][14] FW_ASSET =
@@ -452,6 +478,9 @@ uint8_t UI_MENU_GetViewPos(uint8_t id)
 // (ex. SetPwr colle a Power). CAT_ALL n'a pas de liste : il reprend MenuList
 // tel quel, donc ordre et numeros d'origine preserves.
 const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
+#ifdef ENABLE_K10
+    [CAT_K10]      = "GPS/BLE",
+#endif
     [CAT_CHANNELS] = "Channels",
     [CAT_SCAN]     = "Scan",
     [CAT_KEYS]     = "Keys",
@@ -488,7 +517,11 @@ static const uint8_t CatScan[]    = {
 #endif
 };
 static const uint8_t CatKeys[]    = {
-    MENU_F1SHRT, MENU_F1LONG, MENU_F2SHRT, MENU_F2LONG, MENU_MLONG, MENU_AUTOLK, MENU_SET_LCK,
+    MENU_F1SHRT, MENU_F1LONG, MENU_F2SHRT, MENU_F2LONG,
+#ifdef ENABLE_K10
+    MENU_F3SHRT, MENU_F3LONG,
+#endif
+    MENU_MLONG, MENU_AUTOLK, MENU_SET_LCK,
 #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
     MENU_SET_KEY,
 #endif
@@ -504,7 +537,10 @@ static const uint8_t CatPower[]   = {
 #endif
 };
 static const uint8_t CatDisplay[] = {
-    MENU_MDF, MENU_PONMSG, MENU_ABR, MENU_ABR_MIN, MENU_ABR_MAX,
+    MENU_MDF, MENU_PONMSG, MENU_ABR,
+#ifndef ENABLE_K10
+    MENU_ABR_MIN, MENU_ABR_MAX,
+#endif
     MENU_ABR_ON_TX_RX, MENU_SET_CTR, MENU_SET_INV, MENU_SET_MET, MENU_SET_GUI,
     MENU_VOL,
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT
@@ -523,11 +559,19 @@ static const uint8_t CatAudio[]   = {
 };
 static const uint8_t CatRadio[]   = { MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR };
 static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
+#ifdef ENABLE_K10
+static const uint8_t CatK10[]     = { MENU_K10_GPS, MENU_K10_BLE, MENU_K10_CLOCK, MENU_K10_TZ };
+static const uint8_t CatService[] = { MENU_F_LOCK, MENU_BATCAL, MENU_RESET };
+#else
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
+#endif
 
 typedef struct { const uint8_t *ids; uint8_t len; } cat_list_t;
 
 static const cat_list_t CategoryLists[CAT_COUNT] = {
+#ifdef ENABLE_K10
+    [CAT_K10]      = { CatK10,      ARRAY_SIZE(CatK10)      },
+#endif
     [CAT_CHANNELS] = { CatChannels, ARRAY_SIZE(CatChannels) },
     [CAT_SCAN]     = { CatScan,     ARRAY_SIZE(CatScan)     },
     [CAT_KEYS]     = { CatKeys,     ARRAY_SIZE(CatKeys)     },
@@ -1006,6 +1050,11 @@ void UI_DisplayMenu(void)
         case MENU_SET_PWR:
 #endif
         {
+#ifdef ENABLE_K10   /* USER / LOW / MID / HIGH, no watts table */
+            if (m == MENU_SET_PWR) MENU_SET_CHOICES(gSubMenu_SET_PWR);
+            else                   MENU_SET_CHOICES(gSubMenu_TXP);
+            goto copy_menu_choice;
+#else
             int32_t power = gSubMenuSelection;
 #ifdef ENABLE_FEAT_F4HWN
             if (m == MENU_SET_PWR)
@@ -1025,6 +1074,7 @@ void UI_DisplayMenu(void)
                 sprintf(String, "%s\n%sW", level, watts);
             }
             break;
+#endif
         }
 
         case MENU_R_DCS:
@@ -1131,6 +1181,7 @@ void UI_DisplayMenu(void)
             break;
         }
 
+#ifndef ENABLE_K10
         case MENU_ABR_MIN:
         case MENU_ABR_MAX:
             sprintf(String, "%d", gSubMenuSelection);
@@ -1140,6 +1191,7 @@ void UI_DisplayMenu(void)
             //else if(BACKLIGHT_GetBrightness() < 4)
             //    BACKLIGHT_SetBrightness(4);
             break;
+#endif
 
         case MENU_AM:
             strcpy(String, gModulationStr[gSubMenuSelection]);
@@ -1173,6 +1225,10 @@ void UI_DisplayMenu(void)
 #ifdef ENABLE_FEAT_F4HWN
         case MENU_SET_TMR:
         case MENU_S_PRI:
+#endif
+#ifdef ENABLE_K10
+        case MENU_K10_GPS:
+        case MENU_K10_BLE:
 #endif
             MENU_SET_CHOICES(gSubMenu_OFF_ON);
             goto copy_menu_choice;
@@ -1485,8 +1541,12 @@ void UI_DisplayMenu(void)
                     BATTERY_VoltsToPercent(gBatteryVoltageAverage));
                 UI_PrintStringSmallNormal(val, menu_item_x1 - 1, menu_item_x2, 3);
 
+#ifdef ENABLE_K10
+                UI_PrintStringSmallNormal("2600mAh K10", menu_item_x1 - 1, menu_item_x2, 5);
+#else
                 FW_ASSETS_STRCPY(val, gSubMenu_BATTYP, gEeprom.BATTERY_TYPE);
                 UI_PrintStringSmallNormal(val, menu_item_x1 - 1, menu_item_x2, 5);
+#endif
 
                 already_printed = true;
                 break;
@@ -1571,6 +1631,7 @@ void UI_DisplayMenu(void)
             break;
         }
 
+#ifndef ENABLE_K10
         case MENU_BATTYP:
             MENU_SET_CHOICES(gSubMenu_BATTYP);
             goto copy_menu_choice;
@@ -1578,6 +1639,7 @@ void UI_DisplayMenu(void)
         case MENU_SET_NAV:
             MENU_SET_CHOICES(gSubMenu_SET_NAV);
             goto copy_menu_choice;
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
         case MENU_SET_CFG:
@@ -1591,6 +1653,10 @@ void UI_DisplayMenu(void)
         case MENU_F1LONG:
         case MENU_F2SHRT:
         case MENU_F2LONG:
+#ifdef ENABLE_K10
+        case MENU_F3SHRT:
+        case MENU_F3LONG:
+#endif
         case MENU_MLONG:
         {
             const uint8_t action = gSubMenuSelection;
@@ -1618,6 +1684,21 @@ void UI_DisplayMenu(void)
                 gaugeMax = 120;
                 //#endif
             }
+            break;
+#endif
+
+#ifdef ENABLE_K10
+        case MENU_K10_CLOCK:
+            if (K10_Clock_Valid()) {
+                k10_tm_t tm;
+                K10_Clock_Split(K10_Clock_Local(), &tm);
+                sprintf(String, "%04u-%02u-%02u\n%02u:%02u:%02u", tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
+            } else {
+                strcpy(String, "NOT SET\nMENU=set");
+            }
+            break;
+        case MENU_K10_TZ:
+            K10_Clock_TzText(String, (uint8_t)gSubMenuSelection);
             break;
 #endif
 
