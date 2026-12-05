@@ -19,10 +19,7 @@ APRS 等可选功能是外置 flash 里的小程序。
 
 ## Branches
 
-| Branch | Content |
-|---|---|
-| `k10` | the UV-K10 Pro port (one commit on top of upstream v7.0) |
-| `main` | upstream armel/uv-k1-k5v3-firmware-custom, unchanged |
+`main` is the UV-K10 Pro port, on top of upstream v7.0 (armel's `main`).
 
 ## UV-K10 Pro specifics
 
