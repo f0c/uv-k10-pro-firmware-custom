@@ -129,6 +129,15 @@ const char gSubMenu_OFF_ON[][4] FW_ASSET =
     "ON"
 };
 
+#ifdef ENABLE_K10
+const char gSubMenu_K10_APOS[][5] FW_ASSET =   /* APRS TX position, as stock */
+{
+    "GNSS",
+    "FIX",
+    "BT"
+};
+#endif
+
 const char* gSubMenu_NA = "N/A";
 
 const char gSubMenu_RXMode[][16] FW_ASSET =
@@ -413,7 +422,9 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
     X(ACTION_OPT_BEACON,         "BEACON") \
     X(ACTION_OPT_TONECALL,       "TONE CALL") \
     X(ACTION_OPT_SPECTRUM,       "SPECTRUM") \
-    X(ACTION_OPT_GPS,            "GPS") \
+    X(ACTION_OPT_GPS,            "GNSS") \
+    X(ACTION_OPT_APRS,           "APRS") \
+    X(ACTION_OPT_APRS_LOG,       "APRS LOG") \
     X(ACTION_OPT_BLE,            "BLE")
 
 #define SIDEFUNCTION_NAME_ENTRY(action, name) [action] = name,
@@ -479,7 +490,7 @@ uint8_t UI_MENU_GetViewPos(uint8_t id)
 // tel quel, donc ordre et numeros d'origine preserves.
 const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
 #ifdef ENABLE_K10
-    [CAT_K10]      = "GPS/BLE",
+    [CAT_K10]      = "GNSS/BLE",
 #endif
     [CAT_CHANNELS] = "Channels",
     [CAT_SCAN]     = "Scan",
@@ -560,7 +571,7 @@ static const uint8_t CatAudio[]   = {
 static const uint8_t CatRadio[]   = { MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR };
 static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
 #ifdef ENABLE_K10
-static const uint8_t CatK10[]     = { MENU_K10_GPS, MENU_K10_BLE, MENU_K10_CLOCK, MENU_K10_TZ };
+static const uint8_t CatK10[]     = { MENU_K10_GPS, MENU_K10_APOS, MENU_K10_BLE, MENU_K10_CLOCK, MENU_K10_TZ };
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_BATCAL, MENU_RESET };
 #else
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
@@ -1232,6 +1243,11 @@ void UI_DisplayMenu(void)
 #endif
             MENU_SET_CHOICES(gSubMenu_OFF_ON);
             goto copy_menu_choice;
+#ifdef ENABLE_K10
+        case MENU_K10_APOS:
+            MENU_SET_CHOICES(gSubMenu_K10_APOS);
+            goto copy_menu_choice;
+#endif
 
 #if defined(ENABLE_FEAT_F4HWN) && defined(ENABLE_FEAT_F4HWN_LOGO_SAV)
         case MENU_SET_SAV:

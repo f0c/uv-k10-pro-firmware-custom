@@ -37,6 +37,7 @@
 #endif
 #ifdef ENABLE_K10
 #include "app/k10_gps.h"
+#include "app/k10_aprs.h"
 #endif
 #include "audio.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
@@ -148,6 +149,8 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_K10
     [ACTION_OPT_GPS] = &ACTION_Gps,
     [ACTION_OPT_BLE] = &ACTION_Ble,
+    [ACTION_OPT_APRS] = &ACTION_Aprs,
+    [ACTION_OPT_APRS_LOG] = &ACTION_AprsLog,
 #endif
 };
 
@@ -162,6 +165,8 @@ static_assert(ACTION_OPT_TONECALL == 24);
 static_assert(ACTION_OPT_SPECTRUM == 25);
 static_assert(ACTION_OPT_GPS == 26);
 static_assert(ACTION_OPT_BLE == 27);
+static_assert(ACTION_OPT_APRS == 28);
+static_assert(ACTION_OPT_APRS_LOG == 29);
 
 bool ACTION_IsAvailable(uint8_t action)
 {
@@ -595,6 +600,19 @@ void ACTION_Spectrum(void)
 #endif
 
 #ifdef ENABLE_K10
+/* stock "APRS POS": APRS TX (shortcut aprs) sends one frame and returns */
+void ACTION_Aprs(void)
+{
+    K10_APRS_SetOneshot(true);
+    ACTION_LaunchApp(APP_SHORTCUT_APRS);
+    K10_APRS_SetOneshot(false);         /* not installed, or it did not ask */
+}
+
+void ACTION_AprsLog(void)
+{
+    K10_APRS_ShowHistory();             /* stock INFO BOX: the history list */
+}
+
 void ACTION_Gps(void)
 {
     K10_GPS_SetEnabled(!gSetting_k10_gps);

@@ -538,9 +538,21 @@ typedef struct app_api {
     bool     (*si_io)(const uint8_t *cmd, uint8_t n, uint8_t *resp, uint8_t rn, uint16_t cts_ms);
     bool     (*si_patch)(void);
     uint16_t (*si_refclk)(void);
+
+    /* ---- UV-K10 Pro APRS (probe api_size >= APP_API_SIZE_K10_APRS) ----
+     * APP_K10_APRS_POSITION: p = app_gps_position_t, the position to send per
+     *   the menu APRSPs (GNSS fix / the phone's position); 0 for FIX or when
+     *   the source has none: keep the stored position.
+     * APP_K10_APRS_LOG_TX: p = an AX.25 frame without FCS, n bytes, just sent:
+     *   into the radio's APRS log.
+     * APP_K10_APRS_ONESHOT: 1 once when the side-key action APRS started the
+     *   app: send one frame, then return. */
+    int      (*k10_aprs)(uint8_t op, void *p, uint16_t n);
 #endif
 } app_api_t;
 #define APP_API_SIZE_K10 424u
+#define APP_API_SIZE_K10_APRS 428u
+enum { APP_K10_APRS_POSITION = 0, APP_K10_APRS_LOG_TX = 1, APP_K10_APRS_ONESHOT = 2 };
 
 /* Serial ports and serial_ctl state bits (API level 3). */
 enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
@@ -564,7 +576,7 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, tx_power) == 400u &&
                offsetof(app_api_t, gps_position) == 404u &&
 #if defined(ENABLE_K10) || defined(APP_K10)
-               sizeof(app_api_t) == APP_API_SIZE_K10,
+               sizeof(app_api_t) == APP_API_SIZE_K10_APRS,
 #else
                sizeof(app_api_t) == 408u,
 #endif

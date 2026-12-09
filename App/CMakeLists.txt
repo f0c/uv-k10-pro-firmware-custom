@@ -73,8 +73,12 @@ enable_feature(ENABLE_K10
     app/k10_gps.c
     driver/si4732.c
     driver/k10_ble.c
+    driver/k10_inject.c
     app/k10_clock.c
     app/k10_proto.c
+    app/k10_audio.c
+    app/k10_aprs.c
+    app/k10_aprs_rx.c
 )
 enable_feature(ENABLE_K10_TX)   # K10 TX path checked against stock 0x8006a98:
                                 # GPIO0 RX off, GPIO3/4 band path, GPIO1 PA on,

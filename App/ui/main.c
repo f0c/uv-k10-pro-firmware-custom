@@ -48,6 +48,7 @@
 #include "ui/main.h"
 #ifdef ENABLE_K10
 #include "app/k10_clock.h"
+#include "app/k10_aprs.h"
 extern int16_t gK10VfoRssi[2];
 #endif
 #include "ui/ui.h"
@@ -1247,8 +1248,16 @@ void UI_MAIN_TimeSlice10ms(void)
 static bool aprs_lines_on;
 static void UI_MAIN_DrawAprsLines(bool now)
 {
-    char t[16];
+    char call[12], dist[12], t[16];
     memset(gFrameBuffer[4], 0, 2u * LCD_WIDTH);
+    for (uint8_t k = 0; k < 2; k++) {            /* last stations heard with a position */
+        if (!K10_APRS_LastRow(k, call, dist))
+            break;
+        (k ? UI_PrintStringSmallNormal : UI_PrintStringSmallBold)(call, 2, 0, (uint8_t)(4 + k));
+        const uint8_t n = (uint8_t)strlen(dist);
+        if (n)
+            UI_PrintStringSmallNormal(dist, (uint8_t)(LCD_WIDTH - n * FONT_SMALL_PITCH), 0, (uint8_t)(4 + k));
+    }
 #ifdef ENABLE_SCAN_RANGES
     const bool time_ln = !gScanRangeStart;       /* scan range: line 6 holds its sub-tone */
 #else
@@ -1495,6 +1504,11 @@ void UI_DisplayMain(void)
     if (K10_Clock_EditActive()) {
         center_line = CENTER_LINE_IN_USE;
         K10_Clock_EditDraw();
+        return;
+    }
+    if (K10_APRS_PopupActive()) {          /* stock: the APRS popup replaces the main screen */
+        center_line = CENTER_LINE_IN_USE;
+        K10_APRS_DrawPopup();
         return;
     }
 #endif

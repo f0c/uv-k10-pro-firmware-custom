@@ -41,6 +41,7 @@
 #include "driver/uart.h"
 #ifdef ENABLE_K10
 #include "driver/k10_ble.h"
+#include "app/k10_audio.h"
 #include "app/k10_clock.h"
 #include "app/k10_proto.h"
 #include "app/k10_gps.h"
@@ -1754,6 +1755,39 @@ void UART_HandleCommand(uint32_t Port)
                     uint8_t  Reserved;
                 } Reply = { { 0x07D1, 2 }, status, 0u };
                 SendReply(Port, &Reply, sizeof(Reply));
+            }
+            break;
+        }
+        case 0x07E0: // K10 receive audio to the phone (app/k10_audio.c): u8 0 off / 1 on / other ask -> 0x07E1
+        {
+            const uint8_t op = pUART_Command->Header.Size ? pUART_Command->Data[0] : 0xFF;
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Status;        /* 0 ok, 2 no phone linked */
+                uint8_t  Audio[8];      /* on, capturing, seq, waiting, dropped u16, sent u16 */
+                uint8_t  Hooked;        /* the module runs the 15 ms hook */
+                uint8_t  Pad[2];
+            } Reply = { { 0x07E1, 12 }, 0, { 0 }, 0, { 0, 0 } };
+            if (op <= 1)
+                Reply.Status = K10_AUDIO_Set(op == 1);
+            K10_AUDIO_Status(Reply.Audio);
+            Reply.Hooked = K10_BLE_Hooked();
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+        case 0x07E4: // K10 load the 15 ms hook into the BLE module RAM (driver/k10_inject.c) -> 0x07E5
+        {
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Data[6];
+            } Reply;
+            bool run = false;
+            Reply.Header.ID   = 0x07E5;
+            Reply.Header.Size = K10_BLE_InjectCmd(pUART_Command->Data, pUART_Command->Header.Size, Reply.Data, &run);
+            SendReply(Port, &Reply, sizeof(Reply));
+            if (run) {
+                K10_AUDIO_Set(false);   /* the phone goes away meanwhile */
+                K10_BLE_InjectRun();
             }
             break;
         }

@@ -138,8 +138,10 @@ enum ACTION_OPT_t {
     ACTION_OPT_SPECTRUM       = 25,   /* resident spectrum (ENABLE_SPECTRUM) */
     ACTION_OPT_GPS            = 26,   /* UV-K10 Pro: toggle the built-in GNSS */
     ACTION_OPT_BLE            = 27,   /* UV-K10 Pro: toggle the BLE module */
+    ACTION_OPT_APRS           = 28,   /* UV-K10 Pro: APRS TX sends one frame (stock APRS POS) */
+    ACTION_OPT_APRS_LOG       = 29,   /* UV-K10 Pro: received / sent APRS frames */
 
-    ACTION_OPT_LEN            = 28
+    ACTION_OPT_LEN            = 30
 };
 
 #ifdef ENABLE_VOICE

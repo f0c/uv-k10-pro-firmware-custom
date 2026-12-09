@@ -13,6 +13,10 @@
 #include <string.h>
 #include "driver/k10_ble.h"
 #include "driver/bk4819.h"
+#include "driver/k10_inject.h"
+#include "driver/system.h"
+#include "app/k10_audio.h"
+#include "scheduler.h"
 #include "misc.h"
 #include "py32f071_ll_bus.h"
 #include "py32f071_ll_dma.h"
@@ -24,6 +28,9 @@
 #define BLE_DMA LL_DMA_CHANNEL_6
 
 uint8_t BLE_DMA_Buffer[256];
+
+static volatile uint16_t sTxN, sTxI;   /* audio frame being sent by the interrupt */
+static bool     sHooked;            /* the module runs the injected hook (15 ms) */
 
 static bool     gOn;
 static uint8_t  gRd;                 /* test-line parser read index */
@@ -91,6 +98,9 @@ void K10_BLE_SetEnabled(bool on)
         gTestArmed = false;
         gRate = 0;
     } else {
+        LL_USART_DisableIT_TXE(USART3);
+        sTxN = sTxI = 0;
+        sHooked = false;                /* power goes: the hook is gone */
         LL_USART_Disable(USART3);
         LL_DMA_DisableChannel(DMA1, BLE_DMA);
         pins(false);
@@ -108,11 +118,36 @@ uint16_t K10_BLE_RxPos(void)
     return (uint16_t)(sizeof(BLE_DMA_Buffer) - LL_DMA_GetDataLength(DMA1, BLE_DMA)) & 0xFFu;
 }
 
+/* audio frames go out by the TXE interrupt (15 ms each at 115200); anything
+ * sent the blocking way waits for that to finish */
+static uint8_t           sTx[4u + K10_AUDIO_PAYLOAD + 4u];
+
+void USART3_IRQHandler(void)
+{
+    if (LL_USART_IsActiveFlag_TXE(USART3) && LL_USART_IsEnabledIT_TXE(USART3)) {
+        if (sTxI < sTxN) {
+            LL_USART_TransmitData8(USART3, sTx[sTxI++]);
+            gTx++;
+        } else {
+            LL_USART_DisableIT_TXE(USART3);
+        }
+    }
+}
+
+static void tx_wait(void)
+{
+    for (uint32_t t = 0; sTxI < sTxN && t < 400000u; t++)
+        ;
+    LL_USART_DisableIT_TXE(USART3);
+    sTxN = sTxI = 0;
+}
+
 void K10_BLE_Send(const void *p, uint32_t n)
 {
     const uint8_t *b = (const uint8_t *)p;
     if (!gOn)
         return;
+    tx_wait();
     while (n--) {
         uint32_t t = 20000;
         while (!LL_USART_IsActiveFlag_TXE(USART3) && --t) {}
@@ -146,6 +181,7 @@ static uint8_t  gRxQuiet10ms = 255;
 static uint8_t  gTxGap10ms = 255;       /* since the last frame: the module forwards ~16 frames/s */
 static uint8_t  gGapTicks = 7, gQuietTicks = 3;   /* tunable: 'G<n>' / 'Q<n>' test lines */
 #define TX_GAP_10MS gGapTicks
+#define AUDIO_GAP_10MS 3u             /* with the hook: ~31.5 ms per notification */
 
 static void frame_now(const void *payload, uint16_t n);
 
@@ -215,8 +251,10 @@ static void module_byte(uint8_t b)
     if (gMf[n + 6] != 0xDC || gMf[n + 7] != 0xBA) return;
     if (K10_BLE_Crc8408(gMf + 4, n) != (uint16_t)(gMf[n + 4] | (gMf[n + 5] << 8))) return;
     const uint16_t id = (uint16_t)(gMf[4] | (gMf[5] << 8));
-    if (id == 0x0320)
+    if (id == 0x0320) {
         gNameDue = true;
+        sHooked = false;                /* the module started on its own: plain stock again */
+    }
     else if (id == 0x0323 && n >= 5) {
         const bool l = gMf[8] != 0;
         if (l != gBleLinked)
@@ -297,7 +335,8 @@ void K10_BLE_Service10ms(void)
         gRxQuiet10ms++;
     if (gTxGap10ms < 255)
         gTxGap10ms++;
-    if (gPendLen && gRxQuiet10ms >= gQuietTicks && gTxGap10ms >= TX_GAP_10MS)
+    if (gPendLen && gRxQuiet10ms >= gQuietTicks && sTxI >= sTxN &&
+        gTxGap10ms >= (K10_AUDIO_IsOn() ? AUDIO_GAP_10MS : TX_GAP_10MS))
         pend_flush();
 
     if (gNameDue) {                     /* stock answers 0x0320 with the advertised name */
@@ -387,4 +426,158 @@ void K10_BLE_SetBrr(uint16_t brr)
     gRxCount = 0;
     gLineLen = 0;
     memset(gK10BleRaw, 0xEE, sizeof(gK10BleRaw));
+}
+
+/* ---- receive audio frames (app/k10_audio.c) ---- */
+
+/* One AB CD frame of audio when the link is free: replies first, 30 ms since
+ * the last frame, nothing being written by the phone. False = try again. */
+bool K10_BLE_SendAudio(const uint8_t *payload, uint16_t n)
+{
+    if (!gOn || !gBleLinked || gPendLen || sTxI < sTxN || gTxGap10ms < AUDIO_GAP_10MS ||
+        gRxQuiet10ms < gQuietTicks || n + 8u > sizeof(sTx))
+        return false;
+    const uint16_t crc = K10_BLE_Crc8408(payload, n);
+    sTx[0] = 0xAB; sTx[1] = 0xCD; sTx[2] = (uint8_t)n; sTx[3] = (uint8_t)(n >> 8);
+    memcpy(sTx + 4, payload, n);
+    sTx[4 + n] = (uint8_t)crc; sTx[5 + n] = (uint8_t)(crc >> 8); sTx[6 + n] = 0xDC; sTx[7 + n] = 0xBA;
+    sTxI = 0;
+    sTxN = (uint16_t)(n + 8u);
+    gTxGap10ms = 0;
+    NVIC_SetPriority(USART3_4_IRQn, 3);
+    NVIC_EnableIRQ(USART3_4_IRQn);
+    LL_USART_EnableIT_TXE(USART3);
+    return true;
+}
+
+/* ---- loading the hook into the module (driver/k10_inject.c) ----
+ * The app stages the program here (0x07E4 op 1), then asks for the run (op 2);
+ * the radio answers, waits for the answer to leave and runs it: the module is
+ * powered off and on, so the phone is disconnected for about 3 s. */
+#define sBlob K10_AUDIO_Scratch()       /* 256 B, free while audio is off */
+static uint16_t sBlobMax;               /* highest staged byte + 1 */
+static uint8_t  sInjResult = 0xFF;      /* MI_* of the last run, 0xFF none yet */
+static uint8_t  sInjCount;
+static uint8_t  sInjRd;
+static uint16_t sRunLen;
+static uint32_t sRunAddr;
+
+bool K10_BLE_Hooked(void) { return gOn && sHooked; }
+
+static uint32_t crc32(const uint8_t *p, uint16_t n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    while (n--) {
+        c ^= *p++;
+        for (uint8_t i = 0; i < 8; i++)
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+static void inj_tx(const uint8_t *p, uint16_t n) { K10_BLE_Send(p, n); }
+static int inj_rx(void)
+{
+    if (sInjRd == (uint8_t)K10_BLE_RxPos())
+        return -1;
+    return BLE_DMA_Buffer[sInjRd++];
+}
+static void inj_delay(uint32_t ms) { SYSTEM_DelayMs(ms); }
+static uint32_t inj_now(void) { return SCHEDULER_GetTick10ms() * 10u; }
+static void inj_power(bool on)
+{
+    if (on) { K10_BlePower(true); pins(true); }
+    else    { pins(false); K10_BlePower(false); }      /* no TX into an unpowered module */
+}
+static void inj_baud(uint32_t baud)
+{
+    tx_wait();
+    for (uint32_t t = 200000u; !LL_USART_IsActiveFlag_TC(USART3) && t; t--)
+        ;
+    LL_USART_Disable(USART3);
+    USART3->BRR = (48000000u + baud / 2u) / baud;
+    LL_USART_Enable(USART3);
+}
+
+/* 0x07E4: d[0] op 0 ask, 1 stage (offset u16, n u8, data), 2 run (len u16,
+ * address u32, CRC-32 u32 of the staged bytes). out: status (0 ok / will run,
+ * 1 bad arguments, 2 CRC differs, 3 BLE off, 4 audio on), hooked, last result (0xFF none),
+ * runs, staged extent u16. Returns the answer length; *run = true: call
+ * K10_BLE_InjectRun once the answer is out. */
+uint8_t K10_BLE_InjectCmd(const uint8_t *d, uint16_t n, uint8_t *out, bool *run)
+{
+    const uint8_t op = n ? d[0] : 0;
+    uint8_t st = 0;
+    *run = false;
+    if ((op == 1 || op == 2) && !K10_AUDIO_Scratch()) {
+        st = 4;                         /* audio is on: turn it off first */
+    } else if (op == 1) {
+        const uint16_t off = n >= 4 ? (uint16_t)(d[1] | d[2] << 8) : 0xFFFFu;
+        const uint8_t  k = n >= 4 ? d[3] : 0;
+        if (n < 4u + k || off + k > 256u)
+            st = 1;
+        else {
+            memcpy(sBlob + off, d + 4, k);
+            if (off + k > sBlobMax)
+                sBlobMax = (uint16_t)(off + k);
+        }
+    } else if (op == 2) {
+        const uint16_t len = n >= 11 ? (uint16_t)(d[1] | d[2] << 8) : 0;
+        uint32_t addr, crc;
+        memcpy(&addr, d + 3, 4);
+        memcpy(&crc, d + 7, 4);
+        if (n < 11 || len < 4 || len > sBlobMax || addr < MI_ADDR_LO || addr + len > MI_ADDR_HI)
+            st = 1;
+        else if (crc32(sBlob, len) != crc)
+            st = 2;
+        else if (!gOn)
+            st = 3;
+        else {
+            sRunLen = len;
+            sRunAddr = addr;
+            *run = true;
+        }
+    } else if (op == 3) {
+        sBlobMax = 0;                   /* forget what was staged */
+    } else if (op != 0) {
+        st = 1;
+    }
+    out[0] = st;
+    out[1] = K10_BLE_Hooked();
+    out[2] = sInjResult;
+    out[3] = sInjCount;
+    out[4] = (uint8_t)sBlobMax;
+    out[5] = (uint8_t)(sBlobMax >> 8);
+    return 6;
+}
+
+/* blocking, about 3 s: the main loop stops meanwhile */
+void K10_BLE_InjectRun(void)
+{
+    if (!gOn || !sRunLen)
+        return;
+    tx_wait();
+    SYSTEM_DelayMs(80);                 /* the module needs a pause between frames */
+    while (gPendLen) {                  /* the answer to 0x07E4 must leave first */
+        pend_flush();
+        SYSTEM_DelayMs(80);
+    }
+    tx_wait();
+    SYSTEM_DelayMs(300);                /* ... and reach the phone */
+    if (!K10_AUDIO_Scratch())
+        return;
+    sInjRd = (uint8_t)K10_BLE_RxPos();
+    const mi_io_t io = { inj_tx, inj_rx, inj_delay, inj_now, inj_power, inj_baud };
+    sInjResult = MI_Run(&io, sBlob, sRunLen, sRunAddr);
+    sInjCount++;
+    sRunLen = 0;
+    sHooked = sInjResult == MI_OK;
+    gBleLinked = false;
+    gRd = (uint8_t)K10_BLE_RxPos();     /* what MI_Run read is not for the parsers */
+    gMfLen = 0;
+    gLineLen = 0;
+    gNameDue = true;                    /* the stock firmware asked for its name */
+    gRxQuiet10ms = 0;
+    gTxGap10ms = 0;
+    gUpdateStatus = true;
 }

@@ -48,6 +48,9 @@
 #endif
 #include "frequencies.h"
 #include "helper/battery.h"
+#ifdef ENABLE_K10
+#include "app/k10_audio.h"
+#endif
 #include "misc.h"
 #include "settings.h"
 #if defined(ENABLE_OVERLAY)
@@ -268,6 +271,13 @@ void BOARD_ADC_Init(void)
 
 void BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent)
 {
+#ifdef ENABLE_K10
+    if (K10_AUDIO_Capturing()) {        /* receive audio to the phone owns the regular group */
+        *pVoltage = K10_AUDIO_ReadBattery();
+        *pCurrent = 0;
+        return;
+    }
+#endif
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     /* An overlay app may hold the ADC on PA4 (RX audio capture): the battery
      * channel back for this conversion, whoever asks for it. */

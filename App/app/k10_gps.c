@@ -126,7 +126,7 @@ static void draw(bool on)
     char s[24];
     UI_DisplayClear();
     (void)on;
-    sprintf(s, "GPS %s  %s", gSetting_k10_gps ? "ON" : "PAGE",
+    sprintf(s, "GNSS %s %s", gSetting_k10_gps ? "ON" : "PAGE",
             gGps.valid == 'A' ? "FIX" : (gGps.sentences ? "NO FIX" : "--"));
     UI_PrintStringSmallBold(s, 0, 0, 0);
     sprintf(s, "UTC %s %s", gGps.time[0] ? gGps.time : "--:--:--", gGps.date);
@@ -139,7 +139,7 @@ static void draw(bool on)
     UI_PrintStringSmallNormal(s, 0, 0, 4);
     sprintf(s, "NMEA %u  SI4732 %s", (unsigned)gGps.sentences, gSi ? "YES" : "NO");
     UI_PrintStringSmallNormal(s, 0, 0, 5);
-    UI_PrintStringSmallNormal(gSetting_k10_gps ? "* GPS OFF  EXIT" : "* GPS ON   EXIT", 0, 0, 6);
+    UI_PrintStringSmallNormal(gSetting_k10_gps ? "* GNSS OFF EXIT" : "* GNSS ON  EXIT", 0, 0, 6);
     ST7565_BlitFullScreen();
 }
 
@@ -340,6 +340,15 @@ void K10_GPS_SetPhonePos(uint32_t lat, char ns, uint32_t lon, char ew)
     if (ns == 'S') gPhoneLat = -gPhoneLat;
     if (ew == 'W') gPhoneLon = -gPhoneLon;
     gPhoneValid = true;
+}
+
+bool K10_GPS_PhonePos(int32_t *lat_ude, int32_t *lon_ude)
+{
+    if (!gPhoneValid)
+        return false;
+    *lat_ude = gPhoneLat;
+    *lon_ude = gPhoneLon;
+    return true;
 }
 
 bool K10_GPS_AppPos(int32_t *lat_cas, int32_t *lon_cas)
