@@ -17,7 +17,7 @@ bool     K10_BLE_Linked(void);
 uint16_t K10_BLE_Crc8408(const uint8_t *p, uint16_t n);   /* stock frame CRC */
 uint16_t K10_BLE_RxPos(void);            /* DMA write index into BLE_DMA_Buffer */
 void     K10_BLE_Service10ms(void);
-void     K10_BLE_Diag(uint32_t out[18]);
+void     K10_BLE_Diag(uint8_t o[32]);   /* 0x07E8 */
 void     K10_BLE_SetBrr(uint16_t brr);     /* serial 0x07B0: counters + USART3/DMA/GPIO regs */      /* follows the setting + throughput test */
 
 

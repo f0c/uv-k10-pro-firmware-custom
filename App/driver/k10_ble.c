@@ -176,11 +176,16 @@ uint16_t K10_BLE_Crc8408(const uint8_t *p, uint16_t n)
  * MCU bytes that arrive while it is still handling the phone's write (the
  * echo / handshake answers went missing, spontaneous frames got through). */
 static uint8_t  gPend[400];
+static uint8_t  sPendDrops;           /* 0x07E8 diagnostics */
+static uint16_t sFramesOut;
 static uint16_t gPendLen;
 static uint8_t  gRxQuiet10ms = 255;
 static uint8_t  gTxGap10ms = 255;       /* since the last frame: the module forwards ~16 frames/s */
-static uint8_t  gGapTicks = 7, gQuietTicks = 3;   /* tunable: 'G<n>' / 'Q<n>' test lines */
+static uint8_t  gGapTicks = 7, gQuietTicks = 8;   /* tunable: 'G<n>' / 'Q<n>' test lines. Quiet 80 ms: iPhone
+                                                     * (30 ms interval) gets the write response a whole event
+                                                     * later; an answer that meets it in the module is lost */
 #define TX_GAP_10MS gGapTicks
+#define AUDIO_QUIET_10MS 3u           /* audio runs hooked (15 ms): the write response is gone by then */
 #define AUDIO_GAP_10MS 3u             /* with the hook: ~31.5 ms per notification */
 
 static void frame_now(const void *payload, uint16_t n);
@@ -194,8 +199,10 @@ void K10_BLE_SendFrame(const void *payload, uint16_t n)
         gTxGap10ms = 0;
         return;
     }
-    if (gPendLen + n + 2u > sizeof(gPend))
+    if (gPendLen + n + 2u > sizeof(gPend)) {
+        sPendDrops++;
         return;                         /* full: drop (the phone retries) */
+    }
     gPend[gPendLen++] = (uint8_t)n;
     gPend[gPendLen++] = (uint8_t)(n >> 8);
     memcpy(gPend + gPendLen, payload, n);
@@ -213,9 +220,20 @@ static void pend_flush(void)
     memmove(gPend, gPend + 2 + n, gPendLen);
 }
 
+static void tx_start(uint16_t n);
+
 static void frame_now(const void *payload, uint16_t n)
 {
+    sFramesOut++;
     const uint16_t crc = K10_BLE_Crc8408((const uint8_t *)payload, n);
+    if (n + 8u <= sizeof(sTx)) {        /* by the TXE interrupt: no gaps while the audio DMA runs */
+        tx_wait();
+        sTx[0] = 0xAB; sTx[1] = 0xCD; sTx[2] = (uint8_t)n; sTx[3] = (uint8_t)(n >> 8);
+        memcpy(sTx + 4, payload, n);
+        sTx[4 + n] = (uint8_t)crc; sTx[5 + n] = (uint8_t)(crc >> 8); sTx[6 + n] = 0xDC; sTx[7 + n] = 0xBA;
+        tx_start((uint16_t)(n + 8u));
+        return;
+    }
     const uint8_t hdr[4] = { 0xAB, 0xCD, (uint8_t)n, (uint8_t)(n >> 8) };
     const uint8_t ftr[4] = { (uint8_t)crc, (uint8_t)(crc >> 8), 0xDC, 0xBA };
     K10_BLE_Send(hdr, 4);
@@ -391,27 +409,21 @@ void K10_BLE_Service10ms(void)
     if (!gRate) { nb = 0; age = 0; }
 }
 
-void K10_BLE_Diag(uint32_t out[18])
+/* 0x07E8: link state for debugging lost answers, 32 B */
+void K10_BLE_Diag(uint8_t o[32])
 {
-    out[0] = gOn | (gTestArmed << 1) | ((uint32_t)gLineLen << 8);
-    out[1] = gRxCount;
-    out[2] = gTx;
-    out[3] = K10_BLE_RxPos() | ((uint32_t)gRd << 16);
-    out[4] = USART3->SR;
-    out[5] = USART3->CR1 | (USART3->CR3 << 16);
-    out[6] = USART3->BRR;
-    out[7] = DMA1_Channel6->CCR | (DMA1_Channel6->CNDTR << 16);
-    out[8] = GPIOB->MODER;
-    out[9] = GPIOB->AFR[1];
-    out[10] = RCC->CR;
-    out[11] = RCC->ICSCR;
-    out[13] = RTC->CNTL | (RTC->CNTH << 16);   /* clock check */
-    out[12] = RCC->BDCR;
-    /* the 16 most recently received bytes */
+    o[0] = (uint8_t)gPendLen; o[1] = (uint8_t)(gPendLen >> 8);
+    o[2] = gRxQuiet10ms; o[3] = gTxGap10ms;
+    o[4] = (uint8_t)sTxI; o[5] = (uint8_t)sTxN;
+    o[6] = (uint8_t)(gOn | gBleLinked << 1 | K10_BLE_Hooked() << 2 | K10_AUDIO_IsOn() << 3 | gTestArmed << 4);
+    o[7] = sPendDrops;
+    o[8] = (uint8_t)sFramesOut; o[9] = (uint8_t)(sFramesOut >> 8);
     const uint8_t w = (uint8_t)K10_BLE_RxPos();
-    uint8_t *o = (uint8_t *)&out[14];
-    for (uint8_t i = 0; i < 16; i++)
-        o[i] = BLE_DMA_Buffer[(uint8_t)(w - 16u + i)];
+    o[10] = w; o[11] = gRd;
+    o[12] = (uint8_t)USART3->SR; o[13] = (uint8_t)(USART3->CR1 >> 3);   /* TXEIE at bit 4 */
+    o[14] = (uint8_t)gRxCount; o[15] = (uint8_t)(gRxCount >> 8);
+    for (uint8_t i = 0; i < 16; i++)    /* the 16 most recently received bytes */
+        o[16 + i] = BLE_DMA_Buffer[(uint8_t)(w - 16u + i)];
 }
 
 /* serial 0x07B2: try another USART3 divider (baud = 48 MHz / brr), clear counters */
@@ -435,19 +447,25 @@ void K10_BLE_SetBrr(uint16_t brr)
 bool K10_BLE_SendAudio(const uint8_t *payload, uint16_t n)
 {
     if (!gOn || !gBleLinked || gPendLen || sTxI < sTxN || gTxGap10ms < AUDIO_GAP_10MS ||
-        gRxQuiet10ms < gQuietTicks || n + 8u > sizeof(sTx))
+        gRxQuiet10ms < AUDIO_QUIET_10MS || n + 8u > sizeof(sTx))
         return false;
     const uint16_t crc = K10_BLE_Crc8408(payload, n);
     sTx[0] = 0xAB; sTx[1] = 0xCD; sTx[2] = (uint8_t)n; sTx[3] = (uint8_t)(n >> 8);
     memcpy(sTx + 4, payload, n);
     sTx[4 + n] = (uint8_t)crc; sTx[5 + n] = (uint8_t)(crc >> 8); sTx[6 + n] = 0xDC; sTx[7 + n] = 0xBA;
-    sTxI = 0;
-    sTxN = (uint16_t)(n + 8u);
+    tx_start((uint16_t)(n + 8u));
     gTxGap10ms = 0;
-    NVIC_SetPriority(USART3_4_IRQn, 3);
+    return true;
+}
+
+static void tx_start(uint16_t n)
+{
+    sTxI = 0;
+    sTxN = n;
+    NVIC_SetPriority(USART3_4_IRQn, 0);   /* above the audio DMA (2): the stock module sends a notification
+                                          * after ~4 idle bytes, a stalled frame arrives in pieces and is lost */
     NVIC_EnableIRQ(USART3_4_IRQn);
     LL_USART_EnableIT_TXE(USART3);
-    return true;
 }
 
 /* ---- loading the hook into the module (driver/k10_inject.c) ----

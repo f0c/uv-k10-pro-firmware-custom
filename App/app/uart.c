@@ -229,12 +229,14 @@ typedef union
     enum { K10_DIALECT_K5, K10_DIALECT_PLAIN, K10_DIALECT_XOR };
     static uint8_t gK10Dialect[3] = { [UART_PORT_BLE] = K10_DIALECT_PLAIN };  /* BLE: stock app first */
     static bool    gK10Session;                          /* 0x02D7 seen */
+    static uint16_t gBleCmdCount, gBleLastId;            /* 0x07E8 diagnostics */
     static bool k10_stock_id(uint16_t id)
     {
         return (id >= 0x02BCu && id <= 0x02E1u) || id == 0x05DDu ||
                id == 0x0514u || id == 0x051Bu || id == 0x051Du ||
                id == 0x07A0u || id == 0x07A2u ||
-               (id >= 0x07C0u && id <= 0x07E0u);
+               (id >= 0x07C0u && id <= 0x07E0u) ||
+               id == 0x07E4u || id == 0x07E8u;        /* fork1: module hook, link diagnostics */
     }
 #endif
 
@@ -1210,6 +1212,8 @@ void UART_HandleCommand(uint32_t Port)
     else if (Port == UART_PORT_BLE)
     {
         pUART_Command = &BLE_Command;
+        gBleCmdCount++;
+        gBleLastId = pUART_Command->Header.ID;
     }
 #endif
     else
@@ -1772,6 +1776,17 @@ void UART_HandleCommand(uint32_t Port)
                 Reply.Status = K10_AUDIO_Set(op == 1);
             K10_AUDIO_Status(Reply.Audio);
             Reply.Hooked = K10_BLE_Hooked();
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+        case 0x07E8: // K10 BLE link diagnostics -> 0x07E9: BLE commands handled u16, last ID u16, K10_BLE_Diag 32 B
+        {
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint16_t Count, LastId;
+                uint8_t  Diag[32];
+            } Reply = { { 0x07E9, 36 }, gBleCmdCount, gBleLastId, { 0 } };
+            K10_BLE_Diag(Reply.Diag);
             SendReply(Port, &Reply, sizeof(Reply));
             break;
         }

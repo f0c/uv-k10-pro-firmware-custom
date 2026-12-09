@@ -27,7 +27,9 @@
 #define AU_TIM    TIM3
 #define AU_DMA_CH LL_DMA_CHANNEL_1          /* 2 UART/GPS, 3 voice, 4/5 flash, 6 BLE, 7 backlight */
 #define AU_ARR    3636u                     /* 48 MHz / 3636 = 13.2013 kHz */
-#define AU_SLOTS  2u                        /* frames waiting: 80 ms */
+#define AU_SLOTS  3u                        /* frames waiting: 120 ms (a phone command costs ~1.5 frames) */
+#define AU_WRAP   255u                      /* head/tail run 0..254: a multiple of AU_SLOTS */
+#define AU_NEXT(x) ((uint8_t)((x) + 1u >= AU_WRAP ? 0u : (x) + 1u))
 #define L_UP      20u                       /* 13.2 kHz x 20 / 33 = 8.0008 kHz */
 #define M_DOWN    33u
 #define TAPS      12u
@@ -65,7 +67,12 @@ static uint16_t          au_last_left;
 static uint8_t           au_stuck;
 
 static uint8_t           sFrame[AU_SLOTS][K10_AUDIO_PAYLOAD];
-static volatile uint8_t  sHead, sTail;      /* free running */
+static volatile uint8_t  sHead, sTail;      /* free running, 0..AU_WRAP-1 */
+static inline uint8_t AU_WAITING(void)       /* one read each: the DMA interrupt moves sHead */
+{
+    const uint8_t h = sHead, t = sTail;
+    return (uint8_t)(h >= t ? h - t : h + AU_WRAP - t);
+}
 static uint16_t          sFill;             /* samples in the frame being built */
 static uint8_t           sPhase;            /* position of the next output, 0..19 of 20 */
 static uint8_t           sSkip;             /* inputs to take before the next output */
@@ -97,7 +104,7 @@ static void output(int16_t s)
 {
     uint8_t *f = sFrame[sHead % AU_SLOTS];
     if (sFill == 0)
-        sFull = (uint8_t)(sHead - sTail) >= AU_SLOTS;   /* never write over a waiting frame */
+        sFull = AU_WAITING() >= AU_SLOTS;   /* never write over a waiting frame */
     if (sFill == 0 && !sFull) {
         f[0] = (uint8_t)K10_AUDIO_ID; f[1] = (uint8_t)(K10_AUDIO_ID >> 8);
         f[2] = (uint8_t)(K10_AUDIO_PAYLOAD - 4u); f[3] = 0;
@@ -119,7 +126,7 @@ static void output(int16_t s)
     if (sFull)
         sDropped++;
     else
-        sHead++;
+        sHead = AU_NEXT(sHead);
 }
 
 /* 64 new samples at ring[pos..pos+63] of the 128 sample ring -> 8 kHz */
@@ -259,7 +266,7 @@ void K10_AUDIO_Status(uint8_t out[8])
     out[0] = sOn;
     out[1] = au_on;
     out[2] = sSeq;
-    out[3] = (uint8_t)(sHead - sTail);
+    out[3] = AU_WAITING();
     out[4] = (uint8_t)sDropped; out[5] = (uint8_t)(sDropped >> 8);
     out[6] = (uint8_t)sSent;    out[7] = (uint8_t)(sSent >> 8);
 }
@@ -290,7 +297,7 @@ void K10_AUDIO_Service10ms(void)
     }
 
     if (sOn && sHead != sTail && K10_BLE_SendAudio(sFrame[sTail % AU_SLOTS], K10_AUDIO_PAYLOAD)) {
-        sTail++;
+        sTail = AU_NEXT(sTail);
         sSent++;
     }
 }
