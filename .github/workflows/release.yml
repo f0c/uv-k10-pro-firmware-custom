@@ -1,0 +1,69 @@
+name: Release
+
+# Push a tag v<K10_BLE_VERSION> (App/version.h) to publish:
+#  - a GitHub release with the firmware, all K10 apps (zip) and manifest.json
+#  - GitHub Pages (Settings -> Pages -> Source: GitHub Actions) with the same
+#    files, read by the web flasher https://f0c.github.io/uv-k10-pro-flasher/
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Version
+      id: ver
+      run: |
+        v=$(sed -n 's/^#define K10_BLE_VERSION "\(.*\)"$/\1/p' App/version.h)
+        test -n "$v"
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+          echo "::error::tag $GITHUB_REF_NAME does not match K10_BLE_VERSION $v"; exit 1
+        fi
+
+    - name: Build firmware and K10 apps
+      run: |
+        chmod +x compile-firmware.sh compile-app.sh
+        ./compile-firmware.sh K10
+        APP_TARGET=k10 ./compile-app.sh All
+
+    - name: Lay out the release
+      run: |
+        v=${{ steps.ver.outputs.version }}
+        python3 tools/release_manifest.py --version "$v" \
+          --fw build/K10/f4hwn.k10.bin --apps build/Apps-K10 --out site
+        (cd "site/v$v/apps" && zip -q "../k10pro-apps.v$v.zip" *.app)
+
+    - name: GitHub release
+      if: github.ref_type == 'tag'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        v=${{ steps.ver.outputs.version }}
+        gh release create "$GITHUB_REF_NAME" \
+          "site/v$v/k10pro.v$v.bin" "site/v$v/k10pro-apps.v$v.zip" site/manifest.json \
+          --title "K10 Pro BLE v$v" \
+          --notes "Firmware k10pro.v$v.bin and all overlay apps built for the UV-K10 Pro (APP_TARGET=k10). Install both from the web flasher: https://f0c.github.io/uv-k10-pro-flasher/"
+
+    - uses: actions/configure-pages@v5
+    - uses: actions/upload-pages-artifact@v3
+      with:
+        path: site
+    - id: deploy
+      uses: actions/deploy-pages@v4

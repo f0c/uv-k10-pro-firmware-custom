@@ -11,12 +11,12 @@ uv-k1-k5v3-firmware-custom（v7.0）移植而来，保持上游的做法：电�
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Early version (0.1.x).** Tested on a UV-K10 Pro: receive, APRS decoding on
+> **Version 1.0.** Tested on a UV-K10 Pro: receive, APRS decoding on
 > the standby screen, and receive audio to an iPhone over the stock BLE module.
 > Back up the external flash (calibration at 0x020000) before flashing, and
 > keep the stock firmware at hand. Use it at your own risk.
 >
-> **早期版本（0.1.x）。** 已在 UV-K10 Pro 上实测接收、待机界面 APRS 解码，以及经原厂蓝牙模块把接收音频送到 iPhone。
+> **1.0 版。** 已在 UV-K10 Pro 上实测接收、待机界面 APRS 解码，以及经原厂蓝牙模块把接收音频送到 iPhone。
 > 刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
 
 ## Branches
@@ -53,13 +53,17 @@ APRS 等可选功能是外置 flash 里的小程序。
 > 等）。放宽后可能在航空、海事、公共安全等禁止发射的频率上发射，也可能在 K10 发射电路未校准的
 > 频率上产生杂散或损坏功放，是否放宽由你决定，后果由你负责。
 
-## Source only / 仅源码
+## Releases / 发布
 
-No binary releases are published: build the firmware from source (see below).
-Each K10 build also copies itself to `archive/k10pro.v<version>.bin`; those
-files stay local (git-ignored).
-本仓库只提供源码，不发布编译好的固件。每次编译 K10 会把固件另存为
-`archive/k10pro.v<版本>.bin`，这些文件只留在本地，不进仓库。
+Built firmware and apps are published for every version tag `v<version>`:
+the [GitHub releases](https://github.com/f0c/uv-k10-pro-firmware-custom/releases)
+and the [web flasher](https://f0c.github.io/uv-k10-pro-flasher/), which installs
+them over USB. Local builds also copy themselves to `archive/k10pro.v<version>.bin`
+(git-ignored).
+每个版本标签 `v<版本>` 都会由 GitHub 编译并发布固件和小程序：见
+[发布页](https://github.com/f0c/uv-k10-pro-firmware-custom/releases)，或用
+[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)经 USB 直接安装。本地编译另存的
+`archive/k10pro.v<版本>.bin` 不进仓库。
 
 ## UV-K10 Pro specifics
 
