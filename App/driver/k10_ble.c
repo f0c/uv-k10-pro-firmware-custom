@@ -1,8 +1,8 @@
 /* UV-K10 Pro BLE link. Stock: power on = BK4829 GPIO5 + PB10/PB11 AF4 with
  * pull-up (0x8018994 / 0x801ab38), USART3 115200, RX by DMA; power off returns
  * PB10 to an input. Here the link carries the same K5 programming protocol as
- * USB/UART (app/uart.c, UART_PORT_BLE) plus a throughput test compatible with
- * uv-k10pro/bletest/ble_rate.py:
+ * USB/UART (app/uart.c, UART_PORT_BLE); debug builds (ENABLE_K10_BLE_DEBUG)
+ * add a throughput test:
  *   phone -> radio  "R<n>\n"  stream 32 B packets at n B/s (0 = stop)
  *                   "E<x>\n"  echo the line back
  *   radio -> phone  55 AA seq16 27 B (seq+i) sum8        data
@@ -33,13 +33,15 @@ static volatile uint16_t sTxN, sTxI;   /* audio frame being sent by the interrup
 static bool     sHooked;            /* the module runs the injected hook (15 ms) */
 
 static bool     gOn;
-static uint8_t  gRd;                 /* test-line parser read index */
+static uint8_t  gRd;                 /* module-frame parser read index */
+static uint32_t gTx;
+#ifdef ENABLE_K10_BLE_DEBUG             /* ASCII test lines, throughput test, 0x07E8 */
 static char     gLine[24];
 static uint8_t  gLineLen;
 static bool     gTestArmed;
 static uint16_t gRate, gSeq, gErr, gTick;
-static uint32_t gCredit, gTx, gRxCount, gUp;
-uint8_t  gK10BleRaw[128];            /* first 128 bytes after enable/clear, raw */
+static uint32_t gCredit, gRxCount, gUp;
+#endif
 
 static void pins(bool af)
 {
@@ -94,9 +96,11 @@ void K10_BLE_SetEnabled(bool on)
         LL_USART_Enable(USART3);
 
         gRd = (uint8_t)K10_BLE_RxPos();
+#ifdef ENABLE_K10_BLE_DEBUG
         gLineLen = 0;
         gTestArmed = false;
         gRate = 0;
+#endif
     } else {
         LL_USART_DisableIT_TXE(USART3);
         sTxN = sTxI = 0;
@@ -255,10 +259,12 @@ static void module_byte(uint8_t b)
 {
     if (gMfLen == 0 && b != 0xAB) return;
     if (gMfLen == 1 && b != 0xCD) { gMfLen = (b == 0xAB) ? 1 : 0; return; }
+#ifdef ENABLE_K10_BLE_DEBUG
     if (gMfLen == 1) {                  /* AB CD: a programming frame or a module event: */
         gTestArmed = false;             /* stop the throughput-test stream / status packets */
         gRate = 0;
     }
+#endif
     if (gMfLen >= sizeof(gMf)) { gMfLen = 0; return; }
     gMf[gMfLen++] = b;
     if (gMfLen < 4) return;
@@ -281,6 +287,7 @@ static void module_byte(uint8_t b)
     }
 }
 
+#ifdef ENABLE_K10_BLE_DEBUG
 static void test_line(void)
 {
     gLine[gLineLen] = 0;
@@ -308,6 +315,7 @@ static void test_line(void)
         K10_BLE_SendFrame(gLine, (uint16_t)(gLineLen + 1u));
     }
 }
+#endif
 
 void K10_BLE_Service10ms(void)
 {
@@ -319,15 +327,15 @@ void K10_BLE_Service10ms(void)
     if (!gOn)
         return;
 
-    /* ASCII test lines (the protocol parser skips everything that is not AB CD) */
+    /* module frames (0x0320 / 0x0323); debug builds also take ASCII test lines
+     * (the protocol parser skips everything that is not AB CD) */
     const uint8_t wr = (uint8_t)K10_BLE_RxPos();
     while (gRd != wr) {
         const char c = (char)BLE_DMA_Buffer[gRd++];
-        if (gRxCount < sizeof(gK10BleRaw))
-            gK10BleRaw[gRxCount] = (uint8_t)c;
-        gRxCount++;
         gRxQuiet10ms = 0;
         module_byte((uint8_t)c);
+#ifdef ENABLE_K10_BLE_DEBUG
+        gRxCount++;
         if (c == 0)
             continue;               /* the module emits 0x00 runs around (dis)connects */
         if ((uint8_t)c < 0x20 && c != '\n' && c != '\r') {
@@ -347,6 +355,7 @@ void K10_BLE_Service10ms(void)
         } else {
             gLineLen = 0;
         }
+#endif
     }
 
     if (gRxQuiet10ms < 255)
@@ -364,6 +373,7 @@ void K10_BLE_Service10ms(void)
         K10_BLE_SendFrame(m, sizeof(m));
     }
 
+#ifdef ENABLE_K10_BLE_DEBUG
     if (!gTestArmed)
         return;
 
@@ -407,8 +417,10 @@ void K10_BLE_Service10ms(void)
         age = 0;
     }
     if (!gRate) { nb = 0; age = 0; }
+#endif
 }
 
+#ifdef ENABLE_K10_BLE_DEBUG
 /* 0x07E8: link state for debugging lost answers, 32 B */
 void K10_BLE_Diag(uint8_t o[32])
 {
@@ -426,19 +438,7 @@ void K10_BLE_Diag(uint8_t o[32])
         o[16 + i] = BLE_DMA_Buffer[(uint8_t)(w - 16u + i)];
 }
 
-/* serial 0x07B2: try another USART3 divider (baud = 48 MHz / brr), clear counters */
-void K10_BLE_SetBrr(uint16_t brr)
-{
-    if (!gOn || brr < 16u)
-        return;
-    LL_USART_Disable(USART3);
-    USART3->BRR = brr;
-    LL_USART_Enable(USART3);
-    memset(BLE_DMA_Buffer, 0x55, sizeof(BLE_DMA_Buffer));
-    gRxCount = 0;
-    gLineLen = 0;
-    memset(gK10BleRaw, 0xEE, sizeof(gK10BleRaw));
-}
+#endif
 
 /* ---- receive audio frames (app/k10_audio.c) ---- */
 
@@ -593,7 +593,9 @@ void K10_BLE_InjectRun(void)
     gBleLinked = false;
     gRd = (uint8_t)K10_BLE_RxPos();     /* what MI_Run read is not for the parsers */
     gMfLen = 0;
+#ifdef ENABLE_K10_BLE_DEBUG
     gLineLen = 0;
+#endif
     gNameDue = true;                    /* the stock firmware asked for its name */
     gRxQuiet10ms = 0;
     gTxGap10ms = 0;

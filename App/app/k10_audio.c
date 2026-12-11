@@ -1,7 +1,7 @@
 /* Receive audio: the APRS decoder on the standby screen and the phone through
  * the stock BLE module, see k10_audio.h.
  *
- * Capture as the K10 APRS branch (uv-k10-pro-ble-firmware app/k10_aprs_af.c):
+ * Capture as the companion K10 BLE firmware (app/k10_aprs_af.c there):
  * PB1 = ADC channel 9, TIM3 TRGO starts each conversion at 13.2 kHz, DMA
  * channel 1 fills 2 x 64 samples, the half / full interrupts feed the APRS
  * demodulator (k10_aprs_rx.c, tuned for 13.2 kHz) and, when the phone wants

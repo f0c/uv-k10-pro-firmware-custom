@@ -1,7 +1,7 @@
 /* BLE module RAM injection through the ROM download mode, see k10_inject.h.
- * Command formats and timing as tested on a real module on 2026-12-07
- * (uv-k10-bletest/tools/phy6235_inject.py) and against the real ROM in the
- * emulator (uv-k10-phy6235/test/inject/emu_uartrun.py). Commands end with CR:
+ * Command formats and timing as tested on a real module on 2026-12-07 (a host
+ * script over the radio's USB bridge) and against the real ROM in an emulator.
+ * Commands end with CR:
  * without it the ROM only acts on them when the next bytes come in. */
 #include <string.h>
 #include "k10_inject.h"
@@ -168,7 +168,7 @@ uint8_t MI_Run(const mi_io_t *p, const uint8_t *img, uint16_t len, uint32_t addr
     if (len < 4u || len > MI_MAX_LEN || addr < MI_ADDR_LO || addr + len > MI_ADDR_HI || (addr & 3u))
         return MI_BAD_ARGS;
     const uint8_t r = run(img, len, addr);
-    if (r != MI_OK && r != MI_NO_BOOT) {                /* leave the module running stock */
+    if (r != MI_OK) {       /* leave the module running stock (also when it went quiet after the jump) */
         io->baud(115200);
         io->power(false);
         io->delay_ms(600);

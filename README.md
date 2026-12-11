@@ -11,11 +11,13 @@ uv-k1-k5v3-firmware-custom（v7.0）移植而来，保持上游的做法：电�
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Experimental.** This build has not been tested on a radio yet. Back up the
-> external flash (calibration at 0x020000) before flashing, and keep the stock
-> firmware at hand. Use it at your own risk.
+> **Early version (0.1.x).** Tested on a UV-K10 Pro: receive, APRS decoding on
+> the standby screen, and receive audio to an iPhone over the stock BLE module.
+> Back up the external flash (calibration at 0x020000) before flashing, and
+> keep the stock firmware at hand. Use it at your own risk.
 >
-> **实验版本，尚未上机实测。** 刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
+> **早期版本（0.1.x）。** 已在 UV-K10 Pro 上实测接收、待机界面 APRS 解码，以及经原厂蓝牙模块把接收音频送到 iPhone。
+> 刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
 
 ## Branches
 
@@ -54,15 +56,25 @@ APRS 等可选功能是外置 flash 里的小程序。
 ## Source only / 仅源码
 
 No binary releases are published: build the firmware from source (see below).
-本仓库只提供源码，不发布编译好的固件。
+Each K10 build also copies itself to `archive/k10pro.v<version>.bin`; those
+files stay local (git-ignored).
+本仓库只提供源码，不发布编译好的固件。每次编译 K10 会把固件另存为
+`archive/k10pro.v<版本>.bin`，这些文件只留在本地，不进仓库。
 
 ## UV-K10 Pro specifics
 
 - **Board**: application at 0x08002000 (120 KiB; the K10 bootloader is 8 KiB),
   K10 pin map, 16 MHz crystal, 4x5 keypad plus 3 side keys, RGB LCD backlight,
   K10 TX path, stock calibration read from 0x020000, soft power switch.
-- **APRS** through the upstream apps (APRS RX, APRS TX, Beacon, Digi, KISS TNC):
-  on the K10 their receive audio comes from PB1 (ADC channel 9).
+- **APRS RX, resident**: on the standby screen the receive audio (PB1, ADC
+  channel 9, 13.2 kHz) goes through an AFSK 1200 demodulator; a decoded frame
+  opens a stock-style popup (station, position, distance and bearing with a
+  compass), the last stations show on the main screen, and every frame is kept
+  in a 240-entry log (stock record format) that the side key opens.
+- **APRS TX** is the APRS TX app (also on side key 3): the position comes from
+  the GNSS fix, a fixed position or the phone (menu `APRSPs`), and sent frames
+  go into the same log. The other upstream apps (Beacon, Digi, KISS TNC) take
+  their receive audio from PB1 as well.
 - **GNSS**: the built-in receiver, with a status page and a GPS on/off setting.
   Apps get its fix through the app API (`gps_position`); without a fix they get
   the position the phone sent over BLE.
@@ -70,7 +82,12 @@ No binary releases are published: build the firmware from source (see below).
   patch read from the stock data at external 0x0A0000). Broadcast FM on the
   BK1080 (main antenna) is the upstream FM app.
 - **BLE**: the stock BLE module (transparent UART, service 0xFF12 / FFF2 / FFF3)
-  carries the stock K10 protocol, as with the factory firmware.
+  carries the stock K10 protocol, as with the factory firmware, plus receive
+  audio for the phone (8 kHz IMA ADPCM, 25 frames/s). The stock module is too
+  slow for that at its usual connection interval: the phone app hands the
+  radio a 240 B program that the radio loads into the module's RAM through its
+  ROM loader, which asks the phone for 15 ms. Nothing is written to the
+  module's flash; a power cycle brings back the plain stock module.
 - **Multiboot** as upstream 7.0 (hold MENU at power-on), on a K10 external-flash
   map that leaves the stock data untouched.
 
@@ -93,23 +110,26 @@ The digits keep the stock K10 meaning: short / long press.
 | # | frequency / channel entry | keypad lock |
 | A/B, V/M, BAND | F+2, F+3, F+1 | |
 
-Side key 3: beacon (short) / GPS (long) by default, both assignable in the menu
-(`F3Shrt`, `F3Long`). The K10 settings (GPS, BLE, clock, time zone) are in the
-`GPS/BLE` menu category.
+Side key 3: APRS TX (short) / APRS log (long) by default, both assignable in
+the menu (`F3Shrt`, `F3Long`; settings kept from an older version are not
+changed). The K10 settings (GNSS, BLE, APRS position source, clock, time zone)
+are in the `GNSS/BLE` menu category.
 
-### UVK10 BLE app compatibility
+### Phone app compatibility
 
-The [UVK10 BLE](https://github.com/f0c/uvk10ble) iPhone app was written for the
-stock firmware; with this firmware the support is limited.
+The protocol is the stock K10 one (AB CD frames, CRC-16 0x8408) with a few
+additions. The original [UVK10 BLE](https://github.com/f0c/uvk10ble) app was
+written for the stock firmware; a companion app that knows the additions works
+as below.
 
 | Status | Function |
 |---|---|
-| works | time and position sync (0x02BC; the position also feeds the apps) |
-| works | RSSI, battery, external-flash read |
-| planned | VFO / dual-watch frequencies (the app reads the stock state at 0x013000 / 0x015000, which this firmware does not keep) |
-| planned | BLE TNC (frames to and from the phone through the APRS / KISS TNC apps) |
-| does not apply | channel and settings writing (the F4HWN layout differs from the stock one) |
-| does not apply | resident transmission of the phone's AX.25 frames (0x02DD) |
+| works | time and position sync (0x02BC; the position also feeds the APRS TX app) |
+| works | RSSI, battery, external-flash read and write |
+| works | decoded APRS frames to the phone (0x02E1) and the APRS log (external 0x0E1000) |
+| works | receive audio (0x07E0 on / off, 0x07E6 frames) with the 15 ms module program (0x07E4) |
+| does not apply | resident transmission of the phone's AX.25 frames (0x02DD): APRS TX is the app on the radio |
+| does not apply | stock-layout VFO, channel and settings writing (the F4HWN layout differs) |
 
 ### External flash map
 
@@ -122,6 +142,7 @@ stock firmware; with this firmware the support is limited.
 | 0x0C0000 | config bank 0 (F4HWN logical 0x000000) |
 | 0x0D0000 | calibration mirror, boot logo, RF log (logical 0x010000) |
 | 0x0E0000 | K10 data (time zone, Si4732 reference clock) |
+| 0x0E1000-0x0EFFFF | APRS log: 240 x 256 B ring, stock record format |
 | 0x0F0000 | config bank 2 |
 | 0x100000 | multiboot state A / B |
 | 0x102000 | firmware slots 1-4 (128 KiB each) |
@@ -139,7 +160,12 @@ APP_TARGET=k10 ./compile-app.sh All  # build/Apps-K10/*.app
 ```
 
 Apps must be built with `APP_TARGET=k10`: the K10 app API adds the Si4732
-calls, and the receive audio is on PB1.
+and APRS calls, and the receive audio is on PB1.
+
+`-DENABLE_K10_BLE_DEBUG=ON` (`./compile-firmware.sh K10 -DENABLE_K10_BLE_DEBUG=ON`)
+adds BLE test tools for development: ASCII test lines (`R<n>` throughput
+stream, `E` echo, `G<n>` / `Q<n>` frame timing) and 0x07E8 link diagnostics.
+Release builds leave them out; the archived copy is named `...-debug.bin`.
 
 ## Flashing
 

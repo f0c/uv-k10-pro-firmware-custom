@@ -67,7 +67,7 @@ endmacro()
 # compile options (see README.md for descriptions)
 
 # UV-K10 Pro board (PY32F071, app at 0x08002000, different pin map; see
-# uv-k10pro/analysis/K10Pro_vs_K1_分析.md). SWD pins are board GPIOs there and
+# README "UV-K10 Pro specifics"). SWD pins are board GPIOs there and
 # the multiboot/flashlight features have no K10 equivalent yet.
 enable_feature(ENABLE_K10
     app/k10_gps.c
@@ -80,6 +80,8 @@ enable_feature(ENABLE_K10
     app/k10_aprs.c
     app/k10_aprs_rx.c
 )
+enable_feature(ENABLE_K10_BLE_DEBUG)   # BLE test lines (R/E/G/Q), throughput test,
+                                      # 0x07E8 link diagnostics: off in releases
 enable_feature(ENABLE_K10_TX)   # K10 TX path checked against stock 0x8006a98:
                                 # GPIO0 RX off, GPIO3/4 band path, GPIO1 PA on,
                                 # PA6 + GPIO2 audio off; same as K5/K1
@@ -338,6 +340,9 @@ endif()
 enable_feature(ENABLE_FEAT_F4HWN_FW_ASSETS
     fw_assets.c
 )
+if(ENABLE_K10 AND ENABLE_FEAT_F4HWN_FW_ASSETS)
+    message(FATAL_ERROR "ENABLE_K10: ENABLE_FEAT_F4HWN_FW_ASSETS is not supported: its zones (MB_ASSET_REGION_BASE 0x1CA000) lie inside the K10 Apps region (0x1A2000..0x1FDFFF).")
+endif()
 if(ENABLE_FEAT_F4HWN_FW_ASSETS AND NOT (ENABLE_FEAT_F4HWN_MULTIBOOT AND (ENABLE_UART OR ENABLE_USB)))
     message(FATAL_ERROR "ENABLE_FEAT_F4HWN_FW_ASSETS requires ENABLE_FEAT_F4HWN_MULTIBOOT (running slot, asset zones) and a serial link (ENABLE_UART or ENABLE_USB) to upload the assets.")
 endif()

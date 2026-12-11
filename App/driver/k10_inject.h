@@ -4,7 +4,7 @@
  * mode and letting the ROM run it (the stock module firmware stays untouched
  * in flash; it is back after the next module power cycle). The app supplies
  * the program: a loader that starts the stock firmware and hooks it to ask the
- * phone for a 15 ms connection interval (uv-k10-phy6235/test/inject/stub.bin).
+ * phone for a 15 ms connection interval (240 B, embedded in the app).
  *
  * Only these ROM commands are ever sent: UXTDWU (handshake), rdrev+,
  * "uartrun 1 <addr>" and "uartbin c0 <addr> <len> <addr>" with the program

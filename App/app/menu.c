@@ -31,8 +31,6 @@
 #ifdef ENABLE_K10
 #include "app/k10_clock.h"
 #endif
-#ifdef ENABLE_K10
-#endif
 #include "app/scanner.h"
 #include "audio.h"
 #include "board.h"

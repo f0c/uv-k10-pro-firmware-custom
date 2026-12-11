@@ -1,7 +1,7 @@
 /* UV-K10 Pro resident APRS, see k10_aprs.h. The log, the parsers, the distance
- * and the last-station rows come from the K10 BLE branch
- * (uv-k10-pro-ble-firmware app/k10_aprs.c); the log moved from stock 0x22000
- * to its own ring and records the direction. */
+ * and the last-station rows come from the companion K10 BLE firmware
+ * (app/k10_aprs.c there); the log moved from stock 0x22000 to its own ring
+ * and records the direction. */
 #include <string.h>
 #include "app/k10_aprs.h"
 #include "app/k10_aprs_rx.h"
