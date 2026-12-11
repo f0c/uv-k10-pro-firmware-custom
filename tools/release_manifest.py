@@ -21,16 +21,9 @@ import argparse, datetime, hashlib, json, os, shutil, struct, sys
 
 # Apps written or changed for the UV-K10 Pro in this repository. All others are
 # upstream sources (armel/uv-k1-k5v3-firmware-custom) built for the K10 here.
-K10_APPS = {
-    "APRSTX.app": {
-        "en": "APRS transmit: position from the GNSS, a fixed position or the phone; side key 3 sends one frame",
-        "zh": "APRS 发射：位置来自 GNSS、固定位置或手机；侧键 3 一键发送",
-    },
-    "SWRadio.app": {
-        "en": "Shortwave / AM / SSB receiver on the Si4732 (SW antenna)",
-        "zh": "Si4732 短波 / 中波 / 单边带收音（短波天线）",
-    },
-}
+K10_APPS = {"APRSTX.app", "SWRadio.app"}
+# One English and one Chinese line per app; every released app needs one.
+DESC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "App", "apps", "descriptions.json")
 # Ticked by default in the flasher.
 RECOMMENDED = {"APRSTX.app", "SWRadio.app", "BroadcastFM.app"}
 
@@ -67,6 +60,7 @@ def main():
     fw_name = f"k10pro.{tag}.bin"
     open(os.path.join(rel, fw_name), "wb").write(fw)
 
+    desc = json.load(open(DESC_FILE))
     apps = []
     for fn in sorted(os.listdir(a.apps), key=str.lower):
         if not fn.endswith(".app"):
@@ -74,12 +68,12 @@ def main():
         data = open(os.path.join(a.apps, fn), "rb").read()
         name, ver = app_header(data, fn)
         shutil.copyfile(os.path.join(a.apps, fn), os.path.join(rel, "apps", fn))
-        k10 = K10_APPS.get(fn)
+        if fn not in desc:
+            sys.exit(f"{fn}: no description in App/apps/descriptions.json")
         apps.append({
             "file": f"{tag}/apps/{fn}", "name": name, "version": ver, "size": len(data),
-            "sha256": sha256(data), "origin": "k10" if k10 else "upstream",
-            "recommended": fn in RECOMMENDED,
-            **({"desc": k10} if k10 else {}),
+            "sha256": sha256(data), "origin": "k10" if fn in K10_APPS else "upstream",
+            "recommended": fn in RECOMMENDED, "desc": desc[fn],
         })
     missing = set(K10_APPS) - {os.path.basename(x["file"]) for x in apps}
     if missing:
