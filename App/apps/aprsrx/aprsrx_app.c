@@ -233,6 +233,10 @@ static void accept(const sl_t *m){
         memcpy(f->buf,m->buf,n);
         f->len=n;
         f->rssi=A->rssi_dbm();              /* capture while the carrier is still up */
+#ifdef APP_K10
+        if(A->api_size>=APP_API_SIZE_K10_APRS)   /* into the radio's APRS log and to the phone */
+            A->k10_aprs(APP_K10_APRS_LOG_RX,f->buf,(uint16_t)(n-2u));
+#endif
         if(g.count<HISTORY) g.count++;
         g.nOk++;                           /* wraps after 65535: five digits in its capsule */
         g.cur=0;                           /* show it, from its first row */

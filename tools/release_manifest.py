@@ -21,11 +21,11 @@ import argparse, datetime, hashlib, json, os, shutil, struct, sys
 
 # Apps written or changed for the UV-K10 Pro in this repository. All others are
 # upstream sources (armel/uv-k1-k5v3-firmware-custom) built for the K10 here.
-K10_APPS = {"APRSTX.app", "SWRadio.app"}
+K10_APPS = {"APRSTX.app", "SWRadio.app", "APRSLog.app"}
 # One English and one Chinese line per app; every released app needs one.
 DESC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "App", "apps", "descriptions.json")
 # Ticked by default in the flasher.
-RECOMMENDED = {"APRSTX.app", "SWRadio.app", "BroadcastFM.app"}
+RECOMMENDED = {"APRSTX.app", "SWRadio.app", "BroadcastFM.app", "APRSLog.app"}
 
 
 def sha256(data: bytes) -> str:

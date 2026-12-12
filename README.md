@@ -71,14 +71,20 @@ them over USB. Local builds also copy themselves to `archive/k10pro.v<version>.b
   K10 pin map, 16 MHz crystal, 4x5 keypad plus 3 side keys, RGB LCD backlight,
   K10 TX path, stock calibration read from 0x020000, soft power switch.
 - **APRS RX, resident**: on the standby screen the receive audio (PB1, ADC
-  channel 9, 13.2 kHz) goes through an AFSK 1200 demodulator; a decoded frame
-  opens a stock-style popup (station, position, distance and bearing with a
-  compass), the last stations show on the main screen, and every frame is kept
-  in a 240-entry log (stock record format) that the side key opens.
+  channel 9, 13.2 kHz) goes through an AFSK 1200 demodulator; the last
+  stations show on the main screen and every frame is kept in a 240-entry log
+  (stock record format). The **APRS Log** app (K10 only) shows that log on the
+  APRS RX screen: it pops up by itself for each frame received on the main
+  screen (closing after 8 s unless a key is pressed) and opens from the side
+  key. Without it installed there is no popup. APRS RX's own frames go into the
+  same log.
 - **APRS TX** is the APRS TX app (also on side key 3): the position comes from
   the GNSS fix, a fixed position or the phone (menu `APRSPs`), and sent frames
   go into the same log. The other upstream apps (Beacon, Digi, KISS TNC) take
-  their receive audio from PB1 as well.
+  their receive audio from PB1 as well; apps that read the PTT pin use PC13,
+  EPIRB 406 and Scan 406 are not in this fork (their alarm drives a flashlight
+  the K10 does not have), and the BEAM bridge (beam_get, vfo_stage) is built
+  in for Sig Finder, Tone Call and Beam.
 - **GNSS**: the built-in receiver, with a status page and a GPS on/off setting.
   Apps get its fix through the app API (`gps_position`); without a fix they get
   the position the phone sent over BLE.

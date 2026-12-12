@@ -14,6 +14,7 @@
 #include "driver/k10_ble.h"
 #include "driver/bk4819.h"
 #include "driver/k10_inject.h"
+#include "driver/py25q16.h"
 #include "driver/system.h"
 #include "app/k10_audio.h"
 #include "scheduler.h"
@@ -24,6 +25,24 @@
 #include "py32f071_ll_rcc.h"
 #include "py32f071_ll_system.h"
 #include "py32f071_ll_usart.h"
+
+/* Advertised name: the stock firmware keeps it in external flash at 0x13118
+ * (16 B, e.g. "UV-K10Pro-179", the suffix differs per radio) and answers the
+ * module's 0x0320 with it. Use the same name so the radio shows up as before;
+ * fall back to "UV-K10Pro" if the field is blank or not printable. */
+static uint8_t stock_ble_name(uint8_t *out)
+{
+    uint8_t n = 0;
+    PY25Q16_ReadBufferPhysical(0x13118u, out, 16);
+    while (n < 16 && out[n] >= 0x20 && out[n] < 0x7F)
+        n++;
+    if (n < 3 || (n < 16 && out[n] != 0)) {
+        memcpy(out, "UV-K10Pro", 9);
+        n = 9;
+    }
+    memset(out + n, 0, 16 - n);
+    return n;
+}
 
 #define BLE_DMA LL_DMA_CHANNEL_6
 
@@ -369,7 +388,7 @@ void K10_BLE_Service10ms(void)
     if (gNameDue) {                     /* stock answers 0x0320 with the advertised name */
         gNameDue = false;
         uint8_t m[24] = { 0x21, 0x03, 20, 0 };
-        memcpy(m + 4, "UV-K10Pro-F4HWN", 15);
+        stock_ble_name(m + 4);
         K10_BLE_SendFrame(m, sizeof(m));
     }
 

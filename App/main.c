@@ -49,6 +49,9 @@
 
 #include "app/app.h"
 #include "app/dtmf.h"
+#ifdef ENABLE_K10
+#include "app/action.h"
+#endif
 
 #include "driver/backlight.h"
 #include "driver/bk4819.h"
@@ -390,6 +393,9 @@ void Main(void)
 
     while (true) {
         APP_Update();
+#ifdef ENABLE_K10
+        ACTION_AprsView();
+#endif
 
         if (gNextTimeslice) {
 

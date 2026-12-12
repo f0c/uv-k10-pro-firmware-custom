@@ -9,15 +9,11 @@
 #include "app/k10_gps.h"
 #include "app/uart.h"
 #include "apps/app_api.h"
-#include "driver/keyboard.h"
 #include "driver/py25q16.h"
-#include "driver/st7565.h"
 #include "driver/system.h"
 #include "external/printf/printf.h"
-#include "font.h"
 #include "functions.h"
 #include "misc.h"
-#include "ui/helper.h"
 #include "ui/ui.h"
 
 /* --------------------------------------------------------------------- log */
@@ -44,6 +40,8 @@ static log_rec_t gRec;      /* the one record buffer: log, last stations, screen
 static uint32_t gLogSeq;    /* seq of the newest record */
 static uint16_t gLogCount;
 static bool     gOneshot;
+static uint8_t  gView;      /* 1 a frame to pop up, 2 the viewer runs as a popup */
+static uint16_t gViewAge;   /* 10 ms ticks a pending popup still waits for an idle radio */
 
 static uint8_t addr_text(const uint8_t *a, char *o)
 {
@@ -98,13 +96,15 @@ void K10_APRS_Log(char dir, const uint8_t *f, uint16_t n)
     r.frame[k] = 0;
     const uint16_t slot = (uint16_t)(r.seq % LOG_SLOTS);
     /* entering a sector: erase it once (it holds the 16 oldest records when the
-     * ring is full), every append is then a plain page program */
+     * ring is full), every append is then a plain page program. Physical calls
+     * without the sector cache: APRS TX / APRS RX log frames while they run,
+     * and the cache is then their code (the log is above 0x20000: no bank map). */
     if ((slot % (4096u / LOG_SLOT)) == 0) {
-        PY25Q16_SectorErase(LOG_BASE + (uint32_t)slot * LOG_SLOT);
+        PY25Q16_SectorErasePhysical(LOG_BASE + (uint32_t)slot * LOG_SLOT);
         if (gLogCount > LOG_SLOTS - 4096u / LOG_SLOT)
             gLogCount = LOG_SLOTS - 4096u / LOG_SLOT;
     }
-    PY25Q16_WriteBuffer(LOG_BASE + (uint32_t)slot * LOG_SLOT, &r, sizeof(r), false);
+    PY25Q16_WriteBufferPhysical(LOG_BASE + (uint32_t)slot * LOG_SLOT, &r, sizeof(r));
     gLogSeq = r.seq;
     if (gLogCount < LOG_SLOTS) gLogCount++;
     #undef r
@@ -321,10 +321,10 @@ bool K10_APRS_LastRow(uint8_t k, char *call, char *dist)
 }
 
 /* ---------------------------------------------------------------------- RX */
-static void pop_show_rx(void);
-
 void K10_APRS_Service10ms(void)
 {
+    if (gView == 1 && gViewAge && --gViewAge == 0)
+        gView = 0;                          /* never idle in 10 s: no popup */
     const uint16_t n = ARX_Pending();       /* bytes with the 2 FCS bytes */
     if (!n)
         return;
@@ -340,7 +340,10 @@ void K10_APRS_Service10ms(void)
             last_take(c, la, lo);
         }
         gUpdateDisplay = true;              /* the main-screen lines */
-        pop_show_rx();                      /* stock: the frame pops up */
+        if (gScreenToDisplay == DISPLAY_MAIN) {
+            gView = 1;                      /* the APRS Log app pops it up */
+            gViewAge = 1000;
+        }
     }
     ARX_Release();
 }
@@ -371,444 +374,47 @@ int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
         gOneshot = false;
         return o;
     }
+    case APP_K10_APRS_LOG_COUNT:
+        return gLogCount;
+    case APP_K10_APRS_LOG_GET: {            /* n = index, 0 = newest */
+        app_k10_aprs_rec_t *o = (app_k10_aprs_rec_t *)p;
+        uint16_t len;
+        if (!log_get(n, &gRec, &len))
+            return 0;
+        memset(o, 0, sizeof(*o));
+        if (gRec.utc)
+            K10_Clock_ShortText(o->when, gRec.utc);
+        o->dir = gRec.dir == 'T' ? 'T' : 'R';
+        if (len > sizeof(o->frame)) len = sizeof(o->frame);
+        o->len = len;
+        memcpy(o->frame, gRec.frame, len);
+        return 1;
+    }
+    case APP_K10_APRS_LOG_RX:               /* a frame the app decoded, without FCS */
+        if (n < 16u)
+            return 0;
+        UART_K10_ForwardAprs((const uint8_t *)p, n);
+        K10_APRS_Log('R', (const uint8_t *)p, n);
+        return 1;
+    case APP_K10_APRS_VIEW: {
+        const bool v = gView == 2;
+        gView = 0;
+        return v;
+    }
     }
     return 0;
 }
 
-/* ----------------------------------------------- stock-style screens (fork2)
- * Stock K10 (photos 2026-11-25), as the K10 BLE branch draws them:
- *   popup (3)  a received frame: APRS(FIX)(type) / src->dst / pos: distance,
- *              direction and bearing / lon / lat / comment + compass; right =
- *              next page (t: date time and the whole text, 4 lines a page);
- *              closes after 12 x 500 ms, at once on a key; PTT closes it and
- *              still transmits.
- *   list (4)   the history, 6 lines: '>' + R/T + call, age on the right;
- *              left / right move, MENU opens the entry, EXIT / PTT leave.
- *   entry (5)  page 0 = the stock detail with (HIS), then the frame text 5
- *              lines a page; MENU / EXIT back to the list. */
-#define W_TXT 21u                       /* 6 px font: 21 characters a line */
+/* ------------------------------------------------- the APRS Log app (popup) */
+bool K10_APRS_ViewPending(void) { return gView == 1; }
 
-static uint8_t  gPop;                   /* 0 none, 3 popup, 4 list, 5 entry */
-static uint8_t  gPop500ms;
-static uint16_t gPopIdx;                /* log index, 0 = newest */
-static uint8_t  gPopPage;
-static bool     gPopHis;
-
-/* i = 0 newest, into gRec; length of the frame */
-static bool rec(uint16_t i, uint16_t *n) { return log_get(i, &gRec, n); }
-
-static const char *info_field(const uint8_t *f, uint16_t n, uint16_t *len)
+void K10_APRS_ViewStart(bool popup)
 {
-    uint16_t p = 14;
-    if (!(f[13] & 1)) while (p + 7 <= n) { const bool last = f[p + 6] & 1; p += 7; if (last) break; }
-    p += 2;
-    if (p > n) p = n;
-    *len = (uint16_t)(n - p);
-    return (const char *)f + p;
+    gView = popup ? 2 : 0;
 }
 
-/* stock type names */
-static const char *type_name(const uint8_t *f, uint16_t n)
+void K10_APRS_ViewDone(void)
 {
-    uint16_t tl;
-    const char c = *info_field(f, n, &tl);
-    if (!tl) return "?";
-    switch (c) {
-        case '!': case '=': case '/': case '@': return "POS";
-        case '`': case '\'': return "MIC-E";
-        case ':': return "MSG";
-        case ';': return "OBJ";
-        case ')': return "ITEM";
-        case '_': return "WX";
-        case '$': return "NMEA";
-        case '>': return "STAT";
-        default:  return "?";
-    }
+    gView = 0;
 }
 
-/* course/speed/altitude: uncompressed "ccc/sss" after the symbol, "/A=aaaaaa",
- * Mic-E bytes 4..6; returns where the comment starts (or NULL) */
-static const char *comment(const uint8_t *f, uint16_t n)
-{
-    uint16_t len;
-    const char *in = info_field(f, n, &len);
-    if (!len) return 0;
-    if ((in[0] == '`' || in[0] == '\'') && len >= 9) return in + 9;
-    const char *pos = 0;
-    if (in[0] == '!' || in[0] == '=') pos = in + 1;
-    else if ((in[0] == '/' || in[0] == '@') && len > 8) pos = in + 8;
-    else if (in[0] == ';' && len > 18) pos = in + 18;
-    if (pos && pos[0] >= '0' && pos[0] <= '9' && (uint16_t)(pos - in) + 19 <= len) {
-        const char *rest = pos + 19;
-        if ((uint16_t)(rest - in) + 7 <= len && rest[3] == '/' &&
-            rest[0] >= '0' && rest[0] <= '9' && rest[4] >= '0' && rest[4] <= '9')
-            rest += 7;                      /* course / speed */
-        return rest;
-    }
-    if (pos && (uint16_t)(pos - in) + 13 <= len) return pos + 13;
-    if (in[0] == ':' || in[0] == '>') return in + 1;
-    return 0;
-}
-
-/* stock: E103°47'01" / N36°05'43" */
-static void fmt_deg(char *o, int32_t v, char pos, char neg)
-{
-    const char h = v < 0 ? neg : pos;
-    if (v < 0) v = -v;
-    const uint32_t d = (uint32_t)v / 1000000u;
-    const uint32_t sec = ((uint32_t)v % 1000000u) * 36u / 10000u;
-    sprintf(o, "%c%u%c%02u'%02u\"", h, (unsigned)d, 0x7F, (unsigned)(sec / 60u), (unsigned)(sec % 60u));
-}
-
-/* ---- stock-style compass (bottom right of the detail) ---- */
-static void px(int16_t x, int16_t y)
-{
-    if (x >= 0 && x < 128 && y >= 0 && y < 56)
-        gFrameBuffer[y >> 3][x] |= (uint8_t)(1u << (y & 7));
-}
-
-static int16_t isin64(int16_t d)            /* sin(deg) * 64 */
-{
-    static const uint8_t t[19] = {0,6,11,17,22,27,32,37,41,45,49,52,55,58,60,62,63,64,64};
-    d %= 360; if (d < 0) d += 360;
-    int16_t sign = 1;
-    if (d >= 180) { d -= 180; sign = -1; }
-    if (d > 90) d = 180 - d;
-    const int16_t i = d / 5, r = d % 5;
-    return sign * (int16_t)(r ? t[i] + ((t[i + 1] - t[i]) * r) / 5 : t[i]);   /* d = 90: i = 18, no t[19] */
-}
-
-static void glyph(int16_t x, int16_t y, const uint8_t g[5])
-{
-    for (int16_t r = 0; r < 5; r++)
-        for (int16_t c = 0; c < 3; c++)
-            if (g[r] & (4u >> c)) px(x + c, y + r);
-}
-
-static void draw_compass(uint16_t bearing)
-{
-    /* the K10 LCD pixels are ~1.5x taller than wide: an ellipse that looks round */
-    static const uint8_t gN[5] = {5,7,7,7,5}, gS[5] = {7,4,7,1,7}, gE[5] = {7,4,6,4,7}, gW[5] = {5,5,7,7,5};
-    const int16_t cx = 108, cy = 39, RY = 13, RX = 19;
-    #define EX(d, r) (cx + (isin64(d) * (r) * RX) / (64 * RY))
-    #define EY(d, r) (cy - (isin64((d) + 90) * (r)) / 64)
-    for (int16_t d = 0; d < 360; d += 3)
-        px(EX(d, RY), EY(d, RY));
-    for (int16_t d = 45; d < 360; d += 90)
-        for (int16_t k = RY - 3; k < RY; k++)
-            px(EX(d, k), EY(d, k));
-    glyph(cx - 1, cy - RY + 2, gN);
-    glyph(cx - 1, cy + RY - 6, gS);
-    glyph(cx + RX - 6, cy - 2, gE);
-    glyph(cx - RX + 4, cy - 2, gW);
-    const int16_t L = RY - 4;
-    for (int16_t k = -3; k <= L; k++)
-        px(EX((int16_t)bearing, k), EY((int16_t)bearing, k));
-    const int16_t hx = EX((int16_t)bearing, L), hy = EY((int16_t)bearing, L);
-    for (int16_t k = 1; k <= 3; k++) {
-        px(hx - (isin64((int16_t)bearing + 30) * k * RX) / (64 * RY), hy + (isin64((int16_t)bearing + 120) * k) / 64);
-        px(hx - (isin64((int16_t)bearing - 30) * k * RX) / (64 * RY), hy + (isin64((int16_t)bearing + 60) * k) / 64);
-    }
-    #undef EX
-    #undef EY
-}
-
-static uint8_t text_pages(uint16_t tlen)
-{
-    const uint16_t lines = (uint16_t)((tlen + 5u + W_TXT - 1u) / W_TXT);   /* "TEXT:" prefix */
-    return (uint8_t)(1u + (lines + 3u) / 4u);
-}
-
-/* the popup / entry page 0, and its text pages */
-static void draw_detail(void)
-{
-    char s[40];
-    uint16_t n;
-    if (!rec(gPopIdx, &n)) {
-        UI_PrintString("LIST EMPTY", 0, 127, 3, 8);
-        return;
-    }
-    const uint8_t *f = gRec.frame;
-    int32_t la = 0, lo = 0, ola = 0, olo = 0;
-    const bool hp = decode_pos(f, n, &la, &lo);
-    const bool fix = K10_GPS_Pos(&ola, &olo);
-    const bool own = fix || K10_GPS_PhonePos(&ola, &olo);
-    char src[12], dst[12];
-    addr_text(f + 7, src);
-    addr_text(f, dst);
-    uint16_t tlen;
-    const char *txt = info_field(f, n, &tlen);
-    const uint8_t pages = text_pages(tlen);
-    if (gPopPage >= pages) gPopPage = (uint8_t)(pages - 1u);
-
-    sprintf(s, "APRS%s(%s)%s%s", fix ? "(FIX)" : "", type_name(f, n), gPopHis ? "(HIS)" : "",
-            gRec.dir == 'T' ? "TX" : "");
-    UI_PrintStringSmallNormal(s, 0, 127, 0);
-    sprintf(s, "%s->%s", src, dst);
-    s[W_TXT] = 0;
-    UI_PrintStringSmallNormal(s, 0, 0, 1);
-
-    if (gPopPage == 0) {
-        uint8_t line = 2;
-        bool comp = false;
-        uint16_t bearing = 0;
-        if (hp) {
-            if (own) {
-                static const char *const cp[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
-                uint32_t m; uint16_t deg;
-                dist_bear(ola, olo, la, lo, &m, &deg);
-                bearing = deg;
-                comp = true;
-                if (m >= 1000)
-                    sprintf(s, "pos:%ukm %s%u%c", (unsigned)(m / 1000), cp[((deg + 22u) / 45u) % 8u], (unsigned)deg, 0x7F);
-                else
-                    sprintf(s, "pos:%um %s%u%c", (unsigned)m, cp[((deg + 22u) / 45u) % 8u], (unsigned)deg, 0x7F);
-            } else {
-                strcpy(s, "pos:unlock");
-            }
-            UI_PrintStringSmallNormal(s, 0, 0, line++);
-            char a[16];
-            fmt_deg(a, lo, 'E', 'W');
-            sprintf(s, "lon:%s", a);
-            UI_PrintStringSmallNormal(s, 0, 0, line++);
-            fmt_deg(a, la, 'N', 'S');
-            sprintf(s, "lat:%s", a);
-            UI_PrintStringSmallNormal(s, 0, 0, line++);
-        }
-        /* message text or comment on the remaining rows */
-        const bool msg = tlen && txt[0] == ':';
-        const char *c = (msg && tlen > 10) ? txt + 10 : (hp ? comment(f, n) : txt);
-        const char *end = (const char *)f + n;
-        const uint8_t w = comp ? 15u : W_TXT;
-        while (c && c < end && line < 7) {
-            uint8_t k = 0;
-            while (c < end && k < w) {
-                const char ch = *c++;
-                if (msg && ch == '{') { c = end; break; }
-                s[k++] = (ch >= ' ' && ch <= '~') ? ch : '.';
-            }
-            s[k] = 0;
-            if (k) UI_PrintStringSmallNormal(s, 0, 0, line++);
-            if (hp) break;                  /* stock: one comment line beside the compass */
-        }
-        if (comp)
-            draw_compass(bearing);
-    } else {
-        if (gRec.utc) {
-            k10_tm_t tm;
-            K10_Clock_Split(K10_Clock_ToLocal(gRec.utc), &tm);
-            sprintf(s, "t:%04u-%02u-%02u %02u:%02u:%02u", tm.year, tm.month, tm.day, tm.hour, tm.min, tm.sec);
-        } else {
-            strcpy(s, "t:--");
-        }
-        UI_PrintStringSmallNormal(s, 0, 0, 2);
-        const uint16_t first = (uint16_t)(gPopPage - 1u) * 4u;   /* "TEXT:" + info, 4 lines a page */
-        for (uint8_t r = 0; r < 4; r++) {
-            const uint16_t ln = first + r;
-            uint8_t k = 0;
-            for (uint16_t i = 0; i < W_TXT; i++) {
-                const uint16_t pos = (uint16_t)(ln * W_TXT + i);
-                char ch;
-                if (pos < 5u) ch = "TEXT:"[pos];
-                else if (pos - 5u < tlen) ch = txt[pos - 5u];
-                else break;
-                s[k++] = (ch >= ' ' && ch <= '~') ? ch : '.';
-            }
-            s[k] = 0;
-            if (!k) break;
-            UI_PrintStringSmallNormal(s, 0, 0, (uint8_t)(3 + r));
-        }
-    }
-}
-
-/* list: one line per entry, 6 a screen; '>' + R/T + call, age on the right */
-static void age_text(uint32_t utc, char *o)
-{
-    const uint32_t now = K10_Clock_Utc();
-    if (!utc || !now) { strcpy(o, "--"); return; }
-    const uint32_t min = now > utc ? (now - utc) / 60u : 0u;
-    const unsigned d = (unsigned)(min / 1440u), h = (unsigned)(min / 60u % 24u), m = (unsigned)(min % 60u);
-    if (d)      sprintf(o, "%uD%uh", d > 99u ? 99u : d, h);
-    else if (h) sprintf(o, "%uh%um", h, m);
-    else        sprintf(o, "%um", m);
-}
-
-static void draw_list(void)
-{
-    char s[16];
-    if (gLogCount == 0) {
-        UI_PrintStringSmallNormal("LIST EMPTY", 0, 127, 3);
-        return;
-    }
-    for (uint8_t k = 0; k < 6; k++) {
-        const uint16_t i = (uint16_t)(gPopIdx / 6u * 6u + k);
-        uint16_t n;
-        if (!rec(i, &n))
-            break;
-        const bool sel = i == gPopIdx;
-        void (*const print)(const char *, uint8_t, uint8_t, uint8_t) =
-            sel ? UI_PrintStringSmallBold : UI_PrintStringSmallNormal;
-        s[0] = sel ? '>' : ' ';
-        s[1] = gRec.dir == 'T' ? 'T' : 'R';
-        s[2] = 0;
-        print(s, 0, 0, k);
-        gRec.call[11] = 0;
-        print(gRec.call, 16, 0, k);
-        age_text(gRec.utc, s);
-        print(s, (uint8_t)(127u - (sel ? 7u : FONT_SMALL_PITCH) * strlen(s)), 0, k);
-    }
-    sprintf(s, "%u/%u", (unsigned)(gPopIdx + 1u), (unsigned)gLogCount);
-    GUI_DisplaySmallest(s, (uint8_t)(128u - 4u * strlen(s)), 50, false, true);
-}
-
-/* the whole frame as text lines: "SRC>DST:" then the info field from a new line */
-static uint16_t log_line(const uint8_t *f, uint16_t n, uint16_t line, char *o)
-{
-    char head[40], src[12], dst[12];
-    addr_text(f + 7, src);
-    addr_text(f, dst);
-    sprintf(head, "%s>%s:", src, dst);
-    const uint16_t hl = (uint16_t)((strlen(head) + W_TXT - 1u) / W_TXT);
-    uint16_t tl;
-    const char *txt = info_field(f, n, &tl);
-    const uint16_t lines = (uint16_t)(hl + (tl + W_TXT - 1u) / W_TXT);
-    if (o) {
-        o[0] = 0;
-        if (line < hl) {
-            strncpy(o, head + line * W_TXT, W_TXT);
-            o[W_TXT] = 0;
-        } else if (line < lines) {
-            const uint16_t p = (uint16_t)((line - hl) * W_TXT);
-            uint8_t k = 0;
-            for (; k < W_TXT && p + k < tl; k++)
-                o[k] = (txt[p + k] >= ' ' && txt[p + k] <= '~') ? txt[p + k] : '.';
-            o[k] = 0;
-        }
-    }
-    return lines;
-}
-
-static void draw_log_detail(void)
-{
-    char s[32];
-    uint16_t n;
-    sprintf(s, "LOG %u/%u", (unsigned)(gPopIdx + 1), (unsigned)gLogCount);
-    UI_PrintStringSmallBold(s, 0, 0, 0);
-    if (!rec(gPopIdx, &n))
-        return;
-    const char dir = gRec.dir == 'T' ? 'T' : 'R';
-    gRec.call[11] = 0;
-    if (gRec.utc) {
-        k10_tm_t tm;
-        K10_Clock_Split(K10_Clock_ToLocal(gRec.utc), &tm);
-        sprintf(s, "%02u-%02u", tm.month, tm.day);
-        UI_PrintStringSmallNormal(s, 128 - 5 * FONT_SMALL_PITCH, 0, 0);
-        uint8_t m = (uint8_t)sprintf(s, "%c %s", dir, gRec.call);
-        while (m < 12) s[m++] = ' ';
-        sprintf(s + m, "%02u:%02u:%02u", tm.hour, tm.min, tm.sec);
-    } else {
-        sprintf(s, "%c %s", dir, gRec.call);
-    }
-    UI_PrintStringSmallNormal(s, 0, 0, 1);
-    const uint16_t lines = log_line(gRec.frame, n, 0, NULL);
-    for (uint8_t r = 0; r < 5; r++) {
-        const uint16_t v = (uint16_t)((gPopPage - 1u) * 5u + r);   /* page 0 is the detail */
-        if (v >= lines) break;
-        log_line(gRec.frame, n, v, s);
-        UI_PrintStringSmallNormal(s, 0, 0, (uint8_t)(2 + r));
-    }
-}
-
-bool K10_APRS_PopupActive(void) { return gPop != 0; }
-
-void K10_APRS_DrawPopup(void)
-{
-    UI_DisplayClear();
-    if (gPop == 4) {
-        draw_list();
-    } else if (gPop == 5 && gPopPage) {
-        draw_log_detail();
-    } else {
-        gPopHis = gPop == 5;
-        draw_detail();
-    }
-    ST7565_BlitFullScreen();
-}
-
-static void pop_show(uint8_t state, uint16_t idx, bool his, uint8_t t500)
-{
-    if (state != 3 || idx != gPopIdx) gPopPage = 0;
-    gPop = state;
-    gPopIdx = idx;
-    gPopHis = his;
-    gPop500ms = t500;
-    gUpdateDisplay = true;
-}
-
-/* main-screen key hook: true = consumed. K10 left = KEY_DOWN, right = KEY_UP. */
-bool K10_APRS_PopupKey(KEY_Code_t key, bool pressed, bool held)
-{
-    if (!gPop)
-        return false;
-    if (!pressed || held)
-        return true;
-    uint16_t n;
-    if (gPop == 4) {                              /* the list */
-        if (key == KEY_UP && gPopIdx + 1u < gLogCount)  gPopIdx++;   /* right: older */
-        else if (key == KEY_DOWN && gPopIdx > 0)        gPopIdx--;   /* left: newer */
-        else if (key == KEY_MENU && gLogCount) { gPop = 5; gPopPage = 0; }
-        else if (key == KEY_EXIT || key == KEY_PTT) { pop_show(0, 0, false, 0); return key != KEY_PTT; }
-        gUpdateDisplay = true;
-        return true;
-    }
-    if (gPop == 5) {                              /* an entry: detail, then 5 text lines a screen */
-        const uint16_t lines = rec(gPopIdx, &n) ? log_line(gRec.frame, n, 0, NULL) : 0;
-        if (key == KEY_UP) {
-            if (gPopPage * 5u < lines) gPopPage++;
-            else if (gPopIdx + 1u < gLogCount) { gPopIdx++; gPopPage = 0; }
-        } else if (key == KEY_DOWN) {
-            if (gPopPage) gPopPage--;
-            else if (gPopIdx > 0) { gPopIdx--; gPopPage = 0; }
-        } else if (key == KEY_MENU || key == KEY_EXIT) {
-            gPop = 4;
-        } else if (key == KEY_PTT) {
-            pop_show(0, 0, false, 0);
-            return false;
-        }
-        gUpdateDisplay = true;
-        return true;
-    }
-    /* the popup of a received frame */
-    gPop500ms = 60;                               /* a key keeps it up (30 s) */
-    if (key == KEY_UP || key == KEY_DOWN) {       /* right / left: text pages */
-        if (key == KEY_DOWN) { if (gPopPage) gPopPage--; }
-        else if (rec(gPopIdx, &n)) {
-            uint16_t tl;
-            info_field(gRec.frame, n, &tl);
-            if (gPopPage + 1u < text_pages(tl)) gPopPage++;
-        }
-        gUpdateDisplay = true;
-        return true;
-    }
-    pop_show(0, 0, false, 0);
-    return key != KEY_PTT;                        /* PTT closes it and still keys up */
-}
-
-void K10_APRS_ShowHistory(void)
-{
-    pop_show(4, 0, true, 0);
-}
-
-void K10_APRS_PopupTick500ms(void)
-{
-    if (gPop == 3 && gPop500ms && --gPop500ms == 0)
-        pop_show(0, 0, false, 0);
-}
-
-static void pop_show_rx(void)
-{
-    if (gScreenToDisplay != DISPLAY_MAIN || gPop == 4 || gPop == 5)
-        return;                                   /* browsing the history: leave it */
-    gPopPage = 0;
-    pop_show(3, 0, false, 12);                    /* stock: 12 x 500 ms */
-}

@@ -1506,11 +1506,6 @@ void UI_DisplayMain(void)
         K10_Clock_EditDraw();
         return;
     }
-    if (K10_APRS_PopupActive()) {          /* stock: the APRS popup replaces the main screen */
-        center_line = CENTER_LINE_IN_USE;
-        K10_APRS_DrawPopup();
-        return;
-    }
 #endif
 
     center_line = CENTER_LINE_NONE;

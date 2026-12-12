@@ -38,6 +38,7 @@
 #ifdef ENABLE_K10
 #include "app/k10_gps.h"
 #include "app/k10_aprs.h"
+#include "driver/keyboard.h"
 #endif
 #include "audio.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
@@ -608,9 +609,36 @@ void ACTION_Aprs(void)
     K10_APRS_SetOneshot(false);         /* not installed, or it did not ask */
 }
 
+/* A frame received on the main screen: the APRS Log app shows it as a popup
+ * (the APRS RX screen; it closes by itself after a few seconds). Launched from
+ * the main loop once the radio is idle on the main screen: squelch closed (the
+ * frame's carrier gone), no TX, scan, F, input or key down. */
+void ACTION_AprsView(void)
+{
+    if (!K10_APRS_ViewPending())
+        return;
+    if (gScreenToDisplay != DISPLAY_MAIN || gCurrentFunction == FUNCTION_TRANSMIT ||
+        gCurrentFunction == FUNCTION_INCOMING || gCurrentFunction == FUNCTION_MONITOR ||
+        gScanStateDir != SCAN_OFF || gCssBackgroundScan || gWasFKeyPressed || gInputBoxIndex ||
+        gDTMF_InputMode || GPIO_IsPttPressed() || KEYBOARD_Poll() != KEY_INVALID)
+        return;
+    if (!APP_OverlayShortcutInstalled(APP_SHORTCUT_APRSLOG)) {
+        K10_APRS_ViewDone();
+        return;
+    }
+    K10_APRS_ViewStart(true);
+    APP_LaunchOverlayShortcut(APP_SHORTCUT_APRSLOG);
+    K10_APRS_ViewDone();
+    gRequestDisplayScreen = DISPLAY_MAIN;
+    gUpdateDisplay = true;
+    gUpdateStatus  = true;
+}
+
 void ACTION_AprsLog(void)
 {
-    K10_APRS_ShowHistory();             /* stock INFO BOX: the history list */
+    K10_APRS_ViewStart(false);          /* the APRS Log app, as the log */
+    ACTION_LaunchApp(APP_SHORTCUT_APRSLOG);
+    K10_APRS_ViewDone();
 }
 
 void ACTION_Gps(void)

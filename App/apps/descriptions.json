@@ -23,9 +23,13 @@
   "en": "Edits the APRS beacon profile used by APRS TX: callsign, SSID, path, position, symbol and comment.",
   "zh": "编辑 APRS TX 用的信标资料：呼号、SSID、路径、位置、符号和注释。"
  },
+ "APRSLog.app": {
+  "en": "The radio's APRS log on the APRS RX screen: pops up each frame received on the main screen, and opens the log of frames received and sent (side key APRS log).",
+  "zh": "用 APRS RX 的界面显示电台的 APRS 日志：主界面收到帧时自动弹出，侧键「APRS 日志」打开收发记录。"
+ },
  "APRSRX.app": {
-  "en": "Stand-alone APRS receiver (1200 baud AFSK) showing positions and Mic-E with a five-frame history. The firmware already decodes APRS on the main screen.",
-  "zh": "独立的 APRS 接收程序（1200 波特 AFSK），显示位置和 Mic-E，保留最近五帧。固件主界面本身已能解 APRS。"
+  "en": "Stand-alone APRS receiver (1200 baud AFSK) showing positions and Mic-E with a five-frame history; its frames also go into the radio's APRS log. The firmware already decodes APRS on the main screen.",
+  "zh": "独立的 APRS 接收程序（1200 波特 AFSK），显示位置和 Mic-E，保留最近五帧，收到的帧也记入电台的 APRS 日志。固件主界面本身已能解 APRS。"
  },
  "APRSTX.app": {
   "en": "APRS transmit: position from the GNSS, a fixed position or the phone; side key 3 sends one frame.",
@@ -91,10 +95,6 @@
   "en": "Rotating 3D cube demo.",
   "zh": "旋转三维立方体演示。"
  },
- "EPIRB406.app": {
-  "en": "Decodes 406 MHz Cospas-Sarsat distress beacon bursts.",
-  "zh": "解码 406 MHz 国际搜救卫星系统（Cospas-Sarsat）遇险信标。"
- },
  "FlashMap.app": {
   "en": "Read-only map of the external flash: firmware slots, apps and data areas.",
   "zh": "只读查看外置 flash 布局：固件槽位、小程序和数据区。"
@@ -146,10 +146,6 @@
  "SWRadio.app": {
   "en": "Shortwave / AM / SSB receiver on the Si4732 (SW antenna).",
   "zh": "Si4732 短波 / 中波 / 单边带收音（短波天线）。"
- },
- "Scan406.app": {
-  "en": "Watches the 406 MHz distress-beacon channels and hands a heard burst over to EPIRB 406.",
-  "zh": "监视 406 MHz 遇险信标信道，听到信号后交给 EPIRB 406 解码。"
  },
  "SigFinder.app": {
   "en": "Direction finding of any carrier with a directional antenna: beeps get faster as you turn towards the strongest direction (receive only).",

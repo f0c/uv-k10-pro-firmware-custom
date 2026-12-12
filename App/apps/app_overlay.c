@@ -20,6 +20,7 @@
 #include "app/k10_proto.h"
 #include "app/k10_gps.h"
 #include "app/k10_aprs.h"
+#include "app/k10_audio.h"
 #endif
 #include "apps/app_config_proxy.h"
 
@@ -1762,6 +1763,11 @@ static uint8_t app_launch(uint8_t slot)
     gCurrentVfo    = gTxVfo;
     RADIO_SetupRegisters(true);
 
+#ifdef ENABLE_K10
+    /* The squelch capture (TIM3 + DMA on the ADC) would keep running under
+     * the app and break its own ADC reads (af_capture, battery). */
+    K10_AUDIO_Pause();
+#endif
     app_entry_t entry = (app_entry_t)(((uint32_t)ws + h.entry_off) | 1u);
     app_cyc_base = APP_CYC_DIAGNOSTIC_START - app_cycles_raw();
     entry(&app_api);

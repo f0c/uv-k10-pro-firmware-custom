@@ -239,6 +239,10 @@ static void capture_stop(void)
     sFill = 0;                              /* the part of a frame is dropped */
 }
 
+/* An overlay app is about to own the ADC (af_capture, battery): stop the
+ * squelch capture; K10_AUDIO_Service10ms starts it again after the app. */
+void K10_AUDIO_Pause(void) { capture_stop(); }
+
 uint8_t K10_AUDIO_Set(bool on)
 {
     if (on && !K10_BLE_Linked())

@@ -2205,7 +2205,6 @@ void APP_TimeSlice500ms(void)
 #ifdef ENABLE_K10
     K10_Clock_Tick500ms();
     K10_PROTO_Tick500ms();
-    K10_APRS_PopupTick500ms();
 #endif
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     if (gActionPickerKey != 0 && gActionPickerTimeout_500ms > 0 &&
@@ -2597,14 +2596,11 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         }
         return;
     }
-    /* stock APRS popup: up/down browse, other keys close it */
+    /* the set-time screen (menu): digits, left/right, MENU, EXIT */
     if (gScreenToDisplay == DISPLAY_MAIN && K10_Clock_EditKey(Key, bKeyPressed, bKeyHeld)) {
         gUpdateDisplay = true;
         return;
     }
-    /* stock APRS popup / history: left/right browse, MENU, EXIT; PTT closes and keys up */
-    if (gScreenToDisplay == DISPLAY_MAIN && K10_APRS_PopupKey(Key, bKeyPressed, bKeyHeld))
-        return;
 #endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     if (gSleepWakeKey != KEY_INVALID) {
