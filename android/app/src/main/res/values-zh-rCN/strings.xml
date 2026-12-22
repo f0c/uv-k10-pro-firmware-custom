@@ -57,7 +57,7 @@
     <string name="audio_receive_title">接收音频</string>
     <string name="audio_monitor_record_link">监听、录音与模块加速</string>
     <string name="audio_rec_count">%1$d 段录音</string>
-    <string name="audio_boosting">正在加速蓝牙模块，重连中…</string>
+    <string name="audio_boosting">正在请求高优先级蓝牙连接…</string>
     <string name="audio_waiting_radio">等待电台连接</string>
     <string name="audio_starting">正在开始…</string>
     <string name="audio_squelch_closed">静噪关着，等待信号</string>
@@ -67,9 +67,9 @@
     <string name="audio_recordings_section">录音列表</string>
     <string name="audio_no_recordings">还没有录音</string>
     <string name="audio_ble_boost">蓝牙模块加速</string>
-    <string name="audio_boost_active">已生效（15 ms 间隔）</string>
+    <string name="audio_boost_active">已请求高优先级（11.25–15 ms）</string>
     <string name="audio_boost_inactive">未生效（原速）</string>
-    <string name="audio_boost_footer">原厂蓝牙模块传得较慢，开启后会自动临时调整模块连接间隔至 15 ms 以流畅传输音频。指令仅作用于电台内存，关机后自动恢复原样。</string>
+    <string name="audio_boost_footer">由安卓系统直接向电台请求高优先级 BLE 连接间隔（11.25–15 ms）以流畅传输音频，不修改电台内存或固件。</string>
 
     <string name="aprs_sub_map">地图</string>
     <string name="aprs_sub_monitor">监听</string>

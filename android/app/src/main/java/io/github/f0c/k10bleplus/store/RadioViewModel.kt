@@ -189,7 +189,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private var pollingJob: Job? = null
     private var dopplerJob: Job? = null
-    private var boostAttemptedThisSession = false
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     val tracker = SatelliteTracker(
@@ -335,35 +334,14 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             appendLog("Handshake warning: ${e.message}")
         }
 
-        // Check module boost hook preference
-        if (audio.boost.value && !boostAttemptedThisSession) {
-            try {
-                val st = ble.hookStatus()
-                audio.setHooked(st.hooked)
-                if (!st.hooked) {
-                    boostAttemptedThisSession = true
-                    audio.setBoosting(true)
-                    ble.fastReconnect = true
-                    val res = ble.loadHook()
-                    if (res.status == 0) {
-                        delay(300L)
-                        ble.cycleConnection()
-                        return
-                    } else {
-                        audio.setBoosting(false)
-                        ble.fastReconnect = false
-                    }
-                }
-            } catch (_: Exception) {
-                audio.setBoosting(false)
-                ble.fastReconnect = false
-            }
+        // Request high-priority BLE connection interval (11.25–15 ms) directly from Android
+        // instead of injecting the 0x07E4 RAM patch into the BLE module.
+        audio.setBoosting(false)
+        if (audio.boost.value) {
+            val ok = ble.requestConnectionPriority(high = true)
+            audio.setHooked(ok)
         } else {
-            audio.setBoosting(false)
-            try {
-                audio.setHooked(ble.hookStatus().hooked)
-            } catch (_: Exception) {
-            }
+            audio.setHooked(false)
         }
 
         // Start audio stream immediately after handshake + boost check so the first APRS packet isn't missed during Flash reads
@@ -388,7 +366,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         audio.setStreamState(AudioStreamState.Starting)
         try {
             val rep = ble.audio(1)
-            audio.setHooked(rep.hooked)
+            if (rep.hooked) audio.setHooked(true)
             if (rep.status == 0) {
                 audio.setStreamState(AudioStreamState.On)
             } else {
@@ -440,7 +418,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             audio.setStreamState(AudioStreamState.Starting)
             try {
                 val rep = ble.audio(1)
-                audio.setHooked(rep.hooked)
+                if (rep.hooked) audio.setHooked(true)
                 if (rep.status == 0) {
                     audio.setStreamState(AudioStreamState.On)
                 } else {
@@ -454,29 +432,12 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAudioBoost(enabled: Boolean) {
         audio.setBoost(enabled)
-        if (enabled && ble.state.value.isConnected) {
-            viewModelScope.launch {
-                try {
-                    val st = ble.hookStatus()
-                    audio.setHooked(st.hooked)
-                    if (!st.hooked) {
-                        audio.setBoosting(true)
-                        ble.fastReconnect = true
-                        val res = ble.loadHook()
-                        if (res.status == 0) {
-                            delay(300L)
-                            ble.cycleConnection()
-                        } else {
-                            audio.setBoosting(false)
-                            ble.fastReconnect = false
-                        }
-                    }
-                } catch (e: Exception) {
-                    audio.setBoosting(false)
-                    ble.fastReconnect = false
-                    appendLog("Boost error: ${e.message}")
-                }
-            }
+        audio.setBoosting(false)
+        if (ble.state.value.isConnected) {
+            val ok = ble.requestConnectionPriority(high = enabled)
+            audio.setHooked(enabled && ok)
+        } else if (!enabled) {
+            audio.setHooked(false)
         }
     }
 

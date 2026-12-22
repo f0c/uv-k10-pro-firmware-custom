@@ -57,7 +57,7 @@
     <string name="audio_receive_title">Audio recibido</string>
     <string name="audio_monitor_record_link">Monitor, grabaciones y aceleración</string>
     <string name="audio_rec_count">%1$d grabaciones</string>
-    <string name="audio_boosting">Acelerando módulo BLE, reconectando…</string>
+    <string name="audio_boosting">Solicitando enlace BLE de alta prioridad…</string>
     <string name="audio_waiting_radio">Esperando conexión</string>
     <string name="audio_starting">Iniciando…</string>
     <string name="audio_squelch_closed">Squelch cerrado, esperando señal</string>
@@ -67,9 +67,9 @@
     <string name="audio_recordings_section">Grabaciones</string>
     <string name="audio_no_recordings">Sin grabaciones todavía</string>
     <string name="audio_ble_boost">Aceleración de módulo BLE</string>
-    <string name="audio_boost_active">Activo (intervalo 15 ms)</string>
+    <string name="audio_boost_active">Alta prioridad solicitada (11.25–15 ms)</string>
     <string name="audio_boost_inactive">Inactivo (velocidad normal)</string>
-    <string name="audio_boost_footer">Carga un ajuste temporal en RAM del módulo BLE (15 ms) para audio fluido. Al apagar la radio vuelve al estado original.</string>
+    <string name="audio_boost_footer">Solicita un intervalo BLE de alta prioridad (11.25–15 ms) directamente desde Android para audio ADPCM fluido, sin modificar la memoria de la radio.</string>
 
     <string name="aprs_sub_map">Mapa</string>
     <string name="aprs_sub_monitor">Monitor</string>

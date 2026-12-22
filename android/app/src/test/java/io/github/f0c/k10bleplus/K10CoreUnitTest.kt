@@ -15,7 +15,6 @@ import io.github.f0c.k10bleplus.protocol.K10OffsetDirection
 import io.github.f0c.k10bleplus.protocol.K10Protocol
 import io.github.f0c.k10bleplus.protocol.K10StockSettings
 import io.github.f0c.k10bleplus.protocol.K10TxPower
-import io.github.f0c.k10bleplus.protocol.ModuleHook
 import io.github.f0c.k10bleplus.protocol.readU16LE
 import io.github.f0c.k10bleplus.protocol.readU32LE
 import io.github.f0c.k10bleplus.sat.AmsatStatus
@@ -27,7 +26,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.zip.CRC32
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -84,14 +82,6 @@ class K10CoreUnitTest {
         assertEquals(14_580_000L, parsed[0].body.readU32LE(12))
     }
 
-    @Test
-    fun testModuleHookIntegrity() {
-        assertEquals(240, ModuleHook.image.size)
-        assertEquals(0x29400L, ModuleHook.ADDRESS)
-        val crc = CRC32()
-        crc.update(ModuleHook.image)
-        assertEquals(ModuleHook.CRC32, crc.value)
-    }
 
     @Test
     fun testChannelEncodeDecodeRoundtrip() {

@@ -57,7 +57,7 @@
     <string name="audio_receive_title">受信音声</string>
     <string name="audio_monitor_record_link">モニター・録音・ブースト</string>
     <string name="audio_rec_count">%1$d 件の録音</string>
-    <string name="audio_boosting">BLE モジュールを高速化中、再接続しています…</string>
+    <string name="audio_boosting">高優先度 BLE 接続を要求中…</string>
     <string name="audio_waiting_radio">無線機の接続待ち</string>
     <string name="audio_starting">開始中…</string>
     <string name="audio_squelch_closed">スケルチ閉、信号待ち</string>
@@ -67,9 +67,9 @@
     <string name="audio_recordings_section">録音一覧</string>
     <string name="audio_no_recordings">録音はまだありません</string>
     <string name="audio_ble_boost">BLE モジュール高速化</string>
-    <string name="audio_boost_active">有効（15 ms 間隔）</string>
+    <string name="audio_boost_active">高優先度を要求済み（11.25–15 ms）</string>
     <string name="audio_boost_inactive">無効（標準速度）</string>
-    <string name="audio_boost_footer">BLE モジュールの RAM に一時フックを読み込み 15 ms 間隔にします。電源を切ると元に戻ります。</string>
+    <string name="audio_boost_footer">Android から直接 BLE 接続間隔の高優先度（11.25–15 ms）を要求して滑らかな音声を伝送します。無線機のメモリは変更しません。</string>
 
     <string name="aprs_sub_map">地図</string>
     <string name="aprs_sub_monitor">モニター</string>

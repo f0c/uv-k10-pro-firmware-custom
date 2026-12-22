@@ -57,7 +57,7 @@
     <string name="audio_receive_title">接收音訊</string>
     <string name="audio_monitor_record_link">監聽、錄音與模組加速</string>
     <string name="audio_rec_count">%1$d 段錄音</string>
-    <string name="audio_boosting">正在加速藍牙模組，重連中…</string>
+    <string name="audio_boosting">正在請求高優先級藍牙連線…</string>
     <string name="audio_waiting_radio">等待電台連線</string>
     <string name="audio_starting">正在開始…</string>
     <string name="audio_squelch_closed">靜噪關閉，等待訊號</string>
@@ -67,9 +67,9 @@
     <string name="audio_recordings_section">錄音列表</string>
     <string name="audio_no_recordings">還沒有錄音</string>
     <string name="audio_ble_boost">藍牙模組加速</string>
-    <string name="audio_boost_active">已生效（15 ms 間隔）</string>
+    <string name="audio_boost_active">已請求高優先級（11.25–15 ms）</string>
     <string name="audio_boost_inactive">未生效（原速）</string>
-    <string name="audio_boost_footer">開啟後會臨時調整藍牙模組連線間隔至 15 ms 以流暢傳輸音訊。指令僅作用於記憶體，關機後自動恢復原樣。</string>
+    <string name="audio_boost_footer">由 Android 系統直接向電台請求高優先級 BLE 連線間隔（11.25–15 ms）以流暢傳輸音訊，不修改電台記憶體或韌體。</string>
 
     <string name="aprs_sub_map">地圖</string>
     <string name="aprs_sub_monitor">監聽</string>

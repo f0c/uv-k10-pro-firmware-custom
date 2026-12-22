@@ -57,7 +57,7 @@
     <string name="audio_receive_title">Audio reçu</string>
     <string name="audio_monitor_record_link">Écoute, enregistrements et boost</string>
     <string name="audio_rec_count">%1$d enregistrements</string>
-    <string name="audio_boosting">Accélération du module BLE…</string>
+    <string name="audio_boosting">Demande de liaison BLE haute priorité…</string>
     <string name="audio_waiting_radio">En attente de la radio</string>
     <string name="audio_starting">Démarrage…</string>
     <string name="audio_squelch_closed">Squelch fermé, en attente</string>
@@ -67,9 +67,9 @@
     <string name="audio_recordings_section">Enregistrements</string>
     <string name="audio_no_recordings">Aucun enregistrement</string>
     <string name="audio_ble_boost">Boost du module BLE</string>
-    <string name="audio_boost_active">Actif (intervalle 15 ms)</string>
+    <string name="audio_boost_active">Haute priorité demandée (11.25–15 ms)</string>
     <string name="audio_boost_inactive">Inactif (vitesse normale)</string>
-    <string name="audio_boost_footer">Charge un réglage temporaire en RAM du module BLE (15 ms) pour un flux audio fluide. Réinitialisé à l\'extinction.</string>
+    <string name="audio_boost_footer">Demande directement un intervalle BLE haute priorité (11.25–15 ms) depuis Android pour un audio fluide, sans modifier la mémoire de la radio.</string>
 
     <string name="aprs_sub_map">Carte</string>
     <string name="aprs_sub_monitor">Moniteur</string>

@@ -60,8 +60,6 @@ object K10Protocol {
     const val CMD_AUDIO = 0x07E0
     const val REP_AUDIO = 0x07E1
     const val IND_AUDIO_STATUS = 0x07E2
-    const val CMD_HOOK = 0x07E4
-    const val REP_HOOK = 0x07E5
     const val IND_ADPCM = 0x07E6
 
     const val DEFAULT_SESSION_ID: Long = 0x4B313050L // "K10P"
@@ -316,8 +314,6 @@ object K10Protocol {
 
     fun makeAudioCommand(op: Int): ByteArray = packFrame(CMD_AUDIO, byteArrayOf((op and 0xFF).toByte(), 0))
 
-    fun makeHookCommand(body: ByteArray): ByteArray = packFrame(CMD_HOOK, body)
-
     private fun toStockDDMM(absDeg: Double): Long {
         val d = floor(absDeg)
         val m = (absDeg - d) * 60.0
@@ -344,27 +340,6 @@ data class K10AudioReply(
                 dropped = b.readU16LE(5),
                 sent = b.readU16LE(7),
                 hooked = (b[9].toInt() and 0xFF) != 0
-            )
-        }
-    }
-}
-
-data class K10HookReply(
-    val status: Int,
-    val hooked: Boolean,
-    val lastResult: Int,
-    val runs: Int,
-    val staged: Int
-) {
-    companion object {
-        fun decode(b: ByteArray): K10HookReply? {
-            if (b.size < 6) return null
-            return K10HookReply(
-                status = b[0].toInt() and 0xFF,
-                hooked = (b[1].toInt() and 0xFF) != 0,
-                lastResult = b[2].toInt() and 0xFF,
-                runs = b[3].toInt() and 0xFF,
-                staged = b.readU16LE(4)
             )
         }
     }

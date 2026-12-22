@@ -17,9 +17,7 @@ import android.os.Build
 import android.os.SystemClock
 import io.github.f0c.k10bleplus.protocol.K10AprsConfig
 import io.github.f0c.k10bleplus.protocol.K10AudioReply
-import io.github.f0c.k10bleplus.protocol.K10HookReply
 import io.github.f0c.k10bleplus.protocol.K10Protocol
-import io.github.f0c.k10bleplus.protocol.ModuleHook
 import io.github.f0c.k10bleplus.protocol.readCString
 import io.github.f0c.k10bleplus.protocol.readS16LE
 import io.github.f0c.k10bleplus.protocol.readU16LE
@@ -294,10 +292,22 @@ class K10BleManager(private val context: Context) {
         onDisconnected?.invoke()
     }
 
-    fun cycleConnection() {
-        val g = gatt ?: return
-        log("Cycling BLE connection for fast link...")
-        g.disconnect()
+    fun requestConnectionPriority(high: Boolean): Boolean {
+        val g = gatt ?: return false
+        val priority = if (high) {
+            BluetoothGatt.CONNECTION_PRIORITY_HIGH
+        } else {
+            BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+        }
+        val ok = try {
+            g.requestConnectionPriority(priority)
+        } catch (e: Exception) {
+            log("BLE priority request failed: ${e.message}")
+            false
+        }
+        val label = if (high) "HIGH (11.25–15 ms)" else "BALANCED"
+        log("Requested BLE connection priority: $label (ok=$ok)")
+        return ok
     }
 
     private fun cleanupGatt() {
@@ -692,37 +702,6 @@ class K10BleManager(private val context: Context) {
         }
     }
 
-    suspend fun hookStatus(): K10HookReply {
-        val rep = sendCommand(K10Protocol.makeHookCommand(byteArrayOf(0, 0)), K10Protocol.REP_HOOK, 3000L)
-        return K10HookReply.decode(rep.body) ?: throw IllegalStateException("Invalid 0x07E5 reply")
-    }
-
-    suspend fun loadHook(): K10HookReply {
-        val img = ModuleHook.image
-        sendCommand(K10Protocol.makeHookCommand(byteArrayOf(3, 0)), K10Protocol.REP_HOOK, 3000L)
-        var off = 0
-        while (off < img.size) {
-            val n = min(120, img.size - off)
-            val body = ByteArrayOutputStream(4 + n)
-            body.write(1)
-            body.writeU16LE(off)
-            body.write(n)
-            body.write(img, off, n)
-            val rep = sendCommand(K10Protocol.makeHookCommand(body.toByteArray()), K10Protocol.REP_HOOK, 3000L)
-            val parsed = K10HookReply.decode(rep.body)
-            if (parsed == null || parsed.status != 0) throw IllegalStateException("Hook stage failed")
-            off += n
-        }
-        val runBody = ByteArrayOutputStream(11)
-        runBody.write(2)
-        runBody.writeU16LE(img.size)
-        runBody.writeU32LE(ModuleHook.ADDRESS)
-        runBody.writeU32LE(ModuleHook.CRC32)
-        val rep = sendCommand(K10Protocol.makeHookCommand(runBody.toByteArray()), K10Protocol.REP_HOOK, 3000L)
-        val parsed = K10HookReply.decode(rep.body) ?: throw IllegalStateException("Hook run failed")
-        log("Module boost hook staged (${img.size} B), status=${parsed.status}")
-        return parsed
-    }
 
     suspend fun sendAprsFrame(ax25: ByteArray) {
         val rep = sendCommand(K10Protocol.makeSendAprs(ax25), K10Protocol.REP_SEND_APRS, 4000L)
