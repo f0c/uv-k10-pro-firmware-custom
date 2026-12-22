@@ -11,15 +11,16 @@ uv-k1-k5v3-firmware-custom（v7.0）移植而来，保持上游的做法：电�
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Version 1.2.3.** Tested on a UV-K10 Pro: receive, APRS decoding on
-> the standby screen, and receive audio to an iPhone over the stock BLE module.
+> **Version 1.3.3.** Tested on a UV-K10 Pro before release: Doppler SSTV
+> reception, SW remote control and recording, normal recording, and APRS
+> decoding. Update overlay apps together with the firmware (`APP_ABI_K10`).
 > Back up the external flash (calibration at 0x020000) before flashing, and
 > keep the stock firmware at hand. Use it at your own risk.
 >
-> **1.2.3 版。** 已在 UV-K10 Pro 上实测接收、待机界面 APRS 解码，以及经原厂蓝牙模块把接收音频送到 iPhone。
-> 刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
+> **1.3.3 版。** 发布前已在 UV-K10 Pro 上实测：多普勒 SSTV 接收、SW 遥控与录音、普通录音以及 APRS 解码。
+> 请将小程序与固件一并更新（接口号 `APP_ABI_K10`）。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
 
-## User Manual / 使用说明 (v1.2.3)
+## User Manual / 使用说明 (v1.3.3)
 
 Interactive multilingual user manual (简体中文 / English / 繁體中文 / 日本語)
 with UV-K10 Pro LCD screen illustrations, complete keybindings, flashing &
@@ -64,10 +65,10 @@ Bluetooth companion app built for this custom firmware: stream receive audio to 
 <table>
   <tr>
     <td><img src="docs/images/app/promo1-sstv.jpg" alt="Live SSTV decoding" width="150" /></td>
-    <td><img src="docs/images/app/promo2-library.jpg" alt="Recordings & SSTV library" width="150" /></td>
-    <td><img src="docs/images/app/promo3-pass.jpg" alt="Satellite pass tracking" width="150" /></td>
-    <td><img src="docs/images/app/promo4-radio.jpg" alt="Radio control & settings" width="150" /></td>
-    <td><img src="docs/images/app/promo5-passes.jpg" alt="Satellite pass predictions" width="150" /></td>
+    <td><img src="docs/images/app/promo2-shortwave.jpg" alt="Shortwave remote control" width="150" /></td>
+    <td><img src="docs/images/app/promo3-aprs.jpg" alt="APRS map & stations" width="150" /></td>
+    <td><img src="docs/images/app/promo4-pass.jpg" alt="Satellite pass tracking" width="150" /></td>
+    <td><img src="docs/images/app/promo5-radio.jpg" alt="Radio control & settings" width="150" /></td>
   </tr>
 </table>
 
