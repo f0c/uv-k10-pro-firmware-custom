@@ -113,12 +113,10 @@ Bluetooth companion app built for this custom firmware: stream receive audio to 
 Built firmware and apps are published for every version tag `v<version>`:
 the [GitHub releases](https://github.com/f0c/uv-k10-pro-firmware-custom/releases)
 and the [web flasher](https://f0c.github.io/uv-k10-pro-flasher/), which installs
-them over USB. Local builds also copy themselves to `archive/k10pro.v<version>.bin`
-(git-ignored).
+them over USB.
 每个版本标签 `v<版本>` 都会由 GitHub 编译并发布固件和小程序：见
 [发布页](https://github.com/f0c/uv-k10-pro-firmware-custom/releases)，或用
-[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)经 USB 直接安装。本地编译另存的
-`archive/k10pro.v<版本>.bin` 不进仓库。
+[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)经 USB 直接安装。
 
 ## UV-K10 Pro specifics
 
