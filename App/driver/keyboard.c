@@ -17,6 +17,7 @@
  */
 
 #include "driver/gpio.h"
+#include "driver/k10_crash.h"
 #include "driver/keyboard.h"
 #include "driver/systick.h"
 #include "driver/i2c.h"
@@ -255,6 +256,7 @@ uint8_t  gK10KeyCode = 0xFF;       /* last stock code seen */
 uint16_t gK10KeyShow10ms;          /* >0: main screen shows it */
 KEY_Code_t KEYBOARD_Poll(void)
 {
+    K10_CRASH_Alive();
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
     // Serial-injected key: hold it for SHORT or LONG polls depending on press type,
     // so the debounce counter in app.c reaches the right threshold:

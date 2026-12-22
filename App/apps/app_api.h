@@ -56,7 +56,20 @@
  *   4  mr: memory-channel query, scan-list name and deferred selection;
  *      tx_power (the PA setting of the app's own transmissions);
  *      gps_position: fresh position supplied by a connected K5Viewer host */
+/* The UV-K10 Pro has its own ABI numbers, from 16 up: this firmware runs only
+ * the apps built for the same number. An older app is not started, the radio
+ * shows its name and UPDATE APP; one built for a newer firmware (or for the
+ * UV-K1) shows UPDATE APP / UPDATE FIRMWARE the same way.
+ * Raise APP_ABI_K10 by one in the release whose firmware must not run the apps
+ * of the release before it (a service changed, an app fix the firmware relies
+ * on), and publish every app with it.
+ *   16  firmware 1.3.3 (all apps before it carry 1) */
+#define APP_ABI_K10    16u
+#if defined(ENABLE_K10) || defined(APP_K10)
+#define APP_ABI_MAJOR  APP_ABI_K10
+#else
 #define APP_ABI_MAJOR  1u
+#endif
 #define APP_API_LEVEL  4u
 
 /* App name length in app_header_t, the name handoff() takes (API level 3). */
@@ -552,7 +565,7 @@ typedef struct app_api {
      *   1 when the record exists.
      * APP_K10_APRS_LOG_RX: p = an AX.25 frame without FCS, n bytes, just
      *   received by the app: into the log (and to the phone).
-     * APP_K10_APRS_VIEW: 1 once when the firmware launched the log viewer for
+     * APP_K10_APRS_VIEW: firmware before 1.3.3: 1 once when it launched the log viewer for
      *   a frame just received on the main screen (a popup), 0 from the menu or
      *   the side key (the log).
      * APP_K10_TIME: the clock, see below. */

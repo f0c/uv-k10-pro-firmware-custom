@@ -120,6 +120,7 @@
     <string name="settings_boot_line1">起動メッセージ 1 行目</string>
     <string name="settings_boot_line2">起動メッセージ 2 行目</string>
     <string name="settings_tx_band">送信帯域制限 (F_LOCK)</string>
+    <string name="settings_tx_band_note">表示のみです。変更は無線機の隠しメニューで行ってください。</string>
     <string name="settings_firmware_section">無線機ファームウェア</string>
     <string name="settings_firmware_guide">ファームウェアの導入・更新</string>
     <string name="settings_calibration_section">工場校正データ (0x020000)</string>

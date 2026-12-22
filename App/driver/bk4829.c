@@ -518,6 +518,16 @@ void K10_RgbState(uint8_t bit, bool on)
     k10_rgb_apply();
 }
 
+/* The BK4829's audio output stage. On, even with the demodulator muted, it holds
+ * the line it shares with the Si4732 and nothing of that is heard or recorded
+ * (measured on PB1: 110 against 3500). Not while the chip sleeps (REG_30 = 0). */
+void K10_AfDac(bool on)
+{
+    if (reg_30_cache)
+        BK4819_WriteRegister(BK4819_REG_30, on ? (reg_30_cache | BK4819_REG_30_ENABLE_AF_DAC)
+                                               : (reg_30_cache & ~BK4819_REG_30_ENABLE_AF_DAC));
+}
+
 void K10_AudioPathGpio(bool on)
 {
     const uint16_t bit = 0x40u >> 2;   /* BK4829 GPIO2 */

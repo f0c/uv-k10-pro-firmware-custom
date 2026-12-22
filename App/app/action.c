@@ -30,6 +30,7 @@
 #endif
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     #include "apps/app_overlay.h"
+    #include "apps/app_menu.h"
 #endif
 #include "app/scanner.h"
 #ifdef ENABLE_SPECTRUM
@@ -547,8 +548,10 @@ void ACTION_Handle(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 static void ACTION_LaunchApp(uint8_t shortcut)
 {
     const uint8_t rc = APP_LaunchOverlayShortcut(shortcut);
-    if (rc != APP_OK && rc != APP_CHAIN_ABORTED)
+    if (rc == APP_ERR_MAGIC)                /* no app for it */
         gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+    else if (rc != APP_OK && rc != APP_CHAIN_ABORTED)
+        APP_ShowError(rc);
 }
 #endif
 
@@ -609,36 +612,9 @@ void ACTION_Aprs(void)
     K10_APRS_SetOneshot(false);         /* not installed, or it did not ask */
 }
 
-/* A frame received on the main screen: the APRS Log app shows it as a popup
- * (the APRS RX screen; it closes by itself after a few seconds). Launched from
- * the main loop once the radio is idle on the main screen: squelch closed (the
- * frame's carrier gone), no TX, scan, F, input or key down. */
-void ACTION_AprsView(void)
-{
-    if (!K10_APRS_ViewPending())
-        return;
-    if (gScreenToDisplay != DISPLAY_MAIN || gCurrentFunction == FUNCTION_TRANSMIT ||
-        gCurrentFunction == FUNCTION_INCOMING || gCurrentFunction == FUNCTION_MONITOR ||
-        gScanStateDir != SCAN_OFF || gCssBackgroundScan || gWasFKeyPressed || gInputBoxIndex ||
-        gDTMF_InputMode || GPIO_IsPttPressed() || KEYBOARD_Poll() != KEY_INVALID)
-        return;
-    if (!APP_OverlayShortcutInstalled(APP_SHORTCUT_APRSLOG)) {
-        K10_APRS_ViewDone();
-        return;
-    }
-    K10_APRS_ViewStart(true);
-    APP_LaunchOverlayShortcut(APP_SHORTCUT_APRSLOG);
-    K10_APRS_ViewDone();
-    gRequestDisplayScreen = DISPLAY_MAIN;
-    gUpdateDisplay = true;
-    gUpdateStatus  = true;
-}
-
 void ACTION_AprsLog(void)
 {
-    K10_APRS_ViewStart(false);          /* the APRS Log app, as the log */
     ACTION_LaunchApp(APP_SHORTCUT_APRSLOG);
-    K10_APRS_ViewDone();
 }
 
 void ACTION_Gps(void)

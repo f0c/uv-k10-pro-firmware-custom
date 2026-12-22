@@ -221,7 +221,10 @@ void cdc_acm_data_send_with_dtr_async(const uint8_t *buf, uint32_t size)
 {
     if (0 != size)
     {
+        /* the endpoint index register is shared with the USB interrupt */
+        NVIC_DisableIRQ(USBD_IRQn);
         usbd_ep_start_write(CDC_IN_EP, buf, size);
+        NVIC_EnableIRQ(USBD_IRQn);
     }
 }
 

@@ -93,7 +93,6 @@ fun SettingsScreen(vm: RadioViewModel) {
     var showLogs by remember { mutableStateOf(false) }
     var langMenu by remember { mutableStateOf(false) }
     var squelchMenu by remember { mutableStateOf(false) }
-    var fLockMenu by remember { mutableStateOf(false) }
 
     val calExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val data = calBackup ?: return@rememberLauncherForActivityResult
@@ -257,22 +256,20 @@ fun SettingsScreen(vm: RadioViewModel) {
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Row(Modifier.fillMaxWidth().clickable { fLockMenu = true }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Shown only: too easy to change by accident here, and the radio itself keeps it in its hidden menu
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.settings_tx_band), modifier = Modifier.weight(1f))
                         Text(
                             K10StockSettings.F_LOCK_NAMES.getOrElse(settings.fLock) { "Default" },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        DropdownMenu(expanded = fLockMenu, onDismissRequest = { fLockMenu = false }) {
-                            K10StockSettings.F_LOCK_NAMES.forEachIndexed { idx, name ->
-                                DropdownMenuItem(text = { Text(name) }, onClick = {
-                                    vm.updateStockSettings { it.copy(fLock = idx) }
-                                    fLockMenu = false
-                                })
-                            }
-                        }
                     }
+                    Text(
+                        stringResource(R.string.settings_tx_band_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

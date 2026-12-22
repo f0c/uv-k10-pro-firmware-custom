@@ -449,7 +449,7 @@ static __attribute__((noinline)) void ui(uint8_t key, uint32_t now)
 __attribute__((section(".text.entry"), used))
 void app_main(const app_api_t *api)
 {
-    if (!api || api->abi_major != 1) return;
+    if (!api || api->abi_major != APP_ABI_MAJOR) return;
     if (api->api_level < 3 || !servicesAvailable(api)) {
         unavailable(api);
         return;

@@ -1537,6 +1537,10 @@ void UI_DisplayMain(void)
         K10_PROTO_SiDrawScreen();
         return;
     }
+    if (K10_APRS_PopupDraw()) {
+        center_line = CENTER_LINE_IN_USE;
+        return;
+    }
 #endif
 
     center_line = CENTER_LINE_NONE;

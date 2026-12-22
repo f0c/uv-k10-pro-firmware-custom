@@ -107,6 +107,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _batteryVoltage = MutableStateFlow(0.0)
     val batteryVoltage: StateFlow<Double> = _batteryVoltage.asStateFlow()
+    private var batteryCal = 2500                   // see readBatteryCalibration
 
     private val _batteryPercent = MutableStateFlow(0)
     val batteryPercent: StateFlow<Int> = _batteryPercent.asStateFlow()
@@ -390,9 +391,26 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             startAudioStreamNow()
         }
 
+        // The settings take a dozen commands: not while a signal comes in. A write from the phone that meets
+        // the start of the audio can leave the stock BLE module deaf to the phone.
+        waitForQuietLink()
+        readBatteryCalibration()
         // Initial read of settings & telemetry (this firmware has no APRS config command: APRS is in the apps)
         readRadioSettingsInternal(silent = true)
         refreshTelemetryOnce(includeVfo = true)
+    }
+
+    private suspend fun waitForQuietLink() {
+        while (ble.state.value.isConnected && ble.hasRecentAudioTraffic) delay(500L)
+    }
+
+    /** ADC reading of this radio at 7.60 V, from the factory calibration. */
+    private suspend fun readBatteryCalibration() {
+        try {
+            val cal = ble.readFlash(K10MemoryMap.CALIBRATION_BASE + K10MemoryMap.BATTERY_CAL_OFFSET, 12).readU16LE(6)
+            if (cal in 1500..3500) batteryCal = cal
+        } catch (_: Exception) {
+        }
     }
 
     private suspend fun startAudioStreamNow() {
@@ -486,10 +504,16 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             var tick = 0
             while (isActive) {
                 if (ble.state.value.isConnected && !_isBusy.value && !ble.hasRecentAudioTraffic) {
-                    refreshTelemetryOnce(includeVfo = (tick % 4 == 0))
+                    if (audio.wanted.value) {
+                        // waiting for a signal: the level every 3 s, the VFOs every 30 s, the battery every 60 s,
+                        // so that a packet seldom starts during a command
+                        refreshTelemetryOnce(includeVfo = tick % 10 == 0, battery = tick % 20 == 0, background = true)
+                    } else {
+                        refreshTelemetryOnce(includeVfo = tick % 4 == 0)
+                    }
                     tick++
                 }
-                delay(2500L)
+                delay(3000L)
             }
         }
     }
@@ -503,7 +527,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { refreshTelemetryOnce(includeVfo) }
     }
 
-    private suspend fun refreshTelemetryOnce(includeVfo: Boolean) {
+    /** [background]: stop as soon as audio comes. */
+    private suspend fun refreshTelemetryOnce(includeVfo: Boolean, battery: Boolean = true, background: Boolean = false) {
         if (!ble.state.value.isConnected) return
         try {
             val r = ble.readRssi()
@@ -518,17 +543,18 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) {
         }
 
-        try {
+        if (background && ble.hasRecentAudioTraffic) return
+        if (battery) try {
             val raw = ble.readBatteryRaw()
             if (raw > 100) {
-                // Standard K10 battery ADC scaling (~7.4V 2S Li-Ion)
-                val v = (raw * 7.60 / 2000.0).coerceIn(5.5, 8.6)
+                val v = (raw * 7.60 / batteryCal).coerceIn(5.5, 8.6)
                 _batteryVoltage.value = v
                 _batteryPercent.value = (((v - 6.6) / (8.35 - 6.6)) * 100.0).roundToInt().coerceIn(0, 100)
             }
         } catch (_: Exception) {
         }
 
+        if (background && ble.hasRecentAudioTraffic) return
         if (includeVfo) {
             try {
                 val stateBytes = ble.readFlash(K10MemoryMap.VFO_STATE_BASE, K10MemoryMap.VFO_STATE_SIZE)

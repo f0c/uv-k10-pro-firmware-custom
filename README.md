@@ -127,11 +127,11 @@ them over USB. Local builds also copy themselves to `archive/k10pro.v<version>.b
 - **APRS RX, resident**: on the standby screen the receive audio (PB1, ADC
   channel 9, 13.2 kHz) goes through an AFSK 1200 demodulator; the last
   stations show on the main screen and every frame is kept in a 240-entry log
-  (stock record format). The **APRS Log** app (K10 only) shows that log on the
-  APRS RX screen: it pops up by itself for each frame received on the main
-  screen (closing after 8 s unless a key is pressed) and opens from the side
-  key. Without it installed there is no popup. APRS RX's own frames go into the
-  same log.
+  (stock record format). Each frame received on the main screen pops up at once
+  (source, distance, position, text) for 6 s; the next frame takes its place,
+  any key closes it, and reception and the phone's audio go on under it. The
+  **APRS Log** app (K10 only) shows the log on the APRS RX screen, from the
+  side key. APRS RX's own frames go into the same log.
 - **APRS TX** is the APRS TX app (also on side key 3): the position comes from
   the GNSS fix, a fixed position or the phone (menu `APRSPs`), and sent frames
   go into the same log. The other upstream apps (Beacon, Digi, KISS TNC) take
@@ -173,6 +173,10 @@ on a long press of the digit:
 | A/B, V/M, BAND | F4HWN F+2, F+3, F+1 | |
 
 To open the apps menu: `#` then 6, or hold 6.
+
+Install the apps of the same release as the firmware. From 1.3.3 on, firmware and
+apps carry a K10 interface number (`APP_ABI_K10`): an app built for an older one is
+not started, the radio shows its name and `UPDATE APP`.
 
 Side key 3: APRS TX (short) / APRS log (long) by default, both assignable in
 the menu (`F3Shrt`, `F3Long`; settings kept from an older version are not

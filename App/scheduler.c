@@ -55,9 +55,23 @@ uint32_t SCHEDULER_GetTick10ms(void)
 #endif
 
 // we come here every 10ms
+#ifdef ENABLE_K10
+/* with the stack of whatever was interrupted, for K10_CRASH_Tick10ms */
+void K10_CRASH_Tick10ms(const uint32_t *sp);
+__attribute__((used)) void K10_SysTick(const uint32_t *sp);
+__attribute__((naked)) void SysTick_Handler(void)
+{
+    __asm volatile("mrs r0, msp\n ldr r1, =K10_SysTick\n bx r1\n .ltorg");
+}
+void K10_SysTick(const uint32_t *sp)
+#else
 void SysTick_Handler(void)
+#endif
 {
     gGlobalSysTickCounter++;
+#ifdef ENABLE_K10
+    K10_CRASH_Tick10ms(sp);
+#endif
 
 #ifdef ENABLE_K10
     BOARD_K10_PowerTick10ms();

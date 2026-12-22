@@ -14,6 +14,7 @@
 #include "driver/k10_ble.h"
 #include "driver/bk4819.h"
 #include "driver/k10_inject.h"
+#include "driver/k10_crash.h"
 #include "driver/py25q16.h"
 #include "driver/system.h"
 #include "app/k10_audio.h"
@@ -50,6 +51,7 @@ uint8_t BLE_DMA_Buffer[256];
 
 static volatile uint16_t sTxN, sTxI;   /* audio frame being sent by the interrupt */
 static bool     sHooked;            /* the module runs the injected hook (15 ms) */
+static bool     gBleLinked;         /* a phone is on the module (its 0x0323) */
 
 static bool     gOn;
 static uint8_t  gRd;                 /* module-frame parser read index */
@@ -124,6 +126,7 @@ void K10_BLE_SetEnabled(bool on)
         LL_USART_DisableIT_TXE(USART3);
         sTxN = sTxI = 0;
         sHooked = false;                /* power goes: the hook is gone */
+        gBleLinked = false;
         LL_USART_Disable(USART3);
         LL_DMA_DisableChannel(DMA1, BLE_DMA);
         pins(false);
@@ -208,13 +211,14 @@ static uint8_t  gGapTicks = 7, gQuietTicks = 8;   /* tunable: 'G<n>' / 'Q<n>' te
                                                      * (30 ms interval) gets the write response a whole event
                                                      * later; an answer that meets it in the module is lost */
 #define TX_GAP_10MS gGapTicks
-/* Audio after a write by the phone: hooked (15 ms interval) the write response
- * is gone within 30 ms, on the stock 30 ms interval it takes one event more */
-#define AUDIO_QUIET_10MS (sHooked ? 3u : 6u)
+#define AUDIO_QUIET_10MS 8u           /* after any write, answered or not (Doppler tuning): audio 30 ms after
+                                       * one was lost in the module half the time (measured) */
 #define AUDIO_GAP_10MS 3u             /* with the hook: ~31.5 ms per notification */
-/* A short reply after an audio frame (15 ms on the wire) is complete only a
- * little later than that: leave the module a 30 ms event to pass the frame on */
-#define AUDIO_REPLY_10MS (sHooked ? 3u : 5u)
+/* One tick more on both sides of a reply or an APRS frame between the audio
+ * frames: 3 ticks are 20-30 ms when the main loop was late (it writes the APRS
+ * log and draws the popup just then), and the module then lost the APRS frame
+ * and the audio frame after it (3 of 20 packets, measured). */
+static uint8_t  sAfterReply;
 
 static void frame_now(const void *payload, uint16_t n);
 
@@ -225,6 +229,7 @@ void K10_BLE_SendFrame(const void *payload, uint16_t n)
     if (gRxQuiet10ms >= gQuietTicks && gPendLen == 0 && gTxGap10ms >= TX_GAP_10MS) {
         frame_now(payload, n);
         gTxGap10ms = 0;
+        sAfterReply = 1;
         return;
     }
     if (gPendLen + n + 2u > sizeof(gPend)) {
@@ -248,6 +253,7 @@ static void pend_flush(void)
     }
     frame_now(gPend + 2, n);
     gTxGap10ms = 0;
+    sAfterReply = 1;
     gPendLen = (uint16_t)(gPendLen - 2u - n);
     memmove(gPend, gPend + 2 + n, gPendLen);
 }
@@ -278,7 +284,6 @@ static void frame_now(const void *payload, uint16_t n)
  * stock (0x8002c20); 0x0323 = link state (1 connected / 0 not). */
 static uint8_t  gMf[40];
 static uint8_t  gMfLen;
-static bool     gBleLinked;
 static bool     gNameDue;
 
 bool K10_BLE_Linked(void) { return gOn && gBleLinked; }   /* module off = not linked */
@@ -345,13 +350,29 @@ static void test_line(void)
 }
 #endif
 
+/* The module can come out of a dropped link deaf: no phone gets on it until its
+ * power goes (seen on the stock module with the hook). If nobody is back 5 s
+ * after the phone went, it gets half a second without power. */
+#define LOST_10MS 500u
+#define OFF_10MS  50u
+
 void K10_BLE_Service10ms(void)
 {
+    static uint16_t lost;               /* 0 = nobody was linked since power-on */
+    static uint8_t  off;
+    if (off)
+        off--;
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
-    K10_BLE_SetEnabled(gSetting_k10_ble && !gWakeUp);
+    K10_BLE_SetEnabled(gSetting_k10_ble && !gWakeUp && !off);
 #else
-    K10_BLE_SetEnabled(gSetting_k10_ble);
+    K10_BLE_SetEnabled(gSetting_k10_ble && !off);
 #endif
+    if (gBleLinked) {
+        lost = 1;
+    } else if (lost && ++lost > LOST_10MS) {
+        lost = 0;
+        off = OFF_10MS;
+    }
     if (!gOn)
         return;
 
@@ -391,7 +412,7 @@ void K10_BLE_Service10ms(void)
     if (gTxGap10ms < 255)
         gTxGap10ms++;
     if (gPendLen && gRxQuiet10ms >= gQuietTicks && sTxI >= sTxN &&
-        gTxGap10ms >= (K10_AUDIO_IsOn() ? AUDIO_REPLY_10MS : TX_GAP_10MS))
+        gTxGap10ms >= (K10_AUDIO_IsOn() ? AUDIO_GAP_10MS + 1u : TX_GAP_10MS))
         pend_flush();
 
     if (gNameDue) {                     /* stock answers 0x0320 with the advertised name */
@@ -470,17 +491,18 @@ void K10_BLE_Diag(uint8_t o[32])
 
 /* ---- receive audio frames (app/k10_audio.c) ---- */
 
-/* One AB CD frame of audio when the link is free: 30 ms since the last frame,
- * nothing being written by the phone. A reply goes first once its quiet time is
- * over; until then audio runs on (waiting for the reply too stopped it for some
- * 130 ms, longer than the queue: a frame lost per command). False = try again. */
+/* One AB CD frame of audio when the link is free: replies first, 30 ms since
+ * the last frame, nothing being written by the phone. False = try again. A
+ * command holds audio up for some 130 ms, which the queue covers (AU_SLOTS);
+ * audio in between a write and its reply is lost in the module, about one
+ * frame per command (measured). */
 bool K10_BLE_SendAudio(const uint8_t *payload, uint16_t n)
 {
     if ((uint8_t)K10_BLE_RxPos() != gRd) {
         gRxQuiet10ms = 0;
         return false;
     }
-    if (!gOn || !gBleLinked || (gPendLen && gRxQuiet10ms >= gQuietTicks) || sTxI < sTxN || gTxGap10ms < AUDIO_GAP_10MS ||
+    if (!gOn || !gBleLinked || gPendLen || sTxI < sTxN || gTxGap10ms < AUDIO_GAP_10MS + sAfterReply ||
         gRxQuiet10ms < AUDIO_QUIET_10MS || n + 8u > sizeof(sTx))
         return false;
     const uint16_t crc = K10_BLE_Crc8408(payload, n);
@@ -489,6 +511,7 @@ bool K10_BLE_SendAudio(const uint8_t *payload, uint16_t n)
     sTx[4 + n] = (uint8_t)crc; sTx[5 + n] = (uint8_t)(crc >> 8); sTx[6 + n] = 0xDC; sTx[7 + n] = 0xBA;
     tx_start((uint16_t)(n + 8u));
     gTxGap10ms = 0;
+    sAfterReply = 0;
     return true;
 }
 
@@ -535,7 +558,7 @@ static int inj_rx(void)
         return -1;
     return BLE_DMA_Buffer[sInjRd++];
 }
-static void inj_delay(uint32_t ms) { SYSTEM_DelayMs(ms); }
+static void inj_delay(uint32_t ms) { K10_CRASH_Alive(); SYSTEM_DelayMs(ms); }
 static uint32_t inj_now(void) { return SCHEDULER_GetTick10ms() * 10u; }
 static void inj_power(bool on)
 {

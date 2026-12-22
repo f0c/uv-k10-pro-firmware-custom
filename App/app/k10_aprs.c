@@ -4,16 +4,21 @@
  * and records the direction. */
 #include <string.h>
 #include "app/k10_aprs.h"
+#include "app/k10_audio.h"
 #include "app/k10_aprs_rx.h"
 #include "app/k10_clock.h"
 #include "app/k10_gps.h"
 #include "app/uart.h"
 #include "apps/app_api.h"
+#include "driver/backlight.h"
 #include "driver/py25q16.h"
+#include "driver/st7565.h"
 #include "driver/system.h"
 #include "external/printf/printf.h"
 #include "functions.h"
 #include "misc.h"
+#include "ui/helper.h"
+#include "ui/inputbox.h"
 #include "ui/ui.h"
 
 /* --------------------------------------------------------------------- log */
@@ -40,8 +45,7 @@ static log_rec_t gRec;      /* the one record buffer: log, last stations, screen
 static uint32_t gLogSeq;    /* seq of the newest record */
 static uint16_t gLogCount;
 static bool     gOneshot;
-static uint8_t  gView;      /* 1 a frame to pop up, 2 the viewer runs as a popup */
-static uint16_t gViewAge;   /* 10 ms ticks a pending popup still waits for an idle radio */
+static uint16_t gPop;       /* 10 ms ticks the popup stays, 0 = none */
 
 static uint8_t addr_text(const uint8_t *a, char *o)
 {
@@ -127,34 +131,39 @@ static bool log_get(uint16_t i, log_rec_t *r, uint16_t *len)
 }
 
 /* ------------------------------------------------------------------ parse */
-/* microdegrees, north / east positive */
+/* microdegrees from degrees and 1/100 minutes */
+static __attribute__((noinline)) int32_t udeg(uint32_t deg, uint32_t hun)
+{
+    return (int32_t)(deg * 1000000u + hun * 10000u / 60u);
+}
+
+/* "ddmm.hhN" (nd = 2) or "dddmm.hhE" (nd = 3), a space is a 0; north / east positive */
+static __attribute__((noinline)) bool parse_axis(const char *s, uint8_t nd, int32_t *out)
+{
+    uint32_t v = 0;
+    for (uint8_t i = 0; i < nd + 5u; i++) {
+        char c = s[i];
+        if (i == nd + 2u) {
+            if (c != '.') return false;
+            continue;
+        }
+        if (c == ' ') c = '0';
+        if (c < '0' || c > '9') return false;
+        v = v * 10u + (uint32_t)(c - '0');
+    }
+    const char h = s[nd + 5u];
+    const bool lat = nd == 2u;
+    if (h != (lat ? 'N' : 'E') && h != (lat ? 'S' : 'W')) return false;
+    const uint32_t hun = v % 10000u;
+    const int32_t r = udeg(v / 10000u, hun);
+    if (hun >= 6000u || r > (lat ? 90000000 : 180000000)) return false;
+    *out = h > 'N' ? -r : r;                /* S, W */
+    return true;
+}
+
 static bool parse_plain(const char *s, int32_t *lat, int32_t *lon)
 {
-    for (int i = 0; i < 18; i++) if (!s[i]) return false;
-    if (s[4] != '.' || (s[7] != 'N' && s[7] != 'S')) return false;
-    if (s[14] != '.' || (s[17] != 'E' && s[17] != 'W')) return false;
-    char t[19];
-    memcpy(t, s, 18); t[18] = 0;
-    for (int i = 0; i < 18; i++) if (t[i] == ' ') t[i] = '0';
-    static const uint8_t digs[13] = { 0, 1, 2, 3, 5, 6, 9, 10, 11, 12, 13, 15, 16 };
-    for (int i = 0; i < 13; i++) {
-        if (t[digs[i]] < '0' || t[digs[i]] > '9') return false;
-    }
-    #define D(c) ((c) - '0')
-    const int32_t la_deg = D(t[0]) * 10 + D(t[1]);
-    const int32_t la_min = D(t[2]) * 10 + D(t[3]);
-    const int32_t lo_deg = D(t[9]) * 100 + D(t[10]) * 10 + D(t[11]);
-    const int32_t lo_min = D(t[12]) * 10 + D(t[13]);
-    if (la_deg > 90 || la_min >= 60 || lo_deg > 180 || lo_min >= 60) return false;
-    const int32_t la = la_deg * 1000000 +
-        ((la_min * 100 + D(t[5]) * 10 + D(t[6])) * 10000) / 60;
-    const int32_t lo = lo_deg * 1000000 +
-        ((lo_min * 100 + D(t[15]) * 10 + D(t[16])) * 10000) / 60;
-    #undef D
-    if (la > 90000000 || lo > 180000000) return false;
-    *lat = t[7] == 'S' ? -la : la;
-    *lon = t[17] == 'W' ? -lo : lo;
-    return true;
+    return parse_axis(s, 2, lat) && parse_axis(s + 9, 3, lon);
 }
 
 static bool parse_compressed(const char *s, int32_t *lat, int32_t *lon)
@@ -174,41 +183,44 @@ static bool parse_compressed(const char *s, int32_t *lat, int32_t *lon)
 
 static bool parse_mice(const uint8_t *dst, const char *info, uint16_t n, int32_t *lat, int32_t *lon)
 {
-    uint8_t d[6];
-    for (int i = 0; i < 6; i++) {
-        const char c = (char)(dst[i] >> 1);
-        if (c >= '0' && c <= '9')      d[i] = (uint8_t)(c - '0');
-        else if (c >= 'A' && c <= 'J') d[i] = (uint8_t)(c - 'A');
-        else if (c >= 'P' && c <= 'Y') d[i] = (uint8_t)(c - 'P');
-        else if (c == 'K' || c == 'L' || c == 'Z' || c == ' ') d[i] = 0;
-        else return false;
-    }
-    const bool north = (char)(dst[3] >> 1) >= 'P';
-    const bool lon100 = (char)(dst[4] >> 1) >= 'P';
-    const bool west = (char)(dst[5] >> 1) >= 'P';
-    const int32_t la = (d[0] * 10 + d[1]) * 1000000 +
-        ((d[2] * 1000 + d[3] * 100 + d[4] * 10 + d[5]) * 10000) / 60;
+    uint32_t v = 0;
+    uint8_t hi = 0;                         /* P..Y: north, longitude + 100, west */
     if (n < 4) return false;
+    for (uint8_t i = 0; i < 6; i++) {
+        uint8_t c = dst[i] >> 1;
+        hi = (uint8_t)(hi << 1 | (c >= 'P'));
+        if (c == 'K' || c == 'L' || c == 'Z' || c == ' ') c = '0';
+        if (c >= 'P') c -= 'P' - '0';
+        else if (c >= 'A') c -= 'A' - '0';
+        if (c < '0' || c > '9') return false;
+        v = v * 10u + c - '0';
+    }
+    const int32_t la = udeg(v / 10000u, v % 10000u);
     int deg = (uint8_t)info[1] - 28;
-    if (lon100) deg += 100;
+    if (hi & 2u) deg += 100;
     if (deg >= 180 && deg <= 189) deg -= 80;
     else if (deg >= 190 && deg <= 199) deg -= 190;
     int min = (uint8_t)info[2] - 28;
     if (min >= 60) min -= 60;
-    const int hun = (uint8_t)info[3] - 28;
-    const int32_t lo = deg * 1000000 + ((min * 100 + hun) * 10000) / 60;
-    *lat = north ? la : -la;
-    *lon = west ? -lo : lo;
+    const int32_t lo = udeg((uint32_t)deg, (uint32_t)(min * 100 + (uint8_t)info[3] - 28));
+    *lat = hi & 4u ? la : -la;
+    *lon = hi & 1u ? -lo : lo;
     return true;
 }
 
-static bool decode_pos(const uint8_t *f, uint16_t n, int32_t *lat, int32_t *lon)
+/* where the info field starts (n or more: none) */
+static uint16_t info_at(const uint8_t *f, uint16_t n)
 {
     uint16_t p = 14;
     if (!(f[13] & 1)) {
         while (p + 7 <= n) { const bool last = f[p + 6] & 1; p += 7; if (last) break; }
     }
-    p += 2;
+    return p + 2;
+}
+
+static bool decode_pos(const uint8_t *f, uint16_t n, int32_t *lat, int32_t *lon)
+{
+    const uint16_t p = info_at(f, n);
     if (p >= n) return false;
     const char *info = (const char *)f + p;
     const uint16_t ilen = (uint16_t)(n - p);
@@ -247,7 +259,7 @@ static int32_t cos_q15(int32_t lat_ude)
     return c < 0 ? 0 : c;
 }
 
-static void dist_bear(int32_t la1, int32_t lo1, int32_t la2, int32_t lo2, uint32_t *m, uint16_t *deg)
+static void dist_bear(int32_t la1, int32_t lo1, int32_t la2, int32_t lo2, uint32_t *m, uint8_t *dir)
 {
     const int32_t dy = (la2 - la1) / 100;
     int32_t dlo = lo2 - lo1;
@@ -262,16 +274,10 @@ static void dist_bear(int32_t la1, int32_t lo1, int32_t la2, int32_t lo2, uint32
     if (ax < 46000u && ay < 46000u) d4 = isqrt(ax * ax + ay * ay);
     else d4 = isqrt((ax / 16) * (ax / 16) + (ay / 16) * (ay / 16)) * 16;
     *m = d4 * 11u + d4 * 1195u / 10000u;
-    const uint32_t t = ax <= ay ? (ay ? ax * 1000u / ay : 0) : (ax ? ay * 1000u / ax : 0);
-    const uint32_t corr = 156u * t / 10000u * (1000u - t) / 100u;
-    const uint32_t big = ax <= ay ? ay : ax, sml = ax <= ay ? ax : ay;
-    const uint32_t lin = big ? t * 45u + (sml * 1000u - t * big) * 45u / big : 0;
-    const uint32_t a = ax <= ay ? lin + corr : 90000u - lin - corr;
-    const uint32_t b = a / 1000u;
-    if (dx >= 0 && dy >= 0)      *deg = (uint16_t)b;
-    else if (dx >= 0 && dy < 0)  *deg = (uint16_t)(180u - b);
-    else if (dx < 0 && dy < 0)   *deg = (uint16_t)(180u + b);
-    else                         *deg = (uint16_t)((360u - b) % 360u);
+    /* one of 8 directions, 0 = N clockwise: tan 22.5 deg = 29 / 70 */
+    if (ax * 70u < ay * 29u)      *dir = dy < 0 ? 4 : 0;
+    else if (ay * 70u < ax * 29u) *dir = dx < 0 ? 6 : 2;
+    else                             *dir = dx < 0 ? (dy < 0 ? 5 : 7) : (dy < 0 ? 3 : 1);
 }
 
 static void dist_text(int32_t la, int32_t lo, char *dist)
@@ -281,9 +287,9 @@ static void dist_text(int32_t la, int32_t lo, char *dist)
     dist[0] = 0;
     if (!K10_GPS_BestPos(&ola, &olo))
         return;                             /* no own position: no distance */
-    uint32_t m; uint16_t deg;
-    dist_bear(ola, olo, la, lo, &m, &deg);
-    const char *c = cp[((deg + 22u) / 45u) % 8u];
+    uint32_t m; uint8_t dir;
+    dist_bear(ola, olo, la, lo, &m, &dir);
+    const char *c = cp[dir];
     if (m < 1000u)          sprintf(dist, "%s%um", c, (unsigned)m);
     else if (m < 100000u)   sprintf(dist, "%s%u.%ukm", c, (unsigned)(m / 1000u), (unsigned)(m / 100u % 10u));
     else                    sprintf(dist, "%s%ukm", c, (unsigned)(m / 1000u));
@@ -332,8 +338,8 @@ bool K10_APRS_LastRow(uint8_t k, char *call, char *dist)
 /* ---------------------------------------------------------------------- RX */
 void K10_APRS_Service10ms(void)
 {
-    if (gView == 1 && gViewAge && --gViewAge == 0)
-        gView = 0;                          /* never idle in 10 s: no popup */
+    if (gPop && --gPop == 0)
+        gUpdateDisplay = true;
     const uint16_t n = ARX_Pending();       /* bytes with the 2 FCS bytes */
     if (!n)
         return;
@@ -352,9 +358,9 @@ void K10_APRS_Service10ms(void)
             last_take(c, la, lo);
         }
         gUpdateDisplay = true;              /* the main-screen lines */
-        if (gScreenToDisplay == DISPLAY_MAIN) {
-            gView = 1;                      /* the APRS Log app pops it up */
-            gViewAge = 1000;
+        if (gScreenToDisplay == DISPLAY_MAIN && !K10_Clock_EditActive() && !gInputBoxIndex && !gWasFKeyPressed) {
+            gPop = 600;                     /* 6 s, from the newest frame */
+            BACKLIGHT_TurnOn();
         }
     }
 }
@@ -410,25 +416,49 @@ int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
         UART_K10_ForwardAprs((const uint8_t *)p, n);
         K10_APRS_Log('R', (const uint8_t *)p, n);
         return 1;
-    case APP_K10_APRS_VIEW: {
-        const bool v = gView == 2;
-        gView = 0;
-        return v;
-    }
     }
     return 0;
 }
 
-/* ------------------------------------------------- the APRS Log app (popup) */
-bool K10_APRS_ViewPending(void) { return gView == 1; }
+/* ------------------------------------------------------------------ popup */
+bool K10_APRS_PopupOn(void) { return gPop && gScreenToDisplay == DISPLAY_MAIN; }
 
-void K10_APRS_ViewStart(bool popup)
+void K10_APRS_PopupClose(void)
 {
-    gView = popup ? 2 : 0;
+    gPop = 0;
+    gUpdateDisplay = true;
 }
 
-void K10_APRS_ViewDone(void)
+/* source, distance, position, then the info field as text (Mic-E: its text) */
+bool K10_APRS_PopupDraw(void)
 {
-    gView = 0;
+    uint16_t n;
+    if (!gPop || !log_get(0, &gRec, &n))
+        return false;
+    char s[34];
+    int32_t la, lo;
+    uint16_t p = info_at(gRec.frame, n);
+    UI_DisplayClear();
+    UI_PrintStringSmallBold(gRec.call, 0, 0, 0);
+    if (decode_pos(gRec.frame, n, &la, &lo)) {
+        dist_text(la, lo, s);
+        UI_PrintStringSmallNormal(s, (uint8_t)(128u - 6u * strlen(s)), 0, 0);
+        const int32_t a = la < 0 ? -la : la, o = lo < 0 ? -lo : lo;
+        sprintf(s, "%d.%06d%c %d.%06d%c", (int)(a / 1000000), (int)(a % 1000000), la < 0 ? 'S' : 'N',
+                (int)(o / 1000000), (int)(o % 1000000), lo < 0 ? 'W' : 'E');
+        GUI_DisplaySmallest(s, 0, 9, false, true);
+        if (gRec.frame[p] == '`' || gRec.frame[p] == '\'')
+            p += 9;
+    }
+    for (uint8_t line = 2; line < 7 && p < n; line++) {
+        uint8_t k = 0;
+        for (; k < 21 && p < n; p++) {
+            const char c = (char)gRec.frame[p];
+            s[k++] = c < ' ' || c > '~' ? '.' : c;
+        }
+        s[k] = 0;
+        UI_PrintStringSmallNormal(s, 0, 0, line);
+    }
+    ST7565_BlitFullScreen();
+    return true;
 }
-

@@ -28,4 +28,8 @@
  * 0xFF for none. */
 void APP_MenuOpen(uint8_t run_slot);
 
+/* The launch of gAppLastSlot failed with rc: its name and what to do (UPDATE
+ * APP...), until a key. */
+void APP_ShowError(uint8_t rc);
+
 #endif /* APPS_APP_MENU_H */

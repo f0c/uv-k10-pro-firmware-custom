@@ -9,7 +9,10 @@
  *
  * Frame payload (after the AB CD length): id 0x07E6 u16, size 165 u16,
  *   seq u8      +1 per 40 ms of audio produced, also for frames dropped here
- *   flags u8    bit 0 = first frame after a gap (squelch opened)
+ *   flags u8    bit 0 = first frame after a gap (squelch opened); bits 1..7 = the
+ *               signal, once a second, so the phone need not ask (a command while
+ *               audio runs can wedge the stock module): VFO -dBm, Si4732 RSSI dBuV
+ *               in even frames and SNR dB in odd ones, 0 = unknown
  *   pred i16    IMA ADPCM predictor before the first sample
  *   index u8    IMA ADPCM step index 0..88
  *   160 B       320 samples, low nibble first */

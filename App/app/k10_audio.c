@@ -15,6 +15,7 @@
 #include "app/k10_aprs_rx.h"
 #include "app/k10_proto.h"
 #include "ui/ui.h"
+#include "settings.h"
 #include "driver/k10_ble.h"
 #include "board.h"
 #include "functions.h"
@@ -24,11 +25,13 @@
 #include "py32f071_ll_system.h"
 #include "py32f071_ll_tim.h"
 
+extern int16_t gK10VfoRssi[2];
+
 #define AU_N      64u
 #define AU_TIM    TIM3
 #define AU_DMA_CH LL_DMA_CHANNEL_1          /* 2 UART/GPS, 3 voice, 4/5 flash, 6 BLE, 7 backlight */
 #define AU_ARR    3636u                     /* 48 MHz / 3636 = 13.2013 kHz */
-#define AU_SLOTS  4u                        /* frames waiting: 160 ms */
+#define AU_SLOTS  4u                        /* frames waiting: 160 ms, a phone command takes some 130 */
 #define AU_WRAP   252u                      /* head/tail run 0..251: a multiple of AU_SLOTS */
 _Static_assert(AU_WRAP % AU_SLOTS == 0u, "head/tail wrap");
 #define AU_NEXT(x) ((uint8_t)((x) + 1u >= AU_WRAP ? 0u : (x) + 1u))
@@ -81,6 +84,7 @@ static uint8_t           sPhase;            /* position of the next output, 0..1
 static uint8_t           sSkip;             /* inputs to take before the next output */
 static bool              sFull;             /* this frame is left out: the link is behind */
 static uint8_t           sSeq, sFlags;
+static uint8_t           sLevel[2];         /* for the flags byte, see k10_audio.h */
 static uint16_t          sDropped, sSent;
 static int32_t           sDc;               /* Q8 */
 static int16_t           sPred;
@@ -112,7 +116,7 @@ static void output(int16_t s)
         f[0] = (uint8_t)K10_AUDIO_ID; f[1] = (uint8_t)(K10_AUDIO_ID >> 8);
         f[2] = (uint8_t)(K10_AUDIO_PAYLOAD - 4u); f[3] = 0;
         f[4] = sSeq;
-        f[5] = sFlags;
+        f[5] = (uint8_t)(sFlags | sLevel[sSeq & 1u] << 1);
         f[6] = (uint8_t)sPred; f[7] = (uint8_t)((uint16_t)sPred >> 8);
         f[8] = sIdx;
     }
@@ -265,6 +269,7 @@ uint8_t K10_AUDIO_Set(bool on)
     if (on && !K10_BLE_Linked())
         return 2;
     if (on && !sOn) {
+        K10_PROTO_Wake();
         K10_BLE_ClearScratch();
         sHead = sTail = 0;
         sDropped = sSent = 0;
@@ -316,6 +321,13 @@ void K10_AUDIO_Service10ms(void)
             BOARD_ADC_Init();
             capture_start();
         }
+    }
+
+    static uint8_t wait;
+    if (sOn && au_on && ++wait >= 100u) {
+        wait = 0;
+        if (!K10_PROTO_SiRsq(&sLevel[0], &sLevel[1]))
+            sLevel[0] = sLevel[1] = (uint8_t)-gK10VfoRssi[gEeprom.RX_VFO];
     }
 
     if (sOn && sHead != sTail && K10_BLE_SendAudio(sFrame[sTail % AU_SLOTS], K10_AUDIO_PAYLOAD)) {

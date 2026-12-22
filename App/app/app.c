@@ -1624,7 +1624,7 @@ void APP_Update(void)
             || gCssBackgroundScan
             || gScreenToDisplay != DISPLAY_MAIN
 #ifdef ENABLE_K10
-            || K10_PROTO_SiActive()
+            || K10_PROTO_SiActive() || K10_AUDIO_IsOn()
 #endif
 #ifdef ENABLE_FMRADIO_EMBEDDED
             || gFmRadioMode
@@ -2356,6 +2356,9 @@ void APP_TimeSlice500ms(void)
     }
 
     if(gCurrentFunction != FUNCTION_TRANSMIT && !FUNCTION_IsRx()
+    #ifdef ENABLE_K10      /* the phone is listening: sleeping would cut its BLE module off */
+        && !K10_PROTO_SiActive() && !K10_AUDIO_IsOn()
+    #endif
     #ifdef ENABLE_AIRCOPY
         && gScreenToDisplay != DISPLAY_AIRCOPY
     #endif
@@ -2616,14 +2619,15 @@ static void TX1750_Off(void)
 static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
 #ifdef ENABLE_K10
-    /* any key ends 0x02C9 / Si4732 and does nothing else, its release neither;
+    /* any key ends 0x02C9 / Si4732 / the APRS popup and does nothing else, its release neither;
      * PTT ends the Si4732 and transmits */
     static KEY_Code_t endKey = KEY_INVALID;
-    if (K10_PROTO_CalTxActive() || K10_PROTO_SiActive()) {
+    if (K10_PROTO_CalTxActive() || K10_PROTO_SiActive() || K10_APRS_PopupOn()) {
         const bool talk = Key == KEY_PTT && !K10_PROTO_CalTxActive();
         if (bKeyPressed) {
             K10_PROTO_StopTx();
             K10_PROTO_SiStop();
+            K10_APRS_PopupClose();
             endKey = talk ? KEY_INVALID : Key;
         }
         if (!talk || !bKeyPressed)

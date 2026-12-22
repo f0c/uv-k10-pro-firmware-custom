@@ -198,27 +198,34 @@ static UI_Text_t app_err_text(const app_header_t *header, uint8_t rc)
     }
 }
 
-/* A launch failed: name the app and the action to take, then wait for a key. Without this
+/* The launch of gAppLastSlot failed: name the app and the action to take, then wait for a key. Without this
  * an incompatible app would silently "do nothing" when selected. */
-static void app_show_error(const app_header_t *header, uint8_t rc)
+void APP_ShowError(uint8_t rc)
 {
+    app_header_t hdr;
+    const app_header_t *const header = &hdr;
+    APP_SlotInfo(gAppLastSlot, &hdr);
+    APP_WaitKeyRelease();                /* the key that launched it */
     char nm[19];
     char text[UI_TEXT_SIZE];
     app_copy(nm, sizeof(nm), header->name, APP_NAME_LEN);
 
-    UI_DisplayClear();
-    UI_StatusClear();
-    UI_LoadText(text, sizeof(text), UI_TEXT_APP_ERROR);
-    GUI_DisplaySmallestInverse(text, 46, 0, true, true, 82);
-    UI_PrintStringSmallNormal(nm, 2, 0, 2);                 /* which app */
-    UI_LoadText(text, sizeof(text), app_err_text(header, rc));
-    UI_PrintStringSmallNormal(text, 2, 0, 4);               /* action */
-    UI_LoadText(text, sizeof(text), UI_TEXT_PRESS_ANY_KEY);
-    UI_PrintStringSmallNormal(text, 2, 0, 6);
-    ST7565_BlitStatusLine();
-    ST7565_BlitFullScreen();
+    /* No key: an app slot changed or the screen saver ended. The message stays,
+     * drawn again, until a real key. */
+    do {
+        UI_DisplayClear();
+        UI_StatusClear();
+        UI_LoadText(text, sizeof(text), UI_TEXT_APP_ERROR);
+        GUI_DisplaySmallestInverse(text, 46, 0, true, true, 82);
+        UI_PrintStringSmallNormal(nm, 2, 0, 2);                 /* which app */
+        UI_LoadText(text, sizeof(text), app_err_text(header, rc));
+        UI_PrintStringSmallNormal(text, 2, 0, 4);               /* action */
+        UI_LoadText(text, sizeof(text), UI_TEXT_PRESS_ANY_KEY);
+        UI_PrintStringSmallNormal(text, 2, 0, 6);
+        ST7565_BlitStatusLine();
+        ST7565_BlitFullScreen();
 
-    app_get_key(NULL);   /* blocking: dismiss on any key */
+    } while (app_get_key(NULL) == KEY_INVALID);
 }
 
 /* Five visible apps; line 0 holds the separator and line 6 the key hints. */
@@ -452,7 +459,7 @@ run_app:
                 app_header_t hdr;
                 APP_SlotInfo(gAppLastSlot, &hdr);
                 if (rc != APP_OK && rc != APP_CHAIN_ABORTED)
-                    app_show_error(&hdr, rc);               /* no longer silent */
+                    APP_ShowError(rc);               /* no longer silent */
                 APP_WaitKeyRelease();
                 /* Radio apps (BEAM, ...) hand back straight to the radio screen. */
                 if (rc == APP_OK && ((hdr.flags & APP_FLAG_EXIT_TO_MAIN) | gAppVfoExit)) {

@@ -77,6 +77,7 @@ enable_feature(ENABLE_K10
     app/k10_clock.c
     app/k10_proto.c
     app/k10_audio.c
+    driver/k10_crash.c
     app/k10_aprs.c
     app/k10_aprs_rx.c
 )

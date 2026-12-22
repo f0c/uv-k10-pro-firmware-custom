@@ -24,8 +24,8 @@
   "zh": "编辑 APRS TX 用的信标资料：呼号、SSID、路径、位置、符号和注释。"
  },
  "APRSLog.app": {
-  "en": "The radio's APRS log on the APRS RX screen: pops up each frame received on the main screen, and opens the log of frames received and sent (side key APRS log).",
-  "zh": "用 APRS RX 的界面显示电台的 APRS 日志：主界面收到帧时自动弹出，侧键「APRS 日志」打开收发记录。"
+  "en": "The radio's APRS log on the APRS RX screen: the frames received and sent, newest first (side key APRS log).",
+  "zh": "用 APRS RX 的界面显示电台的 APRS 日志：收发记录，最新的在前，用侧键「APRS 日志」打开。"
  },
  "APRSRX.app": {
   "en": "Stand-alone APRS receiver (1200 baud AFSK) showing positions and Mic-E with a five-frame history; its frames also go into the radio's APRS log. The firmware already decodes APRS on the main screen.",

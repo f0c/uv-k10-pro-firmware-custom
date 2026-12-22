@@ -120,6 +120,7 @@
     <string name="settings_boot_line1">Texto inicio línea 1</string>
     <string name="settings_boot_line2">Texto inicio línea 2</string>
     <string name="settings_tx_band">Banda TX (F_LOCK)</string>
+    <string name="settings_tx_band_note">Solo se muestra: cámbielo en el menú oculto de la radio.</string>
     <string name="settings_firmware_section">Firmware de la radio</string>
     <string name="settings_firmware_guide">Instalar o actualizar firmware</string>
     <string name="settings_calibration_section">Calibración de fábrica (0x020000)</string>

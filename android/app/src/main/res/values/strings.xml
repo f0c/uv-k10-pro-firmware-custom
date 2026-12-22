@@ -120,6 +120,7 @@
     <string name="settings_boot_line1">Boot Text Line 1</string>
     <string name="settings_boot_line2">Boot Text Line 2</string>
     <string name="settings_tx_band">TX Band Limit (F_LOCK)</string>
+    <string name="settings_tx_band_note">Shown only: to change it, use the hidden menu on the radio.</string>
     <string name="settings_firmware_section">Radio Firmware</string>
     <string name="settings_firmware_guide">Install or Update Firmware</string>
     <string name="settings_calibration_section">Factory Calibration (0x020000)</string>

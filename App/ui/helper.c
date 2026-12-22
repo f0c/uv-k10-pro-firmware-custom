@@ -25,40 +25,61 @@
 #include "misc.h"
 #include "settings.h"
 
-static const char gUiText[UI_TEXT_COUNT][UI_TEXT_SIZE] FW_ASSET = {
-    [UI_TEXT_VFO_NORMAL]           = "",
-    [UI_TEXT_VFO_BUSY]             = "BUSY",
-    [UI_TEXT_VFO_BAT_LOW]          = "BAT LOW",
-    [UI_TEXT_VFO_TX_DISABLE]       = "TX DISABLE",
-    [UI_TEXT_VFO_TIMEOUT]          = "TIMEOUT",
-    [UI_TEXT_VFO_VOLT_HIGH]        = "VOLT HIGH",
-    [UI_TEXT_LOW_BATTERY]          = "LOW BATTERY",
-    [UI_TEXT_SCAN_LIST]            = "SCAN LIST ",
-    [UI_TEXT_TRIPLE_WATCH]         = "TRIPLE WATCH",
-    [UI_TEXT_QUAD_WATCH]           = "QUAD WATCH",
-    [UI_TEXT_UNLOCK_KEYBOARD]      = "UNLOCK KEYBOARD",
-    [UI_TEXT_SCANNER_SAVE_PROMPT]  = "Save?",
-    [UI_TEXT_SCANNER_SAVE_PREFIX]  = "Save:",
-    [UI_TEXT_SCANNER_SEARCH_FREQ]  = "Search Freq",
-    [UI_TEXT_SCANNER_SEARCH_TONE]  = "Search Tone",
-    [UI_TEXT_SCANNER_COMPLETE]     = "Scan Complete",
-    [UI_TEXT_SCANNER_FAILED]       = "Scan Failed",
-    [UI_TEXT_SCANNER_FREQ_UNKNOWN] = "Freq:---.-----",
-    [UI_TEXT_SCANNER_TONE_UNKNOWN] = "Tone:---",
-    [UI_TEXT_SCANNER_TONE_NONE]    = "Tone:None",
-    [UI_TEXT_APP_TITLE]            = "F4HWN APPS",
-    [UI_TEXT_APP_ERROR]            = "APP ERROR",
-    [UI_TEXT_PRESS_ANY_KEY]        = "Press any key",
-    [UI_TEXT_NO_APPS]              = "NO APPS",
-    [UI_TEXT_BAD_SLOT]             = "BAD SLOT",
-    [UI_TEXT_NO_APP]               = "NO APP",
-    [UI_TEXT_UPDATE_APP]           = "UPDATE APP",
-    [UI_TEXT_UPDATE_FIRMWARE]      = "UPDATE FIRMWARE",
-    [UI_TEXT_REINSTALL_APP]        = "REINSTALL APP",
-    [UI_TEXT_AUTH]                 = "AUTH",
-    [UI_TEXT_NOT_SUPPORTED]        = "NOT SUPPORTED",
-    [UI_TEXT_ERROR]                = "ERROR",
+#define UI_TEXTS(X) \
+    X(UI_TEXT_VFO_NORMAL,           "") \
+    X(UI_TEXT_VFO_BUSY,             "BUSY") \
+    X(UI_TEXT_VFO_BAT_LOW,          "BAT LOW") \
+    X(UI_TEXT_VFO_TX_DISABLE,       "TX DISABLE") \
+    X(UI_TEXT_VFO_TIMEOUT,          "TIMEOUT") \
+    X(UI_TEXT_VFO_VOLT_HIGH,        "VOLT HIGH") \
+    X(UI_TEXT_LOW_BATTERY,          "LOW BATTERY") \
+    X(UI_TEXT_SCAN_LIST,            "SCAN LIST ") \
+    X(UI_TEXT_TRIPLE_WATCH,         "TRIPLE WATCH") \
+    X(UI_TEXT_QUAD_WATCH,           "QUAD WATCH") \
+    X(UI_TEXT_UNLOCK_KEYBOARD,      "UNLOCK KEYBOARD") \
+    X(UI_TEXT_SCANNER_SAVE_PROMPT,  "Save?") \
+    X(UI_TEXT_SCANNER_SAVE_PREFIX,  "Save:") \
+    X(UI_TEXT_SCANNER_SEARCH_FREQ,  "Search Freq") \
+    X(UI_TEXT_SCANNER_SEARCH_TONE,  "Search Tone") \
+    X(UI_TEXT_SCANNER_COMPLETE,     "Scan Complete") \
+    X(UI_TEXT_SCANNER_FAILED,       "Scan Failed") \
+    X(UI_TEXT_SCANNER_FREQ_UNKNOWN, "Freq:---.-----") \
+    X(UI_TEXT_SCANNER_TONE_UNKNOWN, "Tone:---") \
+    X(UI_TEXT_SCANNER_TONE_NONE,    "Tone:None") \
+    X(UI_TEXT_APP_TITLE,            "F4HWN APPS") \
+    X(UI_TEXT_APP_ERROR,            "APP ERROR") \
+    X(UI_TEXT_PRESS_ANY_KEY,        "Press any key") \
+    X(UI_TEXT_NO_APPS,              "NO APPS") \
+    X(UI_TEXT_BAD_SLOT,             "BAD SLOT") \
+    X(UI_TEXT_NO_APP,               "NO APP") \
+    X(UI_TEXT_UPDATE_APP,           "UPDATE APP") \
+    X(UI_TEXT_UPDATE_FIRMWARE,      "UPDATE FIRMWARE") \
+    X(UI_TEXT_REINSTALL_APP,        "REINSTALL APP") \
+    X(UI_TEXT_AUTH,                 "AUTH") \
+    X(UI_TEXT_NOT_SUPPORTED,        "NOT SUPPORTED") \
+    X(UI_TEXT_ERROR,                "ERROR")
+
+#ifdef ENABLE_K10
+/* one after the other, each with its NUL: the padded table costs 200 B more */
+#define X(id, s) s "\0"
+static const char gUiText[] = UI_TEXTS(X);
+#undef X
+enum {
+#define X(id, s) UI_TEXT_AT_##id,
+    UI_TEXTS(X)
+#undef X
 };
+#define X(id, s) _Static_assert((int)UI_TEXT_AT_##id == (int)id, "UI_TEXTS follows UI_Text_t"); \
+                 _Static_assert(sizeof(s) <= UI_TEXT_SIZE, "UI text too long");
+UI_TEXTS(X)
+#undef X
+#else
+static const char gUiText[UI_TEXT_COUNT][UI_TEXT_SIZE] FW_ASSET = {
+#define X(id, s) [id] = s,
+    UI_TEXTS(X)
+#undef X
+};
+#endif
 
 void UI_LoadText(char *buffer, uint32_t size, UI_Text_t text)
 {
@@ -71,7 +92,15 @@ void UI_LoadText(char *buffer, uint32_t size, UI_Text_t text)
         return;
     }
 
+#ifdef ENABLE_K10
+    const char *p = gUiText;
+    while (text--)
+        p += strlen(p) + 1u;
+    strncpy(buffer, p, size - 1u);
+    buffer[size - 1u] = '\0';
+#else
     FW_ASSETS_ReadStr(buffer, gUiText[text], MIN(size, sizeof(gUiText[0])));
+#endif
 }
 
 
@@ -230,7 +259,8 @@ void UI_PrintStringSmallNormalInverse(const char *pString, uint8_t Start, uint8_
     for (uint8_t x = x_start; x < x_end; x++)
     {
         gFrameBuffer[Line][x] ^= 0xFF;
-        gFrameBuffer[Line - 1][x] ^= 0x80;
+        if (Line > 0)       // the top line has no line above: this hit the RAM before the buffer
+            gFrameBuffer[Line - 1][x] ^= 0x80;
     }
     //gFrameBuffer[Line][x_end + 0] ^= 0xFF;
     gFrameBuffer[Line][x_end + 0] ^= 0x7F;

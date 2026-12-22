@@ -33,7 +33,12 @@ def cdefine(header: str, name: str) -> int:
 # Single source of truth: the C headers the firmware also compiles.
 MAGIC          = cdefine("app_overlay.h", "APP_MAGIC").to_bytes(4, "little")  # 0x31504146 -> b"FAP1"
 HDR_VERSION    = cdefine("app_overlay.h", "APP_HDR_VERSION")
-ABI_MAJOR      = cdefine("app_api.h",     "APP_ABI_MAJOR")
+# UV-K10 Pro builds (compile-app.sh, APP_TARGET=k10) carry the K10 ABI number;
+# the C headers choose by the same define.
+if "-DAPP_K10" in os.environ.get("APP_EXTRA_CFLAGS", "").split():
+    ABI_MAJOR  = cdefine("app_api.h",     "APP_ABI_K10")
+else:
+    ABI_MAJOR  = cdefine("app_api.h",     "APP_ABI_MAJOR")
 API_LEVEL      = cdefine("app_api.h",     "APP_API_LEVEL")
 OVERLAY_MAX    = cdefine("app_overlay.h", "APP_OVERLAY_MAX")   # 4 KiB overlay budget
 ASSET_MAX      = cdefine("app_overlay.h", "APP_ASSET_MAX")     # header-sector asset area

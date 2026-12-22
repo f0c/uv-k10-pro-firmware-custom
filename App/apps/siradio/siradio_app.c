@@ -161,16 +161,37 @@ static void stepText(char *o, uint32_t s)
     *o = 0;
 }
 
-/* lines 5-6: RSSI / SNR text and bar, pushed alone (pages 6, 7) every 0.5 s;
- * a whole-screen blit is heard as a flutter while the speaker is on */
+/* lines 5-6: IARU S-meter / dBuV / SNR text and bar, pushed alone (pages 6, 7) every 0.5 s;
+ * a whole-screen blit is heard as a flutter while the speaker is on.
+ * Si4732 RSSI is in dBuV (50 ohm: dBm = dBuV - 107).
+ * IARU Region 1: HF (AM/LSB/USB, <= 30 MHz) S9 = -73 dBm, FM (VHF) S9 = -93 dBm; 6 dB/S-unit. */
 static void drawRsq(bool blit)
 {
     char b[24], *o;
     clearLine(5); clearLine(6);
     if (!g.ok) return;
-    o = put(b, "RSSI "); o = putu(o, g.rssi); o = put(o, "dBuV SNR "); o = putu(o, g.snr); *o = 0;
+    const int16_t dbm = (int16_t)g.rssi - 107;
+    const int16_t s9 = (g.c.mode == M_FM) ? -93 : -73;
+    const int16_t s1 = s9 - 48;
+    uint8_t lvl;
+    o = put(b, "S");
+    if (dbm >= s9) {
+        uint8_t over = (uint8_t)(dbm - s9);
+        if (over > 40u) over = 40u;
+        o = putu(o, 9u);
+        if (over) { *o++ = '+'; o = putu(o, over); }
+        lvl = (uint8_t)(9u + over / 10u);
+    } else if (dbm < s1) {
+        o = putu(o, 0u);
+        lvl = 0u;
+    } else {
+        const uint8_t s = (uint8_t)((uint16_t)(dbm - (s1 - 6)) / 6u);
+        o = putu(o, s);
+        lvl = s;
+    }
+    *o++ = ' '; o = putu(o, g.rssi); o = put(o, "dBuV N"); o = putu(o, g.snr); *o = 0;
     A->print_normal(b, 0, 127, 5);
-    const uint8_t w = g.rssi >= 80 ? 127 : (uint8_t)(g.rssi * 127u / 80u);   /* 0..80 dBuV */
+    const uint8_t w = (uint8_t)((uint16_t)lvl * 127u / 13u);   /* 0..13: S0..S9+40 */
     for (uint8_t x = 0; x < w; x++) A->fb[6][x] = 0x3C;
     if (blit) { A->blit_page(6); A->blit_page(7); }
 }

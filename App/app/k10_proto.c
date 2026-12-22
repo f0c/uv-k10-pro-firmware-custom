@@ -287,6 +287,16 @@ static void si_start_audio(void)
         si_apply_speaker();
 }
 
+/* Out of power save, before the Si4732 comes up or the phone listens (neither
+ * lets it start again, app.c). In it the BK4829 is awake for 100 ms in 500: its
+ * output stage then cuts the Si4732 off twice a second, and up to 400 ms of the
+ * start of a signal are missed, an APRS packet with them. */
+void K10_PROTO_Wake(void)
+{
+    if (gCurrentFunction == FUNCTION_POWER_SAVE)
+        FUNCTION_Select(FUNCTION_FOREGROUND);
+}
+
 uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk)
 {
     if (!SI4732_Detect())
@@ -301,6 +311,7 @@ uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk)
         if (gFmRadioMode)
             FM_TurnOff();
 #endif
+        K10_PROTO_Wake();
         if (gSiOn)
             SI4732_PowerDown();
         if (!SI4732_PowerUp(1, K10_PROTO_SiRefclk())) {
@@ -356,6 +367,7 @@ void K10_PROTO_SiStop(void)
     gSiTuned = false;
     SI4732_PowerDown();
     if (gCurrentFunction != FUNCTION_TRANSMIT) {    /* else the end of the transmission does it */
+        K10_AfDac(true);
         AUDIO_AudioPathOff();
         gEnableSpeaker = false;
         RADIO_SetupRegisters(true);
@@ -373,6 +385,8 @@ void K10_PROTO_SiTick10ms(void)
         return;
     if (FUNCTION_IsRx() || gCurrentFunction == FUNCTION_TRANSMIT) {
         quiet = 0;
+        if (gCurrentFunction != FUNCTION_TRANSMIT)
+            K10_AfDac(true);
         if (!gSiPaused) {
             gSiPaused = true;
             SI4732_SetProperty(0x4001u, 3u);        /* RX_HARD_MUTE, both channels */
@@ -389,8 +403,10 @@ void K10_PROTO_SiTick10ms(void)
         SI4732_SetProperty(0x4001u, 0u);
         si_apply_speaker();
         gUpdateDisplay = true;
-    } else if (gEnableSpeaker == gSiSpeakerMuted) {
-        si_apply_speaker();                         /* a VFO retune changed it */
+    } else {
+        K10_AfDac(false);                           /* every VFO retune turns it on; no write if it is off */
+        if (gEnableSpeaker == gSiSpeakerMuted)
+            si_apply_speaker();
     }
 }
 
@@ -464,6 +480,7 @@ static bool si_remote_powerup(uint8_t mode)
     if (gFmRadioMode)
         FM_TurnOff();
 #endif
+    K10_PROTO_Wake();
     if (gSiOn)
         SI4732_PowerDown();
 

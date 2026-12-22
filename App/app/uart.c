@@ -41,6 +41,8 @@
 #include "driver/uart.h"
 #ifdef ENABLE_K10
 #include "driver/k10_ble.h"
+#include "driver/k10_crash.h"
+#include "stack_usage.h"
 #include "app/k10_audio.h"
 #include "app/k10_clock.h"
 #include "app/k10_proto.h"
@@ -1300,6 +1302,8 @@ void UART_HandleCommand(uint32_t Port)
         case 0x05DD: // reset
             #if defined(ENABLE_OVERLAY)
                 overlay_FLASH_RebootToBootloader();
+            #elif defined(ENABLE_K10)
+                K10_CRASH_Save(3u, (const uint32_t *)__get_MSP());
             #else
                 NVIC_SystemReset();
             #endif
@@ -1788,6 +1792,16 @@ void UART_HandleCommand(uint32_t Port)
                 uint8_t  Duplex;        /* 1: a command does not hold the audio up */
                 uint8_t  Pad;
             } Reply = { { 0x07E1, 12 }, 0, { 0 }, 0, 1, 0 };
+            if (op == 0xFE) {   /* why it restarted last (K10_Crash_t), and the free stack at worst */
+                struct __attribute__((packed)) {
+                    Header_t    Header;
+                    K10_Crash_t Crash;
+                    uint16_t    StackFree;
+                    uint16_t    Pad;
+                } R = { { 0x07E1, 28 }, *K10_CRASH_Last(), (uint16_t)STACK_FreeMinimum(), 0 };
+                SendReply(Port, &R, sizeof(R));
+                break;
+            }
             if (op <= 1)
                 Reply.Status = K10_AUDIO_Set(op == 1);
             K10_AUDIO_Status(Reply.Audio);

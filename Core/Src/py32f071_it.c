@@ -54,21 +54,22 @@ void NMI_Handler(void)
 /**
   * @brief This function handles Hard fault interrupt.
   */
+#ifdef ENABLE_K10
+/* Note where (driver/k10_crash.c) and start again: a radio that hangs drops off
+ * Bluetooth until the battery is pulled. Switched off meanwhile, BOARD_Init
+ * powers it off properly after the reset. */
+__attribute__((naked)) void HardFault_Handler(void)
+{
+  __asm volatile("mrs r1, msp\n movs r0, #1\n ldr r2, =K10_CRASH_Save\n bx r2\n .ltorg");
+}
+#else
 void HardFault_Handler(void)
 {
   while (1)
   {
-#ifdef ENABLE_K10
-    /* The K10 switch does not cut the MCU supply and SysTick cannot run here:
-     * without this a crashed radio looks off when switched off but keeps
-     * spinning at 48 MHz. Reset; BOARD_Init then powers off properly. */
-    uint32_t n = 0;
-    while (!(GPIOB->IDR & (1u << 7)))
-      if (++n > 100000u)
-        NVIC_SystemReset();
-#endif
   }
 }
+#endif
 
 /**
   * @brief This function handles System service call via SWI instruction.

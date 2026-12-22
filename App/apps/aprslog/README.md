@@ -11,9 +11,11 @@ decoder.
 
 | From | Behaviour |
 |---|---|
-| A frame received on the main screen | The firmware launches the app once the radio is idle (squelch closed, no TX, no key): the new frame pops up and the app closes by itself after 8 s. Any key keeps it open as the log. Without this app installed there is no popup (the frame is still logged and shown on the main-screen lines). |
 | Side-key action **APRS log** | The log, newest record first, until EXIT |
 | Apps menu | The same |
+
+The popup of a frame received on the main screen is drawn by the firmware itself
+(from 1.3.3; before, the firmware launched this app for it).
 
 ## Screen
 

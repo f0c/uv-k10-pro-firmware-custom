@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
-import kotlin.math.abs
+import kotlin.math.pow
 
 enum class AprsPacketType(val label: String) {
     POSITION("POS"),
@@ -40,8 +40,27 @@ data class AprsPacket(
     val messageId: String? = null,
     val objectName: String? = null,
     /** The information field as received over RF, for the iGate. */
-    val rawInfo: ByteArray? = null
+    val rawInfo: ByteArray? = null,
+    /** Path of the frame on the air; for a third-party packet [path] is the inner station's. */
+    val rfPath: String? = null,
+    val courseDeg: Int? = null,
+    val speedKmh: Double? = null,
+    val altitudeM: Double? = null,
+    val weather: String? = null
 ) {
+    /** "12 km/h 090° · 1559 m · 21 °C ...", empty without any of them. */
+    val details: String
+        get() = listOfNotNull(
+            speedKmh?.takeIf { it >= 1 }?.let { v ->
+                String.format(Locale.US, "%.0f km/h", v) + (courseDeg?.let { String.format(Locale.US, " %03d°", it) } ?: "")
+            },
+            altitudeM?.let { String.format(Locale.US, "%.0f m", it) },
+            weather
+        ).joinToString(" · ")
+
+    /** [details] and the comment, for the map. */
+    val mapText: String get() = listOf(details, comment).filter { it.isNotEmpty() }.joinToString(" · ")
+
     val mapDisplayName: String get() = objectName?.takeIf { it.isNotEmpty() } ?: source
     val tnc2Line: String
         get() = if (path.isEmpty()) "$source>$destination:$info" else "$source>$destination,$path:$info"
@@ -75,7 +94,10 @@ object Ax25Aprs {
             info = displayText(pkt.info),
             comment = displayText(pkt.comment),
             messageText = pkt.messageText?.let { displayText(it) },
-            rawInfo = raw
+            messageId = pkt.messageId?.let { displayText(it) },
+            objectName = pkt.objectName?.let { displayText(it) },
+            rawInfo = raw,
+            rfPath = digis.joinToString(",")
         )
     }
 
@@ -142,7 +164,10 @@ object Ax25Aprs {
         return if (!msgId.isNullOrEmpty()) ":$padded:$clean{${msgId.take(5)}" else ":$padded:$clean"
     }
 
-    private data class ParsedPos(val lat: Double, val lon: Double, val tbl: String, val code: String, val rest: String)
+    private data class ParsedPos(
+        val lat: Double, val lon: Double, val tbl: String, val code: String, val rest: String,
+        val course: Int? = null, val knots: Double? = null, val altFt: Double? = null
+    )
 
     fun parseAprsInfo(
         source: String,
@@ -151,97 +176,226 @@ object Ax25Aprs {
         info: String,
         direction: AprsDirection = AprsDirection.RX
     ): AprsPacket {
-        if (info.isEmpty()) {
-            return AprsPacket(direction = direction, source = source, destination = destination, path = path, info = info, type = AprsPacketType.OTHER)
-        }
+        val body = info.trimEnd('\r', '\n', '\u0000')
+
+        // Third party (an iGate, another network): the station inside is the one that sent it
+        if (body.startsWith("}")) parseTnc2Line(body.substring(1), direction)?.let { return it }
+
         var type = AprsPacketType.OTHER
-        var lat: Double? = null
-        var lon: Double? = null
-        var tbl: String? = null
-        var code: String? = null
-        var comment = info
+        var pos: ParsedPos? = null
+        var comment = body
         var msgTo: String? = null
         var msgText: String? = null
         var msgId: String? = null
         var objName: String? = null
+        var wx: String? = null
+        val first = body.firstOrNull()
 
-        when (info[0]) {
+        when (first) {
+            null -> Unit
             '!', '=' -> {
                 type = AprsPacketType.POSITION
-                val body = info.substring(1)
-                val p = parseUncompressedPos(body) ?: parseCompressedPos(body)
-                if (p != null) { lat = p.lat; lon = p.lon; tbl = p.tbl; code = p.code; comment = p.rest }
+                pos = parsePos(body.drop(1))
             }
             '/', '@' -> {
                 type = AprsPacketType.POSITION
-                if (info.length > 8) {
-                    val body = info.substring(8)
-                    val p = parseUncompressedPos(body) ?: parseCompressedPos(body)
-                    if (p != null) { lat = p.lat; lon = p.lon; tbl = p.tbl; code = p.code; comment = p.rest }
-                }
+                pos = parsePos(body.drop(8))
             }
-            '`', '\'' -> {
+            '`', '\'', '\u001C', '\u001D' -> {
                 type = AprsPacketType.POSITION
-                val p = parseMicE(destination, info)
-                if (p != null) { lat = p.lat; lon = p.lon; tbl = p.tbl; code = p.code; comment = p.rest }
+                pos = parseMicE(destination, body)
             }
             ';' -> {
                 type = AprsPacketType.OBJECT
-                if (info.length > 18) {
-                    objName = info.substring(1, 10).trim().ifEmpty { null }
-                    val body = info.substring(18)
-                    val p = parseUncompressedPos(body) ?: parseCompressedPos(body)
-                    if (p != null) { lat = p.lat; lon = p.lon; tbl = p.tbl; code = p.code; comment = p.rest }
+                if (body.length > 18) {
+                    objName = body.substring(1, 10).trim().ifEmpty { null }
+                    comment = body.substring(18)
+                    if (body[10] != '_') pos = parsePos(comment)        // '_' = killed: not on the map
                 }
             }
             ')' -> {
-                type = AprsPacketType.OBJECT
-                val sep = info.indexOfAny(charArrayOf('!', '_'), startIndex = 1)
-                if (sep > 1) {
-                    objName = info.substring(1, sep).trim().ifEmpty { null }
-                    val body = info.substring(sep + 1)
-                    val p = parseUncompressedPos(body) ?: parseCompressedPos(body)
-                    if (p != null) { lat = p.lat; lon = p.lon; tbl = p.tbl; code = p.code; comment = p.rest }
+                type = AprsPacketType.OBJECT                            // a name of 3 to 9, '!' live, '_' killed
+                val sep = (4..minOf(10, body.length - 1)).firstOrNull { body[it] == '!' || body[it] == '_' }
+                if (sep != null) {
+                    objName = body.substring(1, sep).trim().ifEmpty { null }
+                    comment = body.substring(sep + 1)
+                    if (body[sep] == '!') pos = parsePos(comment)
                 }
             }
             ':' -> {
                 type = AprsPacketType.MESSAGE
-                if (info.length >= 11 && info[10] == ':') {
-                    msgTo = info.substring(1, 10).trim()
-                    val payload = info.substring(11)
-                    val brace = payload.lastIndexOf('{')
+                if (body.length >= 11 && body[10] == ':') {
+                    msgTo = body.substring(1, 10).trim()
+                    var text = body.substring(11)
+                    val brace = text.lastIndexOf('{')                   // {id or {id}reply-ack
                     if (brace >= 0) {
-                        msgText = payload.substring(0, brace)
-                        msgId = payload.substring(brace + 1)
-                    } else {
-                        msgText = payload
+                        val id = text.substring(brace + 1).substringBefore('}')
+                        if (id.length in 1..5) {
+                            msgId = id
+                            text = text.substring(0, brace)
+                        }
                     }
-                    comment = msgText
+                    msgText = text
+                    comment = text
                 }
             }
             '>' -> {
                 type = AprsPacketType.STATUS
-                comment = info.substring(1)
+                comment = body.substring(1)
+                if (comment.length >= 7 && comment[6] == 'z' && comment.take(6).all { it in '0'..'9' }) comment = comment.substring(7)
             }
-            '_' -> type = AprsPacketType.WEATHER
+            '_' -> {
+                type = AprsPacketType.WEATHER                           // no position: _MMDDhhmm, then the weather
+                wx = parseWeather(body.drop(9))
+            }
+            '$' -> {
+                pos = parseNmea(body)
+                if (pos != null) type = AprsPacketType.POSITION
+            }
+            else -> if (!body.startsWith("T#")) {                       // some old TNCs put text before the '!'
+                val k = body.take(40).indexOf('!')
+                if (k >= 0) pos = parsePos(body.substring(k + 1))
+                if (pos != null) type = AprsPacketType.POSITION
+            }
         }
 
+        pos?.let { found ->
+            var q = takeExtensions(found, micE = first == '`' || first == '\'' || first == '\u001C' || first == '\u001D')
+            if (q.code == "_") {
+                if (type == AprsPacketType.POSITION) type = AprsPacketType.WEATHER
+                val wind = q.course?.let { String.format(Locale.US, "%03d/%03.0f", it, q.knots ?: 0.0) } ?: ""
+                wx = parseWeather(wind + q.rest)
+                q = q.copy(course = null, knots = null)
+            }
+            comment = q.rest
+            pos = q
+        }
+
+        val at = pos
         return AprsPacket(
             direction = direction,
             source = source,
             destination = destination,
             path = path,
-            info = info,
+            info = body,
             type = type,
-            latitude = lat,
-            longitude = lon,
-            symbolTable = tbl,
-            symbolCode = code,
-            comment = comment,
+            latitude = at?.lat,
+            longitude = at?.lon,
+            symbolTable = at?.tbl,
+            symbolCode = at?.code,
+            comment = comment.trim(' '),
             messageTo = msgTo,
             messageText = msgText,
             messageId = msgId,
-            objectName = objName
+            objectName = objName,
+            courseDeg = at?.course,
+            speedKmh = at?.knots?.let { it * 1.852 },
+            altitudeM = at?.altFt?.let { it * 0.3048 },
+            weather = wx
+        )
+    }
+
+    private fun parsePos(s: String): ParsedPos? {
+        parseUncompressedPos(s)?.let { return it }
+        val p = parseCompressedPos(s) ?: return null
+        // two bytes and a type: course and speed, or the altitude
+        val c = s[10].code - 33
+        val v = s[11].code - 33
+        val t = s[12].code - 33
+        if (c !in 0..90 || v !in 0..90 || t < 0) return p
+        return when {
+            (t and 0x18) == 0x10 -> p.copy(altFt = 1.002.pow(c * 91 + v))
+            c < 90 -> p.copy(course = c * 4, knots = 1.08.pow(v) - 1)
+            else -> p
+        }
+    }
+
+    /** Course / speed, altitude and the extra digits (DAO) in the text after a position: taken out of the text. */
+    private fun takeExtensions(p: ParsedPos, micE: Boolean): ParsedPos {
+        var q = p
+        if (!micE && q.course == null) {
+            Regex("^(\\d{3})/(\\d{3})").find(q.rest)?.let { m ->
+                val course = m.groupValues[1].toInt()
+                if (course <= 360) q = q.copy(course = course, knots = m.groupValues[2].toDouble(), rest = q.rest.substring(7))
+            }
+        }
+        Regex("/A=(-?\\d{5,6})").find(q.rest)?.takeIf { it.value.length == 9 }?.let { m ->
+            q = q.copy(altFt = m.groupValues[1].toDouble(), rest = q.rest.removeRange(m.range))
+        }
+        for (i in q.rest.indices.reversed()) {
+            if (i < 4 || q.rest[i] != '!' || q.rest[i - 4] != '!') continue
+            val d = q.rest[i - 3]
+            val y = q.rest[i - 2].code
+            val x = q.rest[i - 1].code
+            val add = when {
+                d in 'A'..'Z' && y in 48..57 && x in 48..57 -> Pair((y - 48) / 1000.0, (x - 48) / 1000.0)
+                d in 'a'..'z' && y in 33..123 && x in 33..123 -> Pair((y - 33) / 9100.0, (x - 33) / 9100.0)
+                else -> null
+            } ?: continue
+            q = q.copy(
+                lat = q.lat + (if (q.lat < 0) -add.first else add.first) / 60.0,
+                lon = q.lon + (if (q.lon < 0) -add.second else add.second) / 60.0,
+                rest = q.rest.removeRange(i - 4, i + 1)
+            )
+            break
+        }
+        return q
+    }
+
+    private val WX_LENGTH = mapOf('c' to 3, 's' to 3, 'g' to 3, 't' to 3, 'r' to 3, 'p' to 3, 'P' to 3, 'h' to 2, 'b' to 5, 'L' to 3, 'l' to 3)
+
+    /** 220/004g005t077r000p000P000h50b09900 -> "25 °C · 50% · 990.0 hPa · 6 km/h 220°" */
+    private fun parseWeather(s: String): String? {
+        val v = HashMap<Char, Int>()
+        var i = 0
+        if (s.length >= 7 && s[3] == '/') {
+            s.substring(0, 3).toIntOrNull()?.let { v['c'] = it }
+            s.substring(4, 7).toIntOrNull()?.let { v['s'] = it }
+            i = 7
+        }
+        while (i < s.length) {
+            val n = WX_LENGTH[s[i]] ?: break
+            if (i + 1 + n > s.length) break
+            val f = s.substring(i + 1, i + 1 + n)
+            if (!f.all { it in '0'..'9' || it == '-' || it == '.' || it == ' ' }) break
+            f.toIntOrNull()?.let { v[s[i]] = it }
+            i += 1 + n
+        }
+        val out = mutableListOf<String>()
+        v['t']?.let { out.add(String.format(Locale.US, "%.0f °C", (it - 32) / 1.8)) }
+        v['h']?.let { out.add("${if (it == 0) 100 else it}%") }
+        v['b']?.let { out.add(String.format(Locale.US, "%.1f hPa", it / 10.0)) }
+        v['s']?.let { w ->
+            out.add(String.format(Locale.US, "%.0f km/h", w * 1.609) + (v['c']?.let { String.format(Locale.US, " %03d°", it) } ?: ""))
+        }
+        v['r']?.takeIf { it > 0 }?.let { out.add(String.format(Locale.US, "%.1f mm/h", it * 0.254)) }
+        return if (out.isEmpty()) null else out.joinToString(" · ")
+    }
+
+    /** $GPRMC / $GPGGA / $GPGLL (GN and the others too). */
+    private fun parseNmea(s: String): ParsedPos? {
+        val f = s.substringBefore('*').split(",")
+        if (f[0].length != 6) return null
+        val at = when (f[0].takeLast(3)) {
+            "RMC" -> if (f.size >= 9 && f[2] == "A") 3 else return null
+            "GGA" -> if (f.size >= 10 && f[6] != "0") 2 else return null
+            "GLL" -> if (f.size >= 5) 1 else return null
+            else -> return null
+        }
+        fun deg(v: String, n: Int): Double? {
+            if (v.length <= n) return null
+            val d = v.take(n).toIntOrNull() ?: return null
+            val m = v.drop(n).toDoubleOrNull() ?: return null
+            return d + m / 60.0
+        }
+        val la = deg(f[at], 2) ?: return null
+        val lo = deg(f[at + 2], 3) ?: return null
+        if (la !in 0.0..90.0 || lo !in 0.0..180.0) return null
+        return ParsedPos(
+            if (f[at + 1] == "S") -la else la, if (f[at + 3] == "W") -lo else lo, "/", "/", "",
+            course = if (at == 3) f[8].toDoubleOrNull()?.toInt() else null,
+            knots = if (at == 3) f[7].toDoubleOrNull() else null,
+            altFt = if (at == 2) f[9].toDoubleOrNull()?.let { it / 0.3048 } else null
         )
     }
 
@@ -308,37 +462,47 @@ object Ax25Aprs {
 
     private fun parseMicE(destination: String, info: String): ParsedPos? {
         val dst = destination.uppercase(Locale.US).take(6)
-        val inf = info.toByteArray(StandardCharsets.US_ASCII)
-        if (dst.length < 6 || inf.size < 9) return null
+        if (dst.length < 6 || info.length < 9) return null
         val d = IntArray(6)
         for (i in 0 until 6) {
-            val c = dst[i]
-            val v = c.code
-            d[i] = when {
-                v in 48..57 -> v - 48
-                v in 65..74 -> v - 65
-                v in 80..89 -> v - 80
-                c == 'K' || c == 'L' || c == 'Z' || c == ' ' -> 0
+            d[i] = when (val c = dst[i]) {
+                in '0'..'9' -> c - '0'
+                in 'A'..'J' -> c - 'A'
+                in 'P'..'Y' -> c - 'P'
+                'K', 'L', 'Z' -> 0                                      // a digit left out
                 else -> return null
             }
         }
-        val north = dst[3].code >= 80
-        val lon100 = dst[4].code >= 80
-        val west = dst[5].code >= 80
-        val latDeg = (d[0] * 10 + d[1]).toDouble()
-        val latMin = (d[2] * 10 + d[3]) + (d[4] * 10 + d[5]) / 100.0
-        val lat = (latDeg + latMin / 60.0) * (if (north) 1.0 else -1.0)
-
-        var deg = (inf[1].toInt() and 0xFF) - 28
-        if (lon100) deg += 100
+        val b = IntArray(6) { info[it + 1].code - 28 }                  // may be control characters
+        if (b.any { it !in 0..99 }) return null
+        val lat = d[0] * 10 + d[1] + (d[2] * 10 + d[3] + (d[4] * 10 + d[5]) / 100.0) / 60.0
+        var deg = b[0] + (if (dst[4] >= 'P') 100 else 0)
         if (deg in 180..189) deg -= 80 else if (deg in 190..199) deg -= 190
-        var minVal = (inf[2].toInt() and 0xFF) - 28
-        if (minVal >= 60) minVal -= 60
-        val hun = (inf[3].toInt() and 0xFF) - 28
-        val lon = (deg + (minVal + hun / 100.0) / 60.0) * (if (west) -1.0 else 1.0)
-        val code = (inf[7].toInt() and 0xFF).toChar().toString()
-        val tbl = (inf[8].toInt() and 0xFF).toChar().toString()
-        val rest = if (info.length > 9) info.substring(9) else ""
-        return ParsedPos(lat, lon, tbl, code, rest)
+        val min = if (b[1] >= 60) b[1] - 60 else b[1]
+        val lon = deg + (min + b[2] / 100.0) / 60.0
+        if (lat > 90.0 || lon > 180.0) return null
+        var knots = b[3] * 10 + b[4] / 10
+        var course = (b[4] % 10) * 100 + b[5]
+        if (knots >= 800) knots -= 800
+        if (course >= 400) course -= 400
+
+        // then maybe a character for the kind of radio, "xxx}" the altitude (base 91, +10000 m), the text, the radio
+        var t = info.substring(9)
+        var altFt: Double? = null
+        val lead = t.firstOrNull()
+        if (lead != null && lead in ">]`'") t = t.substring(1)
+        if (t.length >= 4 && t[3] == '}' && t.take(3).all { it.code in 33..123 }) {
+            altFt = ((t[0].code - 33) * 8281 + (t[1].code - 33) * 91 + (t[2].code - 33) - 10000) / 0.3048
+            t = t.substring(4)
+        }
+        if ((lead == '>' || lead == ']') && t.isNotEmpty() && t.last() in "=^&") {
+            t = t.dropLast(1)                                           // Kenwood
+        } else if ((lead == '`' || lead == '\'') && t.length >= 2 && t[t.length - 2] in "_\"#\$%)(|:^*~") {
+            t = t.dropLast(2)                                           // Yaesu, Byonics and others
+        }
+        return ParsedPos(
+            if (dst[3] >= 'P') lat else -lat, if (dst[5] >= 'P') -lon else lon, info[8].toString(), info[7].toString(), t,
+            course = if (knots > 0) course % 360 else null, knots = knots.toDouble(), altFt = altFt
+        )
     }
 }

@@ -120,6 +120,7 @@
     <string name="settings_boot_line1">开机文字第 1 行</string>
     <string name="settings_boot_line2">开机文字第 2 行</string>
     <string name="settings_tx_band">允许发射频段 (F_LOCK)</string>
+    <string name="settings_tx_band_note">这里只显示，要改请在电台的隐藏菜单里改。</string>
     <string name="settings_firmware_section">电台固件</string>
     <string name="settings_firmware_guide">安装或更新固件</string>
     <string name="settings_calibration_section">出厂校准数据 (0x020000)</string>

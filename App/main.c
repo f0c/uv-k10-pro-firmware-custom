@@ -58,6 +58,7 @@
 #include "driver/gpio.h"
 #include "driver/system.h"
 #include "driver/systick.h"
+#include "driver/k10_crash.h"
 #include "driver/py25q16.h"
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
     #include "driver/mb_flash.h"
@@ -96,6 +97,9 @@ void _putchar(__attribute__((unused)) char c)
 
 void Main(void)
 {
+#ifdef ENABLE_K10
+    K10_CRASH_Boot();           /* before the stack painting covers it */
+#endif
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_INFO
     STACK_WatermarkInit();
 #endif
@@ -393,9 +397,6 @@ void Main(void)
 
     while (true) {
         APP_Update();
-#ifdef ENABLE_K10
-        ACTION_AprsView();
-#endif
 
         if (gNextTimeslice) {
 

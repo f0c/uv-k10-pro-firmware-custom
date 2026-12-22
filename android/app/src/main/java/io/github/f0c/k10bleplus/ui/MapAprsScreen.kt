@@ -187,7 +187,7 @@ private fun AprsMapBody(vm: RadioViewModel) {
                     val marker = Marker(map).apply {
                         position = GeoPoint(lat, lon)
                         title = pkt.mapDisplayName
-                        snippet = pkt.comment
+                        snippet = pkt.mapText
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                         setOnMarkerClickListener { _, _ ->
                             selectedStation = pkt
@@ -216,8 +216,8 @@ private fun AprsMapBody(vm: RadioViewModel) {
                                     color = if (st.direction == AprsDirection.RX) K10Orange else K10Blue
                                 )
                             }
-                            if (st.comment.isNotEmpty()) {
-                                Text(st.comment, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            if (st.mapText.isNotEmpty()) {
+                                Text(st.mapText, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                             }
                             Text(
                                 String.format(Locale.US, "%.4f, %.4f", st.latitude ?: 0.0, st.longitude ?: 0.0),

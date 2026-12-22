@@ -189,7 +189,7 @@ class AprsIsClient {
             var dst = pkt.destination
             var path = pkt.path
             var info = pkt.rawInfo?.toString(StandardCharsets.ISO_8859_1) ?: return null
-            if (blocked(path) || info.startsWith("?")) return null
+            if (blocked(pkt.rfPath ?: path) || info.startsWith("?")) return null
 
             if (info.startsWith("}")) {
                 val body = info.substring(1)

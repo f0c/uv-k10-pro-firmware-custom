@@ -37,6 +37,7 @@ uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
 uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk);
 bool    K10_PROTO_SiRsq(uint8_t *rssi, uint8_t *snr);
 bool    K10_PROTO_SiActive(void);
+void    K10_PROTO_Wake(void);
 void    K10_PROTO_SiStop(void);
 void    K10_PROTO_SiDrawScreen(void);
 void    K10_PROTO_SiTick10ms(void);   /* pause while the VFO receives / transmits */

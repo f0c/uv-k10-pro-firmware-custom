@@ -20,6 +20,7 @@
 #include "app/k10_proto.h"
 #include "app/k10_gps.h"
 #include "app/k10_aprs.h"
+#include "driver/k10_crash.h"
 #include "app/k10_audio.h"
 #include "apps/aprs_profile.h"
 #endif
@@ -1506,9 +1507,13 @@ static void app_cache_shortcuts(void)
     memset(app_state.shortcut_slots, 0xFF, sizeof(app_state.shortcut_slots));
     const uint32_t overlay_vma = (uint32_t)PY25Q16_OverlayBuffer();
 
-    for (uint8_t slot = 0; slot < APP_SLOT_COUNT; slot++) {
+    /* Then the apps of another ABI, for the shortcuts no usable app holds: the
+     * launch names them and asks for the update instead of doing nothing. */
+    for (uint8_t i = 0; i < 2u * APP_SLOT_COUNT; i++) {
+        const uint8_t slot = i % APP_SLOT_COUNT;
         app_header_t h;
-        if (app_read_validated_header(slot, &h) != APP_OK || h.link_vma != overlay_vma)
+        if (app_read_validated_header(slot, &h) != (i < APP_SLOT_COUNT ? APP_OK : APP_ERR_ABI) ||
+            h.link_vma != overlay_vma)
             continue;
 
         const uint8_t shortcut = (uint8_t)((h.flags & APP_FLAG_SHORTCUT_MASK) >>
@@ -1988,6 +1993,7 @@ static uint8_t app_launch(uint8_t slot)
     /* The squelch capture (TIM3 + DMA on the ADC) would keep running under
      * the app and break its own ADC reads (af_capture, battery). */
     K10_AUDIO_Pause();
+    K10_CRASH_Pause();          /* apps may work for long without the keys */
 #endif
     app_entry_t entry = (app_entry_t)(((uint32_t)ws + h.entry_off) | 1u);
     app_cyc_base = APP_CYC_DIAGNOSTIC_START - app_cycles_raw();
