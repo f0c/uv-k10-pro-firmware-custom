@@ -218,11 +218,6 @@ APP_TARGET=k10 ./compile-app.sh All  # build/Apps-K10/*.app
 Apps must be built with `APP_TARGET=k10`: the K10 app API adds the Si4732
 and APRS calls, and the receive audio is on PB1.
 
-`-DENABLE_K10_BLE_DEBUG=ON` (`./compile-firmware.sh K10 -DENABLE_K10_BLE_DEBUG=ON`)
-adds BLE test tools for development: ASCII test lines (`R<n>` throughput
-stream, `E` echo, `G<n>` / `Q<n>` frame timing) and 0x07E8 link diagnostics.
-Release builds leave them out; the archived copy is named `...-debug.bin`.
-
 ## Flashing
 
 The K10 bootloader is entered by holding PTT while switching the radio on. It
