@@ -28,8 +28,9 @@
 #define AU_TIM    TIM3
 #define AU_DMA_CH LL_DMA_CHANNEL_1          /* 2 UART/GPS, 3 voice, 4/5 flash, 6 BLE, 7 backlight */
 #define AU_ARR    3636u                     /* 48 MHz / 3636 = 13.2013 kHz */
-#define AU_SLOTS  3u                        /* frames waiting: 120 ms (a phone command costs ~1.5 frames) */
-#define AU_WRAP   255u                      /* head/tail run 0..254: a multiple of AU_SLOTS */
+#define AU_SLOTS  4u                        /* frames waiting: 160 ms */
+#define AU_WRAP   252u                      /* head/tail run 0..251: a multiple of AU_SLOTS */
+_Static_assert(AU_WRAP % AU_SLOTS == 0u, "head/tail wrap");
 #define AU_NEXT(x) ((uint8_t)((x) + 1u >= AU_WRAP ? 0u : (x) + 1u))
 #define L_UP      20u                       /* 13.2 kHz x 20 / 33 = 8.0008 kHz */
 #define M_DOWN    33u

@@ -312,11 +312,11 @@ private fun ChannelEditorDialog(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
-                        value = rxTone, onValueChange = { rxTone = it }, label = { Text("RX CTCSS") },
+                        value = rxTone, onValueChange = { rxTone = it }, label = { Text(if (channel.rxDcsType != 0) "RX DCS (0 = off)" else "RX CTCSS") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
-                        value = txTone, onValueChange = { txTone = it }, label = { Text("TX CTCSS") },
+                        value = txTone, onValueChange = { txTone = it }, label = { Text(if (channel.txDcsType != 0) "TX DCS (0 = off)" else "TX CTCSS") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f)
                     )
                 }
@@ -351,6 +351,9 @@ private fun ChannelEditorDialog(
         confirmButton = {
             TextButton(onClick = {
                 val rxHz = K10Channel.fromMHz(rxText.toDoubleOrNull() ?: 0.0)
+                // DCS is kept while its tone field is left empty; a CTCSS tone or 0 replaces it
+                val rxDcs = rxTone.isBlank()
+                val txDcs = txTone.isBlank()
                 val offHz = K10Channel.fromMHz(offText.toDoubleOrNull() ?: 0.0)
                 val rxCt = ((rxTone.toDoubleOrNull() ?: 0.0) * 10.0).roundToInt().coerceAtLeast(0)
                 val txCt = ((txTone.toDoubleOrNull() ?: 0.0) * 10.0).roundToInt().coerceAtLeast(0)
@@ -364,6 +367,8 @@ private fun ChannelEditorDialog(
                         modulation = modulation,
                         rxCtcssTenths = rxCt,
                         txCtcssTenths = txCt,
+                        rxDcsType = if (rxDcs) channel.rxDcsType else 0,
+                        txDcsType = if (txDcs) channel.txDcsType else 0,
                         busyLock = busyLock,
                         txLock = txLock,
                         name = name.take(10)

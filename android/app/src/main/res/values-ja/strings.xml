@@ -76,7 +76,7 @@
     <string name="aprs_sub_messages">メッセージ</string>
     <string name="aprs_is_online">IS オンライン (%1$d)</string>
     <string name="aprs_connect_is">APRS-IS に接続</string>
-    <string name="aprs_beacon">ビーコン</string>
+    <string name="aprs_tx_on_radio">無線機のファームウェアはスマホからの APRS 送信に対応していません。無線機の APRS TX アプリで送信してください。</string>
     <string name="aprs_no_packets">APRS パケットはまだありません</string>
     <string name="aprs_no_messages">APRS メッセージはまだありません</string>
     <string name="aprs_rf_frames">RF 送受信数</string>

@@ -23,7 +23,18 @@ object K10MemoryMap {
     const val VFO_STATE_SIZE = 0x10
 
     const val APRS_CONFIG_BASE = 0x0E0000L
-    const val TZ_FLASH_ADDR = 0x0E0F00L
+    const val TZ_FLASH_ADDR = 0x0E0F00L // "TZ" + index 0..52; without the mark the radio ignores it
+
+    fun encodeTimeZone(index: Int): ByteArray =
+        byteArrayOf(0x54, 0x5A, index.coerceIn(0, 52).toByte())
+
+    fun decodeTimeZone(b: ByteArray): Int? =
+        if (b.size >= 3 && b[0].toInt() == 0x54 && b[1].toInt() == 0x5A && (b[2].toInt() and 0xFF) <= 52) {
+            b[2].toInt() and 0xFF
+        } else {
+            null
+        }
+
     const val APRS_LOG_BASE = 0x0E1000L
     const val APRS_LOG_SLOT_SIZE = 256
     const val APRS_LOG_SLOTS = 240
@@ -118,7 +129,15 @@ data class K10Channel(
     val txLock: Boolean = false,
     val compander: Int = 0,
     val scanlistMask: Int = 0,
-    val name: String = ""
+    val name: String = "",
+    // What the editor does not show but a write must not lose
+    val rxDcsType: Int = 0,     // code type 2 / 3 (DCS N / I), 0 = no DCS
+    val rxDcsCode: Int = 0,
+    val txDcsType: Int = 0,
+    val txDcsCode: Int = 0,
+    val freqReverse: Boolean = false,
+    val pttId: Int = 0,         // record byte 13
+    val attrFlags: Int = 0      // attribute bits 5..7 (excluded from scan)
 ) {
     val isEmpty: Boolean get() = rxFreq10Hz == 0L || rxFreq10Hz == 0xFFFF_FFFFL
 
@@ -140,6 +159,14 @@ data class K10Channel(
 
     val formattedTone: String
         get() = when {
+            rxDcsType != 0 || txDcsType != 0 -> {
+                fun one(dcs: Int, tenths: Int) = when {
+                    tenths > 0 -> String.format(Locale.US, "%.1f", tenths / 10.0)
+                    dcs != 0 -> "DCS"
+                    else -> "-"
+                }
+                "R:${one(rxDcsType, rxCtcssTenths)} / T:${one(txDcsType, txCtcssTenths)}"
+            }
             rxCtcssTenths == 0 && txCtcssTenths == 0 -> "No Tone"
             rxCtcssTenths == txCtcssTenths -> String.format(Locale.US, "CTCSS %.1f", rxCtcssTenths / 10.0)
             else -> String.format(Locale.US, "R:%.1f / T:%.1f", rxCtcssTenths / 10.0, txCtcssTenths / 10.0)
@@ -150,15 +177,15 @@ data class K10Channel(
             if (isEmpty) return 0x0007
             val f = rxFreqMHz
             val band = when {
-                f < 76.0 -> 0
-                f < 108.0 -> 1
+                f < 108.0 -> 0
+                f < 137.0 -> 1
                 f < 174.0 -> 2
                 f < 350.0 -> 3
                 f < 400.0 -> 4
                 f < 470.0 -> 5
                 else -> 6
             }
-            return (band and 0x7) or ((compander and 0x3) shl 3) or ((scanlistMask and 0xFF) shl 8)
+            return (band and 0x7) or ((compander and 0x3) shl 3) or (attrFlags and 0xE0) or ((scanlistMask and 0xFF) shl 8)
         }
 
     fun encode(): ByteArray {
@@ -166,19 +193,20 @@ data class K10Channel(
         val out = ByteArray(16)
         writeU32(out, 0, rxFreq10Hz)
         writeU32(out, 4, txOffset10Hz)
-        val rxType = if (rxCtcssTenths > 0) 1 else 0
-        val txType = if (txCtcssTenths > 0) 1 else 0
-        out[8] = (if (rxType == 1) K10MemoryMap.ctcssIndex(rxCtcssTenths) else 0).toByte()
-        out[9] = (if (txType == 1) K10MemoryMap.ctcssIndex(txCtcssTenths) else 0).toByte()
+        val rxType = if (rxCtcssTenths > 0) 1 else rxDcsType
+        val txType = if (txCtcssTenths > 0) 1 else txDcsType
+        out[8] = (if (rxType == 1) K10MemoryMap.ctcssIndex(rxCtcssTenths) else if (rxType != 0) rxDcsCode else 0).toByte()
+        out[9] = (if (txType == 1) K10MemoryMap.ctcssIndex(txCtcssTenths) else if (txType != 0) txDcsCode else 0).toByte()
         out[10] = ((txType shl 4) or rxType).toByte()
         out[11] = ((modulation.code shl 4) or offsetDir.code).toByte()
         out[12] = (
             ((if (txLock) 1 else 0) shl 6) or
             ((if (busyLock) 1 else 0) shl 5) or
             ((txPower.firmwareCode and 0x07) shl 2) or
-            ((bandwidth.code and 1) shl 1)
+            ((bandwidth.code and 1) shl 1) or
+            (if (freqReverse) 1 else 0)
         ).toByte()
-        out[13] = 0
+        out[13] = (pttId and 0xFF).toByte()
         out[14] = (stepIndex and 0xFF).toByte()
         out[15] = 0
         return out
@@ -186,8 +214,8 @@ data class K10Channel(
 
     fun encodeName(): ByteArray {
         val out = ByteArray(16)
-        val bytes = name.take(10).toByteArray(StandardCharsets.UTF_8)
-        System.arraycopy(bytes, 0, out, 0, min(bytes.size, 10))
+        val bytes = name.utf8Prefix(10)
+        System.arraycopy(bytes, 0, out, 0, bytes.size)
         return out
     }
 
@@ -240,7 +268,14 @@ data class K10Channel(
                 txLock = txLock,
                 compander = (attrWord ushr 3) and 0x3,
                 scanlistMask = (attrWord ushr 8) and 0xFF,
-                name = chName
+                name = chName,
+                rxDcsType = if (rxCodeType in 2..3) rxCodeType else 0,
+                rxDcsCode = if (rxCodeType in 2..3) rxCode else 0,
+                txDcsType = if (txCodeType in 2..3) txCodeType else 0,
+                txDcsCode = if (txCodeType in 2..3) txCode else 0,
+                freqReverse = (d4 and 1) != 0,
+                pttId = raw[13].toInt() and 0xFF,
+                attrFlags = attrWord and 0xE0
             )
         }
 
@@ -349,13 +384,13 @@ data class K10StockSettings(
         out[0x0C3] = (if (mainVfoB) 1 else 0).toByte()
 
         for (i in 0 until 16) { out[0x0C8 + i] = 0; out[0x0D8 + i] = 0 }
-        bootMsgLine1.take(15).toByteArray(StandardCharsets.UTF_8).forEachIndexed { i, b -> out[0x0C8 + i] = b }
-        bootMsgLine2.take(15).toByteArray(StandardCharsets.UTF_8).forEachIndexed { i, b -> out[0x0D8 + i] = b }
+        bootMsgLine1.utf8Prefix(15).forEachIndexed { i, b -> out[0x0C8 + i] = b }
+        bootMsgLine2.utf8Prefix(15).forEachIndexed { i, b -> out[0x0D8 + i] = b }
 
         out[0x0E8] = (if (sideTone) 1 else 0).toByte()
         for (i in 0 until 16) { out[0x110 + i] = 0; out[0x120 + i] = 0 }
-        dtmfUpCode.uppercase(Locale.US).take(15).toByteArray(StandardCharsets.UTF_8).forEachIndexed { i, b -> out[0x110 + i] = b }
-        dtmfDownCode.uppercase(Locale.US).take(15).toByteArray(StandardCharsets.UTF_8).forEachIndexed { i, b -> out[0x120 + i] = b }
+        dtmfUpCode.uppercase(Locale.US).utf8Prefix(15).forEachIndexed { i, b -> out[0x110 + i] = b }
+        dtmfDownCode.uppercase(Locale.US).utf8Prefix(15).forEachIndexed { i, b -> out[0x120 + i] = b }
 
         out[0x150] = fLock.coerceIn(0, F_LOCK_NAMES.lastIndex).toByte()
         var d157 = out[0x157].toInt() and 0xFF
@@ -382,27 +417,7 @@ data class K10StockSettings(
         return out
     }
 
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is K10StockSettings) return false
-        return squelch == other.squelch && txTotMinutes == other.txTotMinutes &&
-            keyLock == other.keyLock && voxEnable == other.voxEnable &&
-            voxLevel == other.voxLevel && micGain == other.micGain &&
-            channelDisplayMode == other.channelDisplayMode && crossBand == other.crossBand &&
-            batterySave == other.batterySave && dualWatch == other.dualWatch &&
-            backlightSec == other.backlightSec && tailEliminate == other.tailEliminate &&
-            narrowFm == other.narrowFm && keyBeep == other.keyBeep &&
-            sideKey1Short == other.sideKey1Short && sideKey1Long == other.sideKey1Long &&
-            sideKey2Short == other.sideKey2Short && sideKey2Long == other.sideKey2Long &&
-            sideKey3Short == other.sideKey3Short && sideKey3Long == other.sideKey3Long &&
-            mainVfoB == other.mainVfoB && bootMsgLine1 == other.bootMsgLine1 &&
-            bootMsgLine2 == other.bootMsgLine2 && fLock == other.fLock &&
-            bleEnable == other.bleEnable && gpsEnable == other.gpsEnable &&
-            lcdContrast == other.lcdContrast && lcdInvert == other.lcdInvert &&
-            timeZoneIndex == other.timeZoneIndex && sleepMinutes == other.sleepMinutes
-    }
-
-    override fun hashCode(): Int = squelch * 31 + mainVfoB.hashCode() + timeZoneIndex * 17
+    // No equals() of our own: a StateFlow drops a value equal to the old one, so every field counts.
 
     companion object {
         val SIDE_KEY_NAMES = listOf(
@@ -517,16 +532,16 @@ data class K10AprsConfig(
 
     fun encodePorted(): ByteArray {
         val out = ByteArray(75)
-        callsign.uppercase(Locale.US).take(6).toByteArray(StandardCharsets.UTF_8).forEachIndexed { i, b -> out[i] = b }
+        callsign.uppercase(Locale.US).utf8Prefix(6).forEachIndexed { i, b -> out[i] = b }
         out[7] = ssid.coerceIn(0, 15).toByte()
         out[8] = pathIndex.coerceIn(0, 2).toByte()
         out[9] = intervalMin.coerceIn(0, 255).toByte()
         out[10] = (symTable.firstOrNull()?.code ?: '/'.code).toByte()
         out[11] = (symCode.firstOrNull()?.code ?: '['.code).toByte()
-        comment.take(43).toByteArray(StandardCharsets.UTF_8).forEachIndexed { i, b -> out[12 + i] = b }
+        comment.utf8Prefix(43).forEachIndexed { i, b -> out[12 + i] = b }
         if (fixedLat != 0.0 || fixedLon != 0.0) {
-            formatLat(fixedLat).take(8).toByteArray(StandardCharsets.UTF_8).forEachIndexed { i, b -> out[56 + i] = b }
-            formatLon(fixedLon).take(9).toByteArray(StandardCharsets.UTF_8).forEachIndexed { i, b -> out[65 + i] = b }
+            formatLat(fixedLat).utf8Prefix(8).forEachIndexed { i, b -> out[56 + i] = b }
+            formatLon(fixedLon).utf8Prefix(9).forEachIndexed { i, b -> out[65 + i] = b }
         }
         return out
     }

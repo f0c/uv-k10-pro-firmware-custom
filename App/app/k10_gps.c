@@ -358,7 +358,7 @@ void K10_GPS_SetPhonePos(uint32_t lat, char ns, uint32_t lon, char ew)
     gPhoneValid = true;
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     if (!K10_GPS_HasFix())
-        APP_ScheduleAprsPosUpdate(gPhoneLat, gPhoneLon, true);
+        APP_ScheduleAprsPosUpdate(gPhoneLat, gPhoneLon, false);
 #endif
 }
 

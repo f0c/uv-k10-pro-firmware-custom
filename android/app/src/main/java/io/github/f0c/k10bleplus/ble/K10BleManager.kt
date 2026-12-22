@@ -12,9 +12,13 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import io.github.f0c.k10bleplus.protocol.K10AprsConfig
 import io.github.f0c.k10bleplus.protocol.K10AudioReply
 import io.github.f0c.k10bleplus.protocol.K10Protocol
@@ -147,6 +151,34 @@ class K10BleManager(private val context: Context) {
     private var scanStopJob: Job? = null
 
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    /** Switching the phone's Bluetooth off ends the link without a retry that could work. */
+    private val adapterReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_OFF -> {
+                    val was = _state.value.isConnected
+                    reconnectJob?.cancel()
+                    cleanupGatt()
+                    _state.value = BleConnectionState.Idle
+                    if (was) onDisconnected?.invoke()
+                }
+                BluetoothAdapter.STATE_ON -> attemptAutoReconnect()
+            }
+        }
+    }
+
+    init {
+        ContextCompat.registerReceiver(
+            context, adapterReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            ContextCompat.RECEIVER_EXPORTED     // sent by the system's Bluetooth process
+        )
+    }
+
+    fun close() {
+        disconnect()
+        try { context.unregisterReceiver(adapterReceiver) } catch (_: Exception) { }
+    }
 
     private fun log(msg: String) {
         val line = "[${timeFmt.format(Date())}] $msg"
@@ -365,7 +397,8 @@ class K10BleManager(private val context: Context) {
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                _state.value = BleConnectionState.Error("Service discovery failed ($status)")
+                log("Service discovery failed ($status), connecting again")
+                g.disconnect()              // the disconnect callback cleans up and retries
                 return
             }
             var targetService = g.getService(K10Protocol.SERVICE_UUID)
@@ -376,6 +409,7 @@ class K10BleManager(private val context: Context) {
                 }
             }
             if (targetService == null) {
+                cleanupGatt()
                 _state.value = BleConnectionState.Error("0xFF12 UART service not found")
                 log("Service 0xFF12 not found")
                 return
@@ -388,6 +422,7 @@ class K10BleManager(private val context: Context) {
 
             val nch = notifyChar
             if (writeChar == null || nch == null) {
+                cleanupGatt()
                 _state.value = BleConnectionState.Error("Missing FFF2/FFF3 characteristics")
                 log("Missing FFF2 or FFF3")
                 return
@@ -414,7 +449,8 @@ class K10BleManager(private val context: Context) {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     markConnected(g)
                 } else {
-                    _state.value = BleConnectionState.Error("Enable notify failed ($status)")
+                    log("Enable notify failed ($status), connecting again")
+                    g.disconnect()
                 }
             }
         }

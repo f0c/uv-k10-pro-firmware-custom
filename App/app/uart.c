@@ -1785,8 +1785,9 @@ void UART_HandleCommand(uint32_t Port)
                 uint8_t  Status;        /* 0 ok, 2 no phone linked */
                 uint8_t  Audio[8];      /* on, capturing, seq, waiting, dropped u16, sent u16 */
                 uint8_t  Hooked;        /* the module runs the 15 ms hook */
-                uint8_t  Pad[2];
-            } Reply = { { 0x07E1, 12 }, 0, { 0 }, 0, { 0, 0 } };
+                uint8_t  Duplex;        /* 1: a command does not hold the audio up */
+                uint8_t  Pad;
+            } Reply = { { 0x07E1, 12 }, 0, { 0 }, 0, 1, 0 };
             if (op <= 1)
                 Reply.Status = K10_AUDIO_Set(op == 1);
             K10_AUDIO_Status(Reply.Audio);

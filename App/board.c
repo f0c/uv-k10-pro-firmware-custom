@@ -304,6 +304,7 @@ void BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent)
  * it is what lets the bootloader see PTT held at power-on (flash mode). Any
  * firmware that ignores PB7 can only be reset by pulling the battery. */
 static volatile uint8_t gK10OffTicks;   /* consecutive 10 ms "switch off" reads, from SysTick */
+static volatile uint8_t gK10OffLimit = 7 + 30;   /* SysTick powers off by itself here */
 
 static bool K10_PowerSwitchOn(void)
 {
@@ -388,9 +389,14 @@ void BOARD_K10_PowerOff(void)
     }
 }
 
+/* For the main loop, which saves what is pending and then powers off: from here
+ * on the SysTick fallback waits 2 s, it must not cut into those flash writes. */
 bool BOARD_K10_PowerOffPending(void)
 {
-    return gK10OffTicks >= 7;
+    if (gK10OffTicks < 7)
+        return false;
+    gK10OffLimit = 7 + 200;
+    return true;
 }
 
 /* Main loop, every 10 ms: the normal place to power off. */
@@ -409,11 +415,12 @@ void BOARD_K10_PowerTick10ms(void)
 {
     if (K10_PowerSwitchOn()) {
         gK10OffTicks = 0;
+        gK10OffLimit = 7 + 30;
         return;
     }
     if (gK10OffTicks < 255)
         gK10OffTicks++;
-    if (gK10OffTicks >= 7 + 30)
+    if (gK10OffTicks >= gK10OffLimit)
         BOARD_K10_PowerOff();
 }
 #endif

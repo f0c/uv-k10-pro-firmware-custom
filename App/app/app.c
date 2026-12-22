@@ -1572,6 +1572,9 @@ void APP_Update(void)
     if (!SCANNER_IsScanning()
         && gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
         && gScheduleDualWatch
+#ifdef ENABLE_K10
+        && !K10_PROTO_SiActive()   // each switch would cut the Si4732 off the speaker
+#endif
         && gScanStateDir == SCAN_OFF
         && !gPttIsPressed
         && gCurrentFunction != FUNCTION_POWER_SAVE
@@ -1620,6 +1623,9 @@ void APP_Update(void)
             || gScanStateDir != SCAN_OFF
             || gCssBackgroundScan
             || gScreenToDisplay != DISPLAY_MAIN
+#ifdef ENABLE_K10
+            || K10_PROTO_SiActive()
+#endif
 #ifdef ENABLE_FMRADIO_EMBEDDED
             || gFmRadioMode
 #endif
@@ -2055,6 +2061,7 @@ void APP_TimeSlice10ms(void)
 #endif
 #ifdef ENABLE_K10
     K10_BLE_Service10ms();
+    K10_PROTO_SiTick10ms();
     K10_AUDIO_Service10ms();
     K10_APRS_Service10ms();
     if (UART_IsCommandAvailable(UART_PORT_BLE))
@@ -2609,12 +2616,24 @@ static void TX1750_Off(void)
 static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
 #ifdef ENABLE_K10
-    if (K10_PROTO_CalTxActive() || K10_PROTO_SiActive()) {   /* any key ends 0x02C9 / Si4732 */
+    /* any key ends 0x02C9 / Si4732 and does nothing else, its release neither;
+     * PTT ends the Si4732 and transmits */
+    static KEY_Code_t endKey = KEY_INVALID;
+    if (K10_PROTO_CalTxActive() || K10_PROTO_SiActive()) {
+        const bool talk = Key == KEY_PTT && !K10_PROTO_CalTxActive();
         if (bKeyPressed) {
             K10_PROTO_StopTx();
             K10_PROTO_SiStop();
+            endKey = talk ? KEY_INVALID : Key;
         }
-        return;
+        if (!talk || !bKeyPressed)
+            return;
+    } else if (endKey != KEY_INVALID) {
+        const bool same = Key == endKey;
+        if (!bKeyPressed || !same)
+            endKey = KEY_INVALID;
+        if (same)
+            return;
     }
     /* the set-time screen (menu): digits, left/right, MENU, EXIT */
     if (gScreenToDisplay == DISPLAY_MAIN && K10_Clock_EditKey(Key, bKeyPressed, bKeyHeld)) {

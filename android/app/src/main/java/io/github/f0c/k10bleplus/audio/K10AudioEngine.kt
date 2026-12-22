@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -174,7 +175,14 @@ class K10AudioEngine(private val context: Context) {
     private var recLabel: String = "REC"
     private var lastHeardMhz: String? = null
     private var lastHeardSat: String? = null
-    private var hangCheckJob: Job? = null
+    private var pendingSilence = 0          // samples owed to the recording, written once audio follows
+    private var clockMs = 0.0               // uptime up to which the audio has been delivered
+
+    /**
+     * One queue and one reader: the decoder needs the samples in order. It normally holds a frame
+     * or two; a decoder a minute (1500 frames) behind loses audio rather than use up the memory.
+     */
+    private val sstvQueue = Channel<ShortArray>(1500)
 
     private val sstvLock = Any()
     private var liveSstvDecoder: SstvDecoder? = null
@@ -185,6 +193,15 @@ class K10AudioEngine(private val context: Context) {
         reloadRecordings()
         reloadPictures()
         if (_sstv.value) initLiveSstvDecoder()
+        scope.launch(Dispatchers.Default) {
+            for (s in sstvQueue) synchronized(sstvLock) { liveSstvDecoder?.feed(s) }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(400L)
+                idleTick(SystemClock.uptimeMillis())
+            }
+        }
     }
 
     private fun recoverInterruptedRecording() {
@@ -283,25 +300,61 @@ class K10AudioEngine(private val context: Context) {
         onStatusCallback?.invoke()
     }
 
+    @Synchronized
     fun onAdpcmFrame(body: ByteArray, arrivedAtMs: Long) {
         val decoded = decodeAdpcm(body) ?: return
         val (seq, gap, samples) = decoded
         var missedSamples = 0
-        if (!gap && lastSeq != null) {
+        if (lastSeq == null) {
+            clockMs = (arrivedAtMs - FRAME_MS).toDouble()
+        } else if (gap) {                   // the squelch was closed or the radio left frames out
+            missedSamples = silenceUpTo(arrivedAtMs - FRAME_MS)
+        } else {
             val miss = (seq - lastSeq!! - 1) and 0xFF
             if (miss in 1..24) {
                 _framesLost.value += miss
                 missedSamples = miss * ADPCM_SAMPLES
+            } else if (miss > 24) {
+                missedSamples = silenceUpTo(arrivedAtMs - FRAME_MS)
             }
         }
         lastSeq = seq
         _framesReceived.value += 1
+        clockMs += (missedSamples + samples.size) * 1000.0 / SAMPLE_RATE
+        if (abs(arrivedAtMs - clockMs) > 1000.0) clockMs = arrivedAtMs.toDouble()
         processPcm(samples, arrivedAtMs, missedSamples)
     }
 
+    /** Samples of silence between the audio so far and [untilMs]; nothing after a long pause. */
+    private fun silenceUpTo(untilMs: Long): Int {
+        val ms = untilMs - clockMs
+        return if (ms in 1.0..60_000.0) (ms * SAMPLE_RATE / 1000.0).toInt() else 0
+    }
+
+    /** No audio arrives while the squelch is closed: the picture and the recording still go on. */
+    @Synchronized
+    private fun idleTick(now: Long) {
+        if (lastSeq == null) return
+        if (now - recLastAudioUptimeMs > 500L) _level.value = 0f
+        val sstvActive = synchronized(sstvLock) { liveSstvDecoder?.current != null }
+        // Frames may be late by some 100 ms: only what is a second old is surely missing
+        val n = silenceUpTo(now - 1000L)
+        if (n > 0 && (sstvActive || wavWriter != null)) {
+            if (_sstv.value) sstvQueue.trySend(ShortArray(n))
+            pendingSilence += n
+            clockMs = now - 1000.0
+        }
+        if (wavWriter != null && now - recLastAudioUptimeMs > 2000L && _status.value?.open != true && !sstvActive) {
+            finishRecording()
+        }
+    }
+
+    @Synchronized
     fun onLegacy12BitFrame(data: ByteArray, arrivedAtMs: Long) {
         val samples = decodeLegacy12Bit(data) ?: return
         _framesReceived.value += 1
+        clockMs = arrivedAtMs.toDouble()
+        if (lastSeq == null) lastSeq = 0
         processPcm(samples, arrivedAtMs, 0)
     }
 
@@ -317,44 +370,25 @@ class K10AudioEngine(private val context: Context) {
             ensureAudioTrack().write(samples, 0, samples.size, AudioTrack.WRITE_NON_BLOCKING)
         }
 
+        recLastAudioUptimeMs = arrivedAtMs
         if (_record.value) {
-            recLastAudioUptimeMs = arrivedAtMs
+            val running = wavWriter != null
             if (wavWriter == null) {
                 val tmp = File(recordingsDir, ".recording.wav")
                 wavWriter = WavWriter(tmp)
                 recStartMs = System.currentTimeMillis()
-                startHangWatcher()
             }
-            if (missedSilenceSamples > 0) {
-                wavWriter?.append(ShortArray(missedSilenceSamples))
-            }
+            val silence = pendingSilence + missedSilenceSamples
+            if (running && silence > 0) wavWriter?.append(ShortArray(silence))
             wavWriter?.append(samples)
             _recSeconds.value = (wavWriter?.sampleCount ?: 0) / SAMPLE_RATE
         }
 
-        if (_sstv.value) {
-            scope.launch(Dispatchers.Default) {
-                synchronized(sstvLock) {
-                    val d = liveSstvDecoder ?: return@synchronized
-                    if (missedSilenceSamples > 0) d.feed(ShortArray(missedSilenceSamples))
-                    d.feed(samples)
-                }
-            }
-        }
-    }
+        pendingSilence = 0
 
-    private fun startHangWatcher() {
-        hangCheckJob?.cancel()
-        hangCheckJob = scope.launch {
-            while (isActive && wavWriter != null) {
-                delay(400L)
-                val idleMs = SystemClock.uptimeMillis() - recLastAudioUptimeMs
-                val sstvActive = synchronized(sstvLock) { liveSstvDecoder?.current != null }
-                if (idleMs > 2000L && _status.value?.open != true && !sstvActive) {
-                    finishRecording()
-                    break
-                }
-            }
+        if (_sstv.value) {
+            if (missedSilenceSamples > 0) sstvQueue.trySend(ShortArray(missedSilenceSamples))
+            sstvQueue.trySend(samples)
         }
     }
 
@@ -362,6 +396,7 @@ class K10AudioEngine(private val context: Context) {
     fun finishRecording() {
         val w = wavWriter ?: return
         wavWriter = null
+        pendingSilence = 0
         _recSeconds.value = null
         val samples = w.sampleCount
         w.close()
@@ -377,8 +412,10 @@ class K10AudioEngine(private val context: Context) {
         reloadRecordings()
     }
 
+    @Synchronized
     fun resetSession() {
         lastSeq = null
+        while (sstvQueue.tryReceive().isSuccess) { /* old audio is not for the new decoder */ }
         _level.value = 0f
         finishRecording()
         synchronized(sstvLock) {
@@ -581,6 +618,7 @@ class K10AudioEngine(private val context: Context) {
         return track
     }
 
+    @Synchronized
     private fun releaseAudioTrack() {
         try {
             audioTrack?.pause()
@@ -672,6 +710,7 @@ class K10AudioEngine(private val context: Context) {
         const val SAMPLE_RATE = 8000.8
         const val WAV_RATE = 8001
         const val ADPCM_SAMPLES = 320
+        const val FRAME_MS = 40L
 
         fun toBitmap(img: SstvImage): Bitmap? {
             val w = img.mode.width

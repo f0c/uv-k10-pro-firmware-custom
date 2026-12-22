@@ -108,6 +108,8 @@ jobs:
         if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/release.keystore
           export ANDROID_KEYSTORE_PATH=/tmp/release.keystore
+        else
+          echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: this APK has a throwaway debug signature and cannot be installed over an earlier one (android/README.md, Release signing)."
         fi
         (cd android && gradle assembleRelease "-PversionName=$v" "-PversionCode=$vcode" --console=plain)
         mkdir -p build/Android

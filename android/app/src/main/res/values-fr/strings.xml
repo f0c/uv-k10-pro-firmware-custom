@@ -76,7 +76,7 @@
     <string name="aprs_sub_messages">Messages</string>
     <string name="aprs_is_online">IS en ligne (%1$d)</string>
     <string name="aprs_connect_is">Connecter APRS-IS</string>
-    <string name="aprs_beacon">Balise</string>
+    <string name="aprs_tx_on_radio">Le firmware de la radio ne peut pas émettre l\'APRS pour le téléphone. Utilisez l\'app APRS TX sur la radio.</string>
     <string name="aprs_no_packets">Aucun paquet APRS</string>
     <string name="aprs_no_messages">Aucun message APRS</string>
     <string name="aprs_rf_frames">Trames RF</string>

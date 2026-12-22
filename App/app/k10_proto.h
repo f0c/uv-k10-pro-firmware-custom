@@ -39,6 +39,7 @@ bool    K10_PROTO_SiRsq(uint8_t *rssi, uint8_t *snr);
 bool    K10_PROTO_SiActive(void);
 void    K10_PROTO_SiStop(void);
 void    K10_PROTO_SiDrawScreen(void);
+void    K10_PROTO_SiTick10ms(void);   /* pause while the VFO receives / transmits */
 uint16_t K10_PROTO_SiRefclk(void);    /* stored REFCLK_FREQ, 32768 if none */
 
 /* Full Si4732 BLE remote control (0x07D6 -> 0x07D7): FM/AM/LSB/USB, BFO, BW,
@@ -55,7 +56,7 @@ typedef struct __attribute__((packed)) {
     uint8_t  Rssi;       /* dBuV */
     uint8_t  Snr;        /* dB */
     uint8_t  Present;    /* 0 absent, 1 detected */
-    uint8_t  Reserved;
+    uint8_t  Reserved;   /* bit 0: speaker muted (audio routed to BLE only) */
 } K10_SiStatus_t;
 
 void K10_PROTO_SiRemote(const uint8_t *req, uint16_t reqLen, K10_SiStatus_t *out);

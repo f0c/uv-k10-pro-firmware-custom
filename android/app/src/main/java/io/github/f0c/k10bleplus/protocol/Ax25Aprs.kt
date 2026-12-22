@@ -38,7 +38,9 @@ data class AprsPacket(
     val messageTo: String? = null,
     val messageText: String? = null,
     val messageId: String? = null,
-    val objectName: String? = null
+    val objectName: String? = null,
+    /** The information field as received over RF, for the iGate. */
+    val rawInfo: ByteArray? = null
 ) {
     val mapDisplayName: String get() = objectName?.takeIf { it.isNotEmpty() } ?: source
     val tnc2Line: String
@@ -66,13 +68,22 @@ object Ax25Aprs {
         }
         pos += 2 // Control (0x03) + PID (0xF0)
         if (pos > frame.size) return null
-        val sb = StringBuilder(frame.size - pos)
-        for (i in pos until frame.size) {
-            val b = frame[i].toInt() and 0xFF
-            sb.append(if (b in 32..126) b.toChar() else '.')
-        }
-        return parseAprsInfo(src, dst, digis.joinToString(","), sb.toString(), direction)
+        val raw = frame.copyOfRange(pos, frame.size)
+        // One char per byte for the parsers: Mic-E positions use unprintable bytes
+        val pkt = parseAprsInfo(src, dst, digis.joinToString(","), String(raw, StandardCharsets.ISO_8859_1), direction)
+        return pkt.copy(
+            info = displayText(pkt.info),
+            comment = displayText(pkt.comment),
+            messageText = pkt.messageText?.let { displayText(it) },
+            rawInfo = raw
+        )
     }
+
+    /** Latin-1 "bytes" to text for the screen: UTF-8 if it is, no control characters. */
+    private fun displayText(latin1: String): String =
+        String(latin1.toByteArray(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8)
+            .map { if (it.isISOControl()) '.' else it }
+            .joinToString("")
 
     fun parseTnc2Line(line: String, direction: AprsDirection = AprsDirection.NET): AprsPacket? {
         if (line.startsWith("#")) return null

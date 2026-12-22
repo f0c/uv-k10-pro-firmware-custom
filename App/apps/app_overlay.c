@@ -1388,7 +1388,11 @@ uint8_t APP_SlotRevision(void)
 }
 
 #ifdef ENABLE_K10
-#define APP_APRS_POS_MIN_GAP_10MS 3000u   /* 30 s between GNSS flash writes */
+/* The write-back rewrites the first sector of the APRS TX slot: only after
+ * moving some 100 m (900 microdegrees), and not more than every 10 minutes. The
+ * live position is used from RAM meanwhile. */
+#define APP_APRS_POS_MIN_GAP_10MS 60000u
+#define APP_APRS_POS_MIN_MOVE     900
 static struct {
     uint8_t  pending_hemi;
     uint8_t  pending_digits[APRS_POS_DIGITS];
@@ -1398,6 +1402,7 @@ static struct {
     bool     immediate;
     bool     saved_valid;
     uint32_t last_write_tick;
+    uint32_t last_look_tick;
 } app_aprs_pos;
 
 static void app_aprs_ude_to_profile(int32_t lat_ude, int32_t lon_ude,
@@ -1592,32 +1597,9 @@ void APP_FlushAprsPosUpdate(bool force)
     app_aprs_pos.last_write_tick = SCHEDULER_GetTick10ms();
 }
 
-void APP_ScheduleAprsPosUpdate(int32_t lat_ude, int32_t lon_ude, bool immediate)
+/* the position stored in APRS TX's profile; false without the app or a position */
+static bool app_aprs_saved(int32_t *lat_ude, int32_t *lon_ude)
 {
-    uint8_t hemi;
-    uint8_t digits[APRS_POS_DIGITS];
-    app_aprs_ude_to_profile(lat_ude, lon_ude, &hemi, digits);
-    if (app_aprs_pos.saved_valid && app_aprs_pos.saved_hemi == hemi &&
-        memcmp(app_aprs_pos.saved_digits, digits, APRS_POS_DIGITS) == 0) {
-        app_aprs_pos.pending = false;
-        app_aprs_pos.immediate = false;
-        return;
-    }
-    app_aprs_pos.pending_hemi = hemi;
-    memcpy(app_aprs_pos.pending_digits, digits, APRS_POS_DIGITS);
-    app_aprs_pos.pending = true;
-    if (immediate) {
-        app_aprs_pos.immediate = true;
-        if (!app_state.running)
-            APP_FlushAprsPosUpdate(true);
-    }
-}
-
-bool APP_GetAprsFixedPos(int32_t *lat_ude, int32_t *lon_ude)
-{
-    if (app_aprs_pos.pending)
-        return app_aprs_profile_to_ude(app_aprs_pos.pending_hemi,
-                                       app_aprs_pos.pending_digits, lat_ude, lon_ude);
     if (!app_aprs_pos.saved_valid) {
         const uint8_t slot = app_shortcut_slot(APP_SHORTCUT_APRS);
         app_header_t target;
@@ -1642,6 +1624,42 @@ bool APP_GetAprsFixedPos(int32_t *lat_ude, int32_t *lon_ude)
     return app_aprs_profile_to_ude(app_aprs_pos.saved_hemi,
                                    app_aprs_pos.saved_digits, lat_ude, lon_ude);
 }
+
+bool APP_GetAprsFixedPos(int32_t *lat_ude, int32_t *lon_ude)
+{
+    if (app_aprs_pos.pending)
+        return app_aprs_profile_to_ude(app_aprs_pos.pending_hemi,
+                                       app_aprs_pos.pending_digits, lat_ude, lon_ude);
+    return app_aprs_saved(lat_ude, lon_ude);
+}
+
+void APP_ScheduleAprsPosUpdate(int32_t lat_ude, int32_t lon_ude, bool immediate)
+{
+    uint8_t hemi;
+    uint8_t digits[APRS_POS_DIGITS];
+    int32_t la, lo;
+    const uint32_t now = SCHEDULER_GetTick10ms();
+    if (!immediate && now - app_aprs_pos.last_look_tick < 100u)
+        return;                             /* called every 10 ms: once a second will do */
+    app_aprs_pos.last_look_tick = now;
+    app_aprs_ude_to_profile(lat_ude, lon_ude, &hemi, digits);
+    if (app_aprs_saved(&la, &lo) &&
+        lat_ude - la < APP_APRS_POS_MIN_MOVE && la - lat_ude < APP_APRS_POS_MIN_MOVE &&
+        lon_ude - lo < APP_APRS_POS_MIN_MOVE && lo - lon_ude < APP_APRS_POS_MIN_MOVE) {
+        app_aprs_pos.pending = false;
+        app_aprs_pos.immediate = false;
+        return;
+    }
+    app_aprs_pos.pending_hemi = hemi;
+    memcpy(app_aprs_pos.pending_digits, digits, APRS_POS_DIGITS);
+    app_aprs_pos.pending = true;
+    if (immediate) {
+        app_aprs_pos.immediate = true;
+        if (!app_state.running)
+            APP_FlushAprsPosUpdate(true);
+    }
+}
+
 #endif
 
 uint8_t APP_SlotInfo(uint8_t slot, app_header_t *out_header)

@@ -1,5 +1,6 @@
 package io.github.f0c.k10bleplus
 
+import io.github.f0c.k10bleplus.aprs.AprsIsClient
 import io.github.f0c.k10bleplus.audio.K10AudioEngine
 import io.github.f0c.k10bleplus.audio.SstvDecoder
 import io.github.f0c.k10bleplus.audio.SstvImage
@@ -10,6 +11,7 @@ import io.github.f0c.k10bleplus.protocol.Ax25Aprs
 import io.github.f0c.k10bleplus.protocol.K10AprsConfig
 import io.github.f0c.k10bleplus.protocol.K10Bandwidth
 import io.github.f0c.k10bleplus.protocol.K10Channel
+import io.github.f0c.k10bleplus.protocol.K10MemoryMap
 import io.github.f0c.k10bleplus.protocol.K10Modulation
 import io.github.f0c.k10bleplus.protocol.K10OffsetDirection
 import io.github.f0c.k10bleplus.protocol.K10Protocol
@@ -21,9 +23,13 @@ import io.github.f0c.k10bleplus.sat.AmsatStatus
 import io.github.f0c.k10bleplus.sat.PassQuality
 import io.github.f0c.k10bleplus.sat.SatelliteEngine
 import io.github.f0c.k10bleplus.sat.SatellitePass
+import io.github.f0c.k10bleplus.store.consecutiveRuns
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -107,6 +113,76 @@ class K10CoreUnitTest {
         assertEquals(K10TxPower.HIGH, decoded.txPower)
         assertEquals(K10Bandwidth.WIDE, decoded.bandwidth)
         assertTrue(decoded.busyLock)
+    }
+
+    @Test
+    fun testChannelKeepsWhatTheEditorDoesNotShow() {
+        // 438.5 MHz, RX DCS N index 5, TX DCS I index 9, reversed, PTT ID, step 4
+        val raw = ByteArray(16)
+        val f = 43_850_000
+        for (i in 0 until 4) raw[i] = (f ushr (8 * i)).toByte()
+        raw[8] = 5; raw[9] = 9; raw[10] = 0x32; raw[12] = ((7 shl 2) or 1).toByte(); raw[13] = 4; raw[14] = 4
+        val attr = 0x0100 or 0x80 or (2 shl 3) or 5
+        val ch = K10Channel.decode(3, raw, null, attr)
+        assertArrayEquals(raw, ch.encode())
+        assertEquals(attr, ch.attrWord)
+        // a CTCSS tone replaces the DCS of that side only
+        val e = ch.copy(rxCtcssTenths = 670).encode()
+        assertEquals(0x31, e[10].toInt())
+        assertEquals(0, e[8].toInt())
+        assertEquals(9, e[9].toInt())
+        // the radio's bands start at 108 and 137 MHz
+        assertEquals(0, K10Channel(index = 0, rxFreq10Hz = 8_800_000L).attrWord)
+        assertEquals(1, K10Channel(index = 0, rxFreq10Hz = 12_000_000L).attrWord)
+    }
+
+    @Test
+    fun testChannelWritesOnlyNeighboursTogether() {
+        val runs = consecutiveRuns(listOf(9, 2, 3, 10, 5).map { K10Channel(index = it) })
+        assertEquals(listOf(listOf(2, 3), listOf(5), listOf(9, 10)), runs.map { r -> r.map { it.index } })
+    }
+
+    @Test
+    fun testTimeZoneMark() {
+        assertArrayEquals(byteArrayOf(0x54, 0x5A, 40), K10MemoryMap.encodeTimeZone(40))
+        assertEquals(12, K10MemoryMap.decodeTimeZone(byteArrayOf(0x54, 0x5A, 12)))
+        assertNull(K10MemoryMap.decodeTimeZone(byteArrayOf(40, 0x5A, 12)))
+        assertNull(K10MemoryMap.decodeTimeZone(byteArrayOf(-1, -1, -1)))
+    }
+
+    @Test
+    fun testSettingsLongTextAndChanges() {
+        val base = ByteArray(K10MemoryMap.SETTINGS_SIZE)
+        val out = K10StockSettings(bootMsgLine1 = "一二三四五六七八九十", bootMsgLine2 = "B", rawBytes = base).encode()
+        assertEquals("一二三四五", String(out, 0x0C8, 15, Charsets.UTF_8))
+        assertEquals(0, out[0x0C8 + 15].toInt())
+        assertEquals('B'.code, out[0x0D8].toInt())
+        // other bytes of the sector alone are a change too: a StateFlow drops equal values
+        assertNotEquals(K10StockSettings(rawBytes = ByteArray(384)), K10StockSettings(rawBytes = ByteArray(384) { 1 }))
+        assertNotEquals(K10StockSettings(rawBytes = base), K10StockSettings(rawBytes = base, rogerMode = 1))
+    }
+
+    @Test
+    fun testGateLineKeepsBytesAndRules() {
+        fun rf(info: ByteArray, path: String = "WIDE1-1") =
+            Ax25Aprs.decodeAX25(Ax25Aprs.encodeAX25("BG4XXX-9", "S32U6T", path, "") + info, AprsDirection.RX)!!
+        val micE = byteArrayOf('`'.code.toByte(), '('.code.toByte(), '_'.code.toByte(), 0x1C, 0x7F, 0x1D, '!'.code.toByte(), '>'.code.toByte(), '/'.code.toByte())
+        val pkt = rf(micE)
+        assertNotNull(pkt.latitude)
+        assertFalse(pkt.info.any { it.isISOControl() })
+        val line = AprsIsClient.buildGateLine(pkt, "BG4YYY-10")!!
+        val head = "BG4XXX-9>S32U6T,WIDE1-1,qAO,BG4YYY-10:".toByteArray(Charsets.ISO_8859_1)
+        assertArrayEquals(head + micE + byteArrayOf(13, 10), line)
+
+        assertNull(AprsIsClient.buildGateLine(rf(">x".toByteArray(), "RFONLY"), "BG4YYY"))
+        assertNull(AprsIsClient.buildGateLine(rf(">x".toByteArray(), "NOGATE"), "BG4YYY"))
+        assertNull(AprsIsClient.buildGateLine(rf("?APRS?".toByteArray()), "BG4YYY"))
+        assertNull(AprsIsClient.buildGateLine(rf("}A1A>APRS,TCPIP,B1B*:>x".toByteArray()), "BG4YYY"))
+        assertEquals(
+            "A1A>APRS,qAO,BG4YYY:>x\r\n",
+            String(AprsIsClient.buildGateLine(rf("}A1A>APRS:>x".toByteArray()), "BG4YYY")!!, Charsets.ISO_8859_1)
+        )
+        assertEquals("你好", rf(">你好".toByteArray()).comment)
     }
 
     @Test

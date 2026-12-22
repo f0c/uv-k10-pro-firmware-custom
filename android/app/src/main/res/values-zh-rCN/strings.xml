@@ -76,7 +76,7 @@
     <string name="aprs_sub_messages">消息</string>
     <string name="aprs_is_online">IS 在线 (%1$d 站)</string>
     <string name="aprs_connect_is">连接 APRS-IS</string>
-    <string name="aprs_beacon">发信标</string>
+    <string name="aprs_tx_on_radio">电台固件不支持由手机发射 APRS。请在电台上打开 APRS TX 小程序发射。</string>
     <string name="aprs_no_packets">暂无 APRS 监听记录</string>
     <string name="aprs_no_messages">暂无 APRS 消息</string>
     <string name="aprs_rf_frames">RF 收 / 发帧</string>

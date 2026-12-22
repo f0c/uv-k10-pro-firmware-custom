@@ -21,11 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -265,15 +263,6 @@ private fun AprsMapBody(vm: RadioViewModel) {
                     }
                 }
 
-                Spacer(Modifier.weight(1f))
-
-                if (bleState.isConnected) {
-                    Button(onClick = { vm.sendAprsBeacon() }) {
-                        Icon(Icons.Filled.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.aprs_beacon))
-                    }
-                }
             }
         }
     }
@@ -344,10 +333,7 @@ private fun AprsMonitorBody(vm: RadioViewModel) {
 @Composable
 private fun AprsMessagesBody(vm: RadioViewModel) {
     val packets by vm.packets.collectAsState()
-    val bleState by vm.ble.state.collectAsState()
     val messages = remember(packets) { packets.filter { it.type == AprsPacketType.MESSAGE } }
-    var toCall by remember { mutableStateOf("") }
-    var msgText by remember { mutableStateOf("") }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
 
     Column(Modifier.fillMaxSize()) {
@@ -371,33 +357,13 @@ private fun AprsMessagesBody(vm: RadioViewModel) {
             }
         }
 
-        Surface(tonalElevation = 4.dp) {
-            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = toCall,
-                    onValueChange = { toCall = it.uppercase(Locale.US) },
-                    label = { Text("To") },
-                    singleLine = true,
-                    modifier = Modifier.width(105.dp)
-                )
-                OutlinedTextField(
-                    value = msgText,
-                    onValueChange = { msgText = it },
-                    label = { Text(stringResource(R.string.aprs_sub_messages)) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        vm.sendAprsMessage(toCall, msgText)
-                        msgText = ""
-                    },
-                    enabled = bleState.isConnected && toCall.isNotBlank() && msgText.isNotBlank()
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = K10Blue)
-                }
-            }
-        }
+        // The radio refuses 0x02DD: its APRS transmitter is an overlay app
+        Text(
+            stringResource(R.string.aprs_tx_on_radio),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(14.dp)
+        )
     }
 }
 

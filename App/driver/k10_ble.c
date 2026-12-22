@@ -198,7 +198,7 @@ uint16_t K10_BLE_Crc8408(const uint8_t *p, uint16_t n)
 /* Replies are held until the link has been quiet for 30 ms: the module drops
  * MCU bytes that arrive while it is still handling the phone's write (the
  * echo / handshake answers went missing, spontaneous frames got through). */
-static uint8_t  gPend[400];
+static uint8_t  gPend[288];             /* a flash read (142 B) and an APRS frame (138 B) */
 static uint8_t  sPendDrops;           /* 0x07E8 diagnostics */
 static uint16_t sFramesOut;
 static uint16_t gPendLen;
@@ -208,8 +208,13 @@ static uint8_t  gGapTicks = 7, gQuietTicks = 8;   /* tunable: 'G<n>' / 'Q<n>' te
                                                      * (30 ms interval) gets the write response a whole event
                                                      * later; an answer that meets it in the module is lost */
 #define TX_GAP_10MS gGapTicks
-#define AUDIO_QUIET_10MS 3u           /* audio runs hooked (15 ms): the write response is gone by then */
+/* Audio after a write by the phone: hooked (15 ms interval) the write response
+ * is gone within 30 ms, on the stock 30 ms interval it takes one event more */
+#define AUDIO_QUIET_10MS (sHooked ? 3u : 6u)
 #define AUDIO_GAP_10MS 3u             /* with the hook: ~31.5 ms per notification */
+/* A short reply after an audio frame (15 ms on the wire) is complete only a
+ * little later than that: leave the module a 30 ms event to pass the frame on */
+#define AUDIO_REPLY_10MS (sHooked ? 3u : 5u)
 
 static void frame_now(const void *payload, uint16_t n);
 
@@ -386,7 +391,7 @@ void K10_BLE_Service10ms(void)
     if (gTxGap10ms < 255)
         gTxGap10ms++;
     if (gPendLen && gRxQuiet10ms >= gQuietTicks && sTxI >= sTxN &&
-        gTxGap10ms >= (K10_AUDIO_IsOn() ? AUDIO_GAP_10MS : TX_GAP_10MS))
+        gTxGap10ms >= (K10_AUDIO_IsOn() ? AUDIO_REPLY_10MS : TX_GAP_10MS))
         pend_flush();
 
     if (gNameDue) {                     /* stock answers 0x0320 with the advertised name */
@@ -465,15 +470,17 @@ void K10_BLE_Diag(uint8_t o[32])
 
 /* ---- receive audio frames (app/k10_audio.c) ---- */
 
-/* One AB CD frame of audio when the link is free: replies first, 30 ms since
- * the last frame, nothing being written by the phone. False = try again. */
+/* One AB CD frame of audio when the link is free: 30 ms since the last frame,
+ * nothing being written by the phone. A reply goes first once its quiet time is
+ * over; until then audio runs on (waiting for the reply too stopped it for some
+ * 130 ms, longer than the queue: a frame lost per command). False = try again. */
 bool K10_BLE_SendAudio(const uint8_t *payload, uint16_t n)
 {
     if ((uint8_t)K10_BLE_RxPos() != gRd) {
         gRxQuiet10ms = 0;
         return false;
     }
-    if (!gOn || !gBleLinked || gPendLen || sTxI < sTxN || gTxGap10ms < AUDIO_GAP_10MS ||
+    if (!gOn || !gBleLinked || (gPendLen && gRxQuiet10ms >= gQuietTicks) || sTxI < sTxN || gTxGap10ms < AUDIO_GAP_10MS ||
         gRxQuiet10ms < AUDIO_QUIET_10MS || n + 8u > sizeof(sTx))
         return false;
     const uint16_t crc = K10_BLE_Crc8408(payload, n);

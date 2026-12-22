@@ -345,6 +345,20 @@ data class K10AudioReply(
     }
 }
 
+/** At most [max] bytes of UTF-8, never cutting a character in two. */
+fun String.utf8Prefix(max: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    var i = 0
+    while (i < length) {
+        val n = Character.charCount(codePointAt(i))
+        val b = substring(i, i + n).toByteArray(StandardCharsets.UTF_8)
+        if (out.size() + b.size > max) break
+        out.write(b)
+        i += n
+    }
+    return out.toByteArray()
+}
+
 // MARK: - Little-endian helpers
 
 fun ByteArrayOutputStream.writeU16LE(v: Int) {

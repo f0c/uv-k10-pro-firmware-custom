@@ -234,7 +234,7 @@ void K10_PROTO_Tick500ms(void)
  * Stock 0x02D9 / 0x02E0 tune the Si4732 in AM (stock mode 1); 0x02D9 also sets
  * REFCLK_FREQ (the receiver's crystal calibration, stock settings +0x1E), which
  * we keep at external flash 0xE0F10. 0x02DB reads RSSI / SNR. The chip plays
- * on the speaker until any key is pressed. */
+ * until a key is pressed (PTT also transmits); a VFO reception pauses it. */
 #define SI_CAL_ADDR  0x0E0F10u
 #define SI_CAL_MAGIC 0x5349u           /* "SI" */
 
@@ -250,6 +250,9 @@ static uint32_t gSiFreqHz     = 9650000u;
 static int16_t  gSiBfoHz      = 0;
 static uint8_t  gSiRssi       = 0;
 static uint8_t  gSiSnr        = 0;
+static bool     gSiSpeakerMuted = false;
+static bool     gSiPaused;               /* hard-muted while the VFO receives / transmits */
+static bool     gSiTuned;                /* the last tune command was accepted */
 
 uint16_t K10_PROTO_SiRefclk(void)
 {
@@ -259,6 +262,29 @@ uint16_t K10_PROTO_SiRefclk(void)
         gSiRef = (b.magic == SI_CAL_MAGIC && b.ref >= 31130u && b.ref <= 34406u) ? b.ref : 32768u;
     }
     return gSiRef;
+}
+
+/* Si4732 on the speaker (unless the phone alone listens), the VFO demodulator
+ * off: every VFO retune switches that on again */
+static void si_apply_speaker(void)
+{
+    BK4819_SetAF(BK4819_AF_MUTE);
+    if (gSiSpeakerMuted)
+        AUDIO_AudioPathOff();
+    else
+        AUDIO_AudioPathOn();
+    gEnableSpeaker = !gSiSpeakerMuted;
+}
+
+/* After a power-up (which clears the mute): onto the speaker, but a VFO
+ * reception or transmission going on keeps the audio */
+static void si_start_audio(void)
+{
+    gSiPaused = FUNCTION_IsRx() || gCurrentFunction == FUNCTION_TRANSMIT;
+    if (gSiPaused)
+        SI4732_SetProperty(0x4001u, 3u);            /* RX_HARD_MUTE, see SiTick10ms */
+    else
+        si_apply_speaker();
 }
 
 uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk)
@@ -277,7 +303,6 @@ uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk)
 #endif
         if (gSiOn)
             SI4732_PowerDown();
-        BK4819_SetAF(BK4819_AF_MUTE);
         if (!SI4732_PowerUp(1, K10_PROTO_SiRefclk())) {
             gSiOn = false;
             gSiPowerGroup = 0xFFu;
@@ -286,15 +311,16 @@ uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk)
         gSiOn = true;
         gSiPowerGroup = 1u;
         gSiMode = 1u;
-        AUDIO_AudioPathOn();
-        gEnableSpeaker = true;
+        gSiSpeakerMuted = false;
+        si_start_audio();
     } else if (refclk) {
         SI4732_SetProperty(0x0201, K10_PROTO_SiRefclk());
     }
     gSiFreqHz = hz;
     gUpdateStatus  = true;
     gUpdateDisplay = true;
-    return SI4732_Tune(hz / 10u) ? 0 : 1;
+    gSiTuned = SI4732_Tune(hz / 10u);
+    return gSiTuned ? 0 : 1;
 }
 
 static bool si_remote_rsq(uint8_t *rssi, uint8_t *snr)
@@ -323,14 +349,49 @@ void K10_PROTO_SiStop(void)
         return;
     gSiOn = false;
     gSiPowerGroup = 0xFFu;
+    gSiSpeakerMuted = false;
     gSiRssi = 0;
     gSiSnr  = 0;
+    gSiPaused = false;
+    gSiTuned = false;
     SI4732_PowerDown();
-    AUDIO_AudioPathOff();
-    gEnableSpeaker = false;
-    RADIO_SetupRegisters(true);
+    if (gCurrentFunction != FUNCTION_TRANSMIT) {    /* else the end of the transmission does it */
+        AUDIO_AudioPathOff();
+        gEnableSpeaker = false;
+        RADIO_SetupRegisters(true);
+    }
     gUpdateStatus  = true;
     gUpdateDisplay = true;
+}
+
+/* The VFO has the audio while it receives or transmits; the Si4732 comes back
+ * 1 s after it went quiet. */
+void K10_PROTO_SiTick10ms(void)
+{
+    static uint8_t quiet;
+    if (!gSiOn)
+        return;
+    if (FUNCTION_IsRx() || gCurrentFunction == FUNCTION_TRANSMIT) {
+        quiet = 0;
+        if (!gSiPaused) {
+            gSiPaused = true;
+            SI4732_SetProperty(0x4001u, 3u);        /* RX_HARD_MUTE, both channels */
+            gUpdateDisplay = true;
+        }
+        if (gSiSpeakerMuted && gEnableSpeaker && gCurrentFunction != FUNCTION_TRANSMIT) {
+            AUDIO_AudioPathOff();                   /* the phone alone listens */
+            gEnableSpeaker = false;
+        }
+    } else if (gSiPaused) {
+        if (++quiet < 100u)
+            return;
+        gSiPaused = false;
+        SI4732_SetProperty(0x4001u, 0u);
+        si_apply_speaker();
+        gUpdateDisplay = true;
+    } else if (gEnableSpeaker == gSiSpeakerMuted) {
+        si_apply_speaker();                         /* a VFO retune changed it */
+    }
 }
 
 void K10_PROTO_SiDrawScreen(void)
@@ -366,7 +427,8 @@ void K10_PROTO_SiDrawScreen(void)
     }
     UI_PrintStringSmallNormal(buf, 2, 0, 4);
 
-    sprintf(buf, "RSSI:%u  SNR:%u", (unsigned)gSiRssi, (unsigned)gSiSnr);
+    sprintf(buf, "RSSI:%u  SNR:%u%s", (unsigned)gSiRssi, (unsigned)gSiSnr,
+            gSiPaused ? " RX" : gSiSpeakerMuted ? " MUTE" : "");
     UI_PrintStringSmallNormal(buf, 2, 0, 5);
 
     UI_PrintStringSmallNormal("PRESS KEY TO EXIT", 0, LCD_WIDTH, 6);
@@ -381,13 +443,14 @@ static void si_apply_bw(void)
         SI4732_SetProperty(0x0101u, (uint16_t)(0x9010u | gSiBwSsb));
 }
 
+/* FM / AM_AGC_OVERRIDE */
 static void si_apply_agc(void)
 {
     const uint8_t dis = gSiAgcAtten ? 1u : 0u;
     uint8_t att = gSiAgcAtten ? (uint8_t)(gSiAgcAtten - 1u) : 0u;
     if (gSiMode == 0u && att > 26u) att = 26u;
     else if (att > 36u) att = 36u;
-    const uint8_t c[3] = { gSiMode == 0u ? 0x22u : 0x42u, dis, att };
+    const uint8_t c[3] = { gSiMode == 0u ? 0x28u : 0x48u, dis, att };
     SI4732_Io(c, 3u, NULL, 0u, 20u);
 }
 
@@ -404,7 +467,6 @@ static bool si_remote_powerup(uint8_t mode)
     if (gSiOn)
         SI4732_PowerDown();
 
-    BK4819_SetAF(BK4819_AF_MUTE);
     const uint8_t pu[3] = { 0x01u, (mode == 0u) ? 0x10u : (grp == 2u ? 0x31u : 0x11u), 0x05u };
     if (!SI4732_Io(pu, 3u, NULL, 0u, 800u)) {
         gSiOn = false;
@@ -431,8 +493,7 @@ static bool si_remote_powerup(uint8_t mode)
         SI4732_SetProperty(0x3103u, 0x7800u);
     }
     SI4732_SetProperty(0x0201u, K10_PROTO_SiRefclk());
-    AUDIO_AudioPathOn();
-    gEnableSpeaker = true;
+    si_start_audio();
     return true;
 }
 
@@ -463,6 +524,17 @@ static bool si_remote_tune(void)
     return SI4732_Io(c, n, NULL, 0u, 100u);
 }
 
+static void si_apply_bfo(void)
+{
+    if (gSiMode < 2u)
+        return;
+    const uint32_t k = (gSiFreqHz + 500u) / 1000u;
+    int32_t bfo = ((int32_t)gSiFreqHz - (int32_t)(k * 1000u)) + (int32_t)gSiBfoHz;
+    if (bfo > 16000) bfo = 16000;
+    else if (bfo < -16000) bfo = -16000;
+    SI4732_SetProperty(0x0100u, (uint16_t)(int16_t)bfo);
+}
+
 void K10_PROTO_SiRemote(const uint8_t *req, uint16_t reqLen, K10_SiStatus_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -491,6 +563,15 @@ void K10_PROTO_SiRemote(const uint8_t *req, uint16_t reqLen, K10_SiStatus_t *out
             if (mode > 3u || hz < lo || hz > hi) {
                 out->Status = 2u;
             } else {
+                const bool     prevOn    = gSiOn;
+                const uint8_t  prevMode  = gSiMode;
+                const uint32_t prevFreq  = gSiFreqHz;
+                const int16_t  prevBfo   = gSiBfoHz;
+                const uint8_t  prevBw    = (prevMode == 1u) ? gSiBwAm : (prevMode >= 2u ? gSiBwSsb : 0u);
+                const uint8_t  prevAgc   = gSiAgcAtten;
+                const uint8_t  prevVol   = gSiVol;
+                const bool     prevMuted = gSiSpeakerMuted;
+
                 if (reqLen >= 8u)
                     gSiBfoHz = (int16_t)(req[6] | (req[7] << 8));
                 if (reqLen >= 9u && req[8] != 0xFFu) {
@@ -501,19 +582,42 @@ void K10_PROTO_SiRemote(const uint8_t *req, uint16_t reqLen, K10_SiStatus_t *out
                     gSiAgcAtten = (req[9] <= 37u) ? req[9] : 37u;
                 if (reqLen >= 11u && req[10] != 0xFFu)
                     gSiVol = (req[10] <= 63u) ? req[10] : 63u;
+                if (reqLen >= 12u && req[11] != 0xFFu)
+                    gSiSpeakerMuted = (req[11] & 0x01u) != 0u;
 
                 gSiMode   = mode;
                 gSiFreqHz = hz;
 
-                if (!si_remote_powerup(mode)) {
+                const uint8_t targetGrp = (mode >= 2u) ? 2u : mode;
+                const uint8_t newBw     = (mode == 1u) ? gSiBwAm : (mode >= 2u ? gSiBwSsb : 0u);
+                const bool needPowerUp  = !prevOn || gSiPowerGroup != targetGrp;
+                /* SSB tunes in 1 kHz steps, the rest is the BFO: inside the same
+                 * step only that moves, without the pop of a retune */
+                const bool sameStep     = prevFreq == hz ||
+                    (mode >= 2u && (prevFreq + 500u) / 1000u == (hz + 500u) / 1000u);
+                const bool needRetune   = needPowerUp || (prevMode != mode) || !sameStep || !gSiTuned;
+
+                if (needPowerUp && !si_remote_powerup(mode)) {
                     out->Status = 4u;
                 } else {
-                    SI4732_SetProperty(0x4000u, gSiVol);
-                    si_apply_bw();
-                    si_apply_agc();
-                    if (!si_remote_tune()) {
-                        out->Status = 4u;
-                    } else {
+                    if (needPowerUp || prevVol != gSiVol)
+                        SI4732_SetProperty(0x4000u, gSiVol);
+                    if (needPowerUp || prevMode != mode || prevBw != newBw)
+                        si_apply_bw();
+                    if (needPowerUp || prevMode != mode || prevAgc != gSiAgcAtten)
+                        si_apply_agc();
+
+                    if (needRetune) {
+                        gSiTuned = si_remote_tune();
+                        if (!gSiTuned)
+                            out->Status = 4u;
+                    } else if (mode >= 2u && (prevBfo != gSiBfoHz || prevFreq != hz)) {
+                        si_apply_bfo();
+                    }
+
+                    if (out->Status == 0u) {
+                        if (prevMuted != gSiSpeakerMuted && !gSiPaused)
+                            si_apply_speaker();
                         gUpdateStatus  = true;
                         gUpdateDisplay = true;
                     }
@@ -531,6 +635,7 @@ void K10_PROTO_SiRemote(const uint8_t *req, uint16_t reqLen, K10_SiStatus_t *out
     out->BfoHz    = gSiBfoHz;
     out->AgcAtten = gSiAgcAtten;
     out->Volume   = gSiVol;
+    out->Reserved = gSiSpeakerMuted ? 1u : 0u;
     if (gSiOn && si_remote_rsq(&out->Rssi, &out->Snr)) {
         if (out->Rssi != gSiRssi || out->Snr != gSiSnr) {
             gSiRssi = out->Rssi;
