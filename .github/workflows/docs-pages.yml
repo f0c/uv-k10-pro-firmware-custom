@@ -36,10 +36,18 @@ jobs:
       run: |
         v=$(sed -n 's/^#define K10_BLE_VERSION "\(.*\)"$/\1/p' App/version.h)
         test -n "$v"
-        gh release view "v$v" >/dev/null
-        echo "version=$v" >> "$GITHUB_OUTPUT"
+        # A push that raises the version comes before its release exists. Nothing
+        # to do then: release.yml publishes the docs of the tag with its files.
+        if out=$(gh release view "v$v" --json tagName 2>&1); then
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+        elif [ "$out" = "release not found" ]; then
+          echo "::notice::v$v is not released yet, the Release workflow will publish these docs"
+        else
+          echo "::error::$out"; exit 1
+        fi
 
     - name: Download published release binaries
+      if: steps.ver.outputs.version != ''
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
@@ -50,6 +58,7 @@ jobs:
         unzip -q "dl/k10pro-apps.v$v.zip" -d build/Apps-K10
 
     - name: Lay out site with updated docs
+      if: steps.ver.outputs.version != ''
       run: |
         v=${{ steps.ver.outputs.version }}
         python3 tools/release_manifest.py --version "$v" \
@@ -57,8 +66,11 @@ jobs:
         (cd "site/v$v/apps" && zip -q "../k10pro-apps.v$v.zip" *.app)
 
     - uses: actions/configure-pages@v5
+      if: steps.ver.outputs.version != ''
     - uses: actions/upload-pages-artifact@v3
+      if: steps.ver.outputs.version != ''
       with:
         path: site
     - id: deploy
+      if: steps.ver.outputs.version != ''
       uses: actions/deploy-pages@v4
