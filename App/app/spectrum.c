@@ -16,6 +16,7 @@
 #include "app/spectrum.h"
 #include "audio.h"
 #include "misc.h"
+#include "stack_usage.h"
 
 #if defined(ENABLE_UART) || defined(ENABLE_USB)
 #include "app/uart.h"
@@ -97,11 +98,11 @@ SpectrumSettings settings = {.stepsCount = STEPS_64,
 
 uint32_t fMeasure = 0;
 uint32_t currentFreq, tempFreq;
-uint16_t rssiHistory[128];
+APP_LENT uint16_t rssiHistory[128];
 
 // Peak hold: tracks the highest Y per column with timed decay
-static uint8_t  peakHoldY[128];       // Peak Y value per display column (0=top)
-static uint8_t  peakHoldAge[64];      // Shared decay timer (1 per 2 columns)
+APP_LENT static uint8_t  peakHoldY[128];       // Peak Y value per display column (0=top)
+APP_LENT static uint8_t  peakHoldAge[64];      // Shared decay timer (1 per 2 columns)
 #define PEAK_HOLD_DELAY  15           // Sweeps before decay starts
 #define PEAK_HOLD_INIT   0xFF         // "no peak" sentinel (same as SPECTRUM_TOPY_SKIP)
 

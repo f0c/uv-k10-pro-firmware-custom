@@ -15,6 +15,7 @@
 
 #include <string.h>
 #include "app/k10_gps.h"
+#include "app/uart.h"
 #include "apps/app_overlay.h"
 #include "driver/bk4819.h"
 #include "driver/keyboard.h"
@@ -26,6 +27,7 @@
 #include "misc.h"
 #include "settings.h"
 #include "ui/helper.h"
+#include "ui/status.h"
 #include "ui/ui.h"
 #include "py32f071_ll_dma.h"
 
@@ -298,6 +300,9 @@ void K10_GPS_Page(void)
 
     for (;;) {
         drain();
+        UART_ServiceCommands();      /* the phone (BLE) and USB, as in the Apps menu */
+        if (gUpdateStatus)           /* the F that opened the page goes; BT link */
+            UI_DisplayStatus();
         SYSTEM_DelayMs(10);
 
         /* keys act on release */
@@ -357,7 +362,7 @@ void K10_GPS_SetPhonePos(uint32_t lat, char ns, uint32_t lon, char ew)
     if (ew == 'W') gPhoneLon = -gPhoneLon;
     gPhoneValid = true;
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
-    if (!K10_GPS_HasFix())
+    if (!APP_OverlayRunning() && !K10_GPS_HasFix())     /* no stack to spare under an app */
         APP_ScheduleAprsPosUpdate(gPhoneLat, gPhoneLon, false);
 #endif
 }

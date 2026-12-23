@@ -16,6 +16,7 @@
 #ifdef ENABLE_K10
 
 #include <string.h>
+#include "stack_usage.h"
 
 #define NB        11        /* 每码元样本数 = 1200 Hz 一个周期 */
 #define NS        6         /* 2200 Hz 一个周期 */
@@ -45,14 +46,14 @@ typedef struct {
     uint8_t  buf[ARX_MAX];
 } sl_t;
 
-static struct {
+APP_LENT static struct {
     int32_t  dc, x1, x2, y1, y2;
     int32_t  im, qm, is, qs, pm, ps;
     uint8_t  r, ks;
     int16_t  ring[NB][4];
 } d;
-static sl_t     sl[NSL];
-static uint8_t  pend[ARX_MAX];
+APP_LENT static sl_t     sl[NSL];
+APP_LENT static uint8_t  pend[ARX_MAX];
 static volatile uint16_t pend_n;
 static uint32_t now, last_t;
 static uint16_t last_n, last_fcs;

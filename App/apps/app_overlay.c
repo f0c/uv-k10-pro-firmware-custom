@@ -204,6 +204,8 @@ _Static_assert(offsetof(__typeof__(app_state), handoff_buf) ==
 /* A staged VFO or memory makes the Apps menu return to main (app_menu.c). */
 bool gAppVfoExit;
 
+bool APP_OverlayRunning(void) { return app_state.running; }
+
 /* ---- ABI wrappers: the few resident calls that are not a direct signature match ---- */
 
 static void app_backlight_on(void)
@@ -229,6 +231,7 @@ static uint8_t app_get_key(void)
     /* Every app polls keys: log a config cfg_save held back (see below). */
     app_journal_config();
 #ifdef ENABLE_K10
+    UART_K10_AppCommands();
     /* K10 A/B, V/M, BAND mean F+2, F+3, F+1 (as on the main screen): an app
      * sees F pressed and released, then the digit for as long as the key is
      * held (a quick tap still delivers the digit once). */
@@ -428,7 +431,6 @@ static int8_t  app_nav_dir(uint8_t key)
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_INFO
 extern uint8_t _eflash_used;
-extern uint8_t _ebss;
 #endif
 static void    app_led(bool on)        { BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, on); }
 
@@ -1790,7 +1792,7 @@ static const app_api_t app_api = {
     .sys_build_time      = BuildTime,
     .sys_build_commit    = BuildCommit,
     .sys_flash_end       = &_eflash_used,
-    .sys_ram_end         = &_ebss,
+    .sys_ram_end         = &STACK_BOTTOM,
     .sys_battery_voltage = &gBatteryVoltageAverage,
     .sys_battery_type    = &gEeprom.BATTERY_TYPE,
     .sys_battery_percent = BATTERY_VoltsToPercent,
@@ -1993,6 +1995,7 @@ static uint8_t app_launch(uint8_t slot)
     /* The squelch capture (TIM3 + DMA on the ADC) would keep running under
      * the app and break its own ADC reads (af_capture, battery). */
     K10_AUDIO_Pause();
+    STACK_WatermarkInit();      /* the APP_LENT buffers are the app's now */
     K10_CRASH_Pause();          /* apps may work for long without the keys */
 #endif
     app_entry_t entry = (app_entry_t)(((uint32_t)ws + h.entry_off) | 1u);

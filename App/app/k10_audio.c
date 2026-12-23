@@ -11,6 +11,9 @@
  * TIM3 (K10_AUDIO_ReadBattery). */
 
 #include <string.h>
+#include "stack_usage.h"
+#include "apps/app_overlay.h"
+#include "app/k10_aprs.h"
 #include "app/k10_audio.h"
 #include "app/k10_aprs_rx.h"
 #include "app/k10_proto.h"
@@ -65,14 +68,14 @@ static const int16_t kStep[89] = {
 };
 static const int8_t kIndex[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
 
-static uint16_t          au_buf[2 * AU_N];
+APP_LENT static uint16_t au_buf[2 * AU_N];
 static volatile bool     au_on;             /* sampling */
 static bool              sOn;               /* the phone wants audio */
 static volatile uint16_t au_irqs;
 static uint16_t          au_last_irqs;
 static uint8_t           au_stuck;
 
-static uint8_t           sFrame[AU_SLOTS][K10_AUDIO_PAYLOAD];
+APP_LENT static uint8_t  sFrame[AU_SLOTS][K10_AUDIO_PAYLOAD];
 static volatile uint8_t  sHead, sTail;      /* free running, 0..AU_WRAP-1 */
 static inline uint8_t AU_WAITING(void)       /* one read each: the DMA interrupt moves sHead */
 {
@@ -261,8 +264,14 @@ static void capture_stop(void)
 }
 
 /* An overlay app is about to own the ADC (af_capture, battery): stop the
- * squelch capture; K10_AUDIO_Service10ms starts it again after the app. */
-void K10_AUDIO_Pause(void) { capture_stop(); }
+ * squelch capture; K10_AUDIO_Service10ms starts it again after the app. The
+ * app's stack may overwrite the buffers (APP_LENT): nothing in them counts. */
+void K10_AUDIO_Pause(void)
+{
+    capture_stop();
+    sTail = sHead;
+    ARX_Release();
+}
 
 uint8_t K10_AUDIO_Set(bool on)
 {
@@ -284,7 +293,12 @@ uint8_t K10_AUDIO_Set(bool on)
 bool K10_AUDIO_IsOn(void)     { return sOn; }
 
 /* the frame buffers while audio is off (the BLE driver stages the module hook there) */
-uint8_t *K10_AUDIO_Scratch(void) { return sOn ? NULL : sFrame[0]; }
+uint8_t *K10_AUDIO_Scratch(void)
+{
+    if (APP_OverlayRunning())       /* sFrame is the app's stack (APP_LENT), and no audio is sent */
+        return K10_APRS_Scratch();
+    return sOn ? NULL : sFrame[0];
+}
 _Static_assert(sizeof(sFrame) >= 256u, "the hook staging needs 256 B");
 bool K10_AUDIO_Capturing(void) { return au_on; }
 

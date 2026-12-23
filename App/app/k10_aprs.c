@@ -421,6 +421,8 @@ int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
 }
 
 /* ------------------------------------------------------------------ popup */
+uint8_t *K10_APRS_Scratch(void) { return (uint8_t *)&gRec; }
+
 bool K10_APRS_PopupOn(void) { return gPop && gScreenToDisplay == DISPLAY_MAIN; }
 
 void K10_APRS_PopupClose(void)

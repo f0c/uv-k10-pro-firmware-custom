@@ -251,8 +251,16 @@ SECTIONS
     /* _sbss starts at .noncacheable so startup also clears the USB state,
        overlay workspace and alignment gaps before reaching this section. */
     *(.bss)
-    *(.bss*)
+    *(.bss.[!_]*)
+    *(.bss._[!a]*)
     *(COMMON)
+
+    /* Last, next to the stack: APP_LENT buffers (App/stack_usage.h), which a
+       running overlay app overwrites with its stack. */
+    . = ALIGN(4);
+    _app_lent = .;
+    *(.bss._app_lent)
+    *(.bss*)
 
     . = ALIGN(4);
     _ebss = .;         /* define a global symbol at bss end */

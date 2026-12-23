@@ -15,6 +15,7 @@
 #include "driver/bk4819.h"
 #include "driver/k10_inject.h"
 #include "driver/k10_crash.h"
+#include "driver/mb_flash.h"
 #include "driver/py25q16.h"
 #include "driver/system.h"
 #include "app/k10_audio.h"
@@ -55,7 +56,14 @@ static bool     gBleLinked;         /* a phone is on the module (its 0x0323) */
 
 static bool     gOn;
 static uint8_t  gRd;                 /* module-frame parser read index */
+#ifdef ENABLE_K10_BLE_DEBUG
 static uint32_t gTx;
+static uint8_t  sPendDrops;             /* 0x07E8 diagnostics */
+static uint16_t sFramesOut;
+#define COUNT(x) ((x)++)
+#else
+#define COUNT(x) ((void)0)
+#endif
 #ifdef ENABLE_K10_BLE_DEBUG             /* ASCII test lines, throughput test, 0x07E8 */
 static char     gLine[24];
 static uint8_t  gLineLen;
@@ -63,6 +71,9 @@ static bool     gTestArmed;
 static uint16_t gRate, gSeq, gErr, gTick;
 static uint32_t gCredit, gRxCount, gUp;
 #endif
+
+static uint8_t  gTxGap10ms = 255;       /* since the last frame: the module forwards ~16 frames/s */
+static bool     gNameDue;             /* the module has not confirmed its name yet */
 
 static void pins(bool af)
 {
@@ -117,6 +128,8 @@ void K10_BLE_SetEnabled(bool on)
         LL_USART_Enable(USART3);
 
         gRd = (uint8_t)K10_BLE_RxPos();
+        gNameDue = true;                /* even if its 0x0320 gets lost */
+        gTxGap10ms = 0;
 #ifdef ENABLE_K10_BLE_DEBUG
         gLineLen = 0;
         gTestArmed = false;
@@ -139,6 +152,8 @@ bool K10_BLE_IsEnabled(void)
     return gOn;
 }
 
+uint16_t K10_BLE_SeenPos(void) { return gRd; }
+
 uint16_t K10_BLE_RxPos(void)
 {
     return (uint16_t)(sizeof(BLE_DMA_Buffer) - LL_DMA_GetDataLength(DMA1, BLE_DMA)) & 0xFFu;
@@ -153,7 +168,7 @@ void USART3_IRQHandler(void)
     if (LL_USART_IsActiveFlag_TXE(USART3) && LL_USART_IsEnabledIT_TXE(USART3)) {
         if (sTxI < sTxN) {
             LL_USART_TransmitData8(USART3, sTx[sTxI++]);
-            gTx++;
+            COUNT(gTx);
         } else {
             LL_USART_DisableIT_TXE(USART3);
         }
@@ -180,7 +195,7 @@ void K10_BLE_Send(const void *p, uint32_t n)
         if (!t)
             return;
         LL_USART_TransmitData8(USART3, *b++);
-        gTx++;
+        COUNT(gTx);
     }
 }
 
@@ -202,11 +217,8 @@ uint16_t K10_BLE_Crc8408(const uint8_t *p, uint16_t n)
  * MCU bytes that arrive while it is still handling the phone's write (the
  * echo / handshake answers went missing, spontaneous frames got through). */
 static uint8_t  gPend[288];             /* a flash read (142 B) and an APRS frame (138 B) */
-static uint8_t  sPendDrops;           /* 0x07E8 diagnostics */
-static uint16_t sFramesOut;
 static uint16_t gPendLen;
 static uint8_t  gRxQuiet10ms = 255;
-static uint8_t  gTxGap10ms = 255;       /* since the last frame: the module forwards ~16 frames/s */
 static uint8_t  gGapTicks = 7, gQuietTicks = 8;   /* tunable: 'G<n>' / 'Q<n>' test lines. Quiet 80 ms: iPhone
                                                      * (30 ms interval) gets the write response a whole event
                                                      * later; an answer that meets it in the module is lost */
@@ -233,7 +245,7 @@ void K10_BLE_SendFrame(const void *payload, uint16_t n)
         return;
     }
     if (gPendLen + n + 2u > sizeof(gPend)) {
-        sPendDrops++;
+        COUNT(sPendDrops);
         return;                         /* full: drop (the phone retries) */
     }
     gPend[gPendLen++] = (uint8_t)n;
@@ -262,7 +274,7 @@ static void tx_start(uint16_t n);
 
 static void frame_now(const void *payload, uint16_t n)
 {
-    sFramesOut++;
+    COUNT(sFramesOut);
     const uint16_t crc = K10_BLE_Crc8408((const uint8_t *)payload, n);
     if (n + 8u <= sizeof(sTx)) {        /* by the TXE interrupt: no gaps while the audio DMA runs */
         tx_wait();
@@ -284,7 +296,6 @@ static void frame_now(const void *payload, uint16_t n)
  * stock (0x8002c20); 0x0323 = link state (1 connected / 0 not). */
 static uint8_t  gMf[40];
 static uint8_t  gMfLen;
-static bool     gNameDue;
 
 bool K10_BLE_Linked(void) { return gOn && gBleLinked; }   /* module off = not linked */
 
@@ -308,8 +319,11 @@ static void module_byte(uint8_t b)
     if (gMf[n + 6] != 0xDC || gMf[n + 7] != 0xBA) return;
     if (K10_BLE_Crc8408(gMf + 4, n) != (uint16_t)(gMf[n + 4] | (gMf[n + 5] << 8))) return;
     const uint16_t id = (uint16_t)(gMf[4] | (gMf[5] << 8));
-    if (id == 0x0320) {
+    if (id == 0x0322)                   /* it has taken the name */
+        gNameDue = false;
+    else if (id == 0x0320) {
         gNameDue = true;
+        gTxGap10ms = 255;               /* answer at once */
         sHooked = false;                /* the module started on its own: plain stock again */
     }
     else if (id == 0x0323 && n >= 5) {
@@ -356,12 +370,19 @@ static void test_line(void)
 #define LOST_10MS 500u
 #define OFF_10MS  50u
 
-void K10_BLE_Service10ms(void)
+uint8_t gK10BleOffs;
+
+static uint8_t later(uint8_t t, uint8_t n) { return (uint8_t)(t > 255u - n ? 255u : t + n); }
+
+/* n = 10 ms ticks since the last call: 1 from the main loop, up to 3 s from an
+ * overlay app, which comes here only as often as it reads the keys. */
+static void service(uint8_t n)
 {
     static uint16_t lost;               /* 0 = nobody was linked since power-on */
     static uint8_t  off;
-    if (off)
-        off--;
+    off = off > n ? (uint8_t)(off - n) : 0;
+    gRxQuiet10ms = later(gRxQuiet10ms, n);
+    gTxGap10ms = later(gTxGap10ms, n);
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     K10_BLE_SetEnabled(gSetting_k10_ble && !gWakeUp && !off);
 #else
@@ -369,9 +390,10 @@ void K10_BLE_Service10ms(void)
 #endif
     if (gBleLinked) {
         lost = 1;
-    } else if (lost && ++lost > LOST_10MS) {
+    } else if (lost && (lost = (uint16_t)(lost + n)) > LOST_10MS) {
         lost = 0;
         off = OFF_10MS;
+        gK10BleOffs++;
     }
     if (!gOn)
         return;
@@ -381,7 +403,9 @@ void K10_BLE_Service10ms(void)
     const uint8_t wr = (uint8_t)K10_BLE_RxPos();
     while (gRd != wr) {
         const char c = (char)BLE_DMA_Buffer[gRd++];
-        gRxQuiet10ms = 0;
+        /* after a long gap they have most likely been here for a while: the
+         * answer goes at once, the next call may be too late for the phone */
+        gRxQuiet10ms = n > 40u ? 40u : 1u;
         module_byte((uint8_t)c);
 #ifdef ENABLE_K10_BLE_DEBUG
         gRxCount++;
@@ -407,16 +431,14 @@ void K10_BLE_Service10ms(void)
 #endif
     }
 
-    if (gRxQuiet10ms < 255)
-        gRxQuiet10ms++;
-    if (gTxGap10ms < 255)
-        gTxGap10ms++;
     if (gPendLen && gRxQuiet10ms >= gQuietTicks && sTxI >= sTxN &&
         gTxGap10ms >= (K10_AUDIO_IsOn() ? AUDIO_GAP_10MS + 1u : TX_GAP_10MS))
         pend_flush();
 
-    if (gNameDue) {                     /* stock answers 0x0320 with the advertised name */
-        gNameDue = false;
+    /* The advertised name, as stock answers 0x0320: again every 500 ms until the
+     * module confirms it. Sent once, it was lost when an app was slow to answer,
+     * and the radio showed up as "K8_001". */
+    if (gNameDue && !gBleLinked && !gPendLen && gTxGap10ms >= 50u) {
         uint8_t m[24] = { 0x21, 0x03, 20, 0 };
         stock_ble_name(m + 4);
         K10_BLE_SendFrame(m, sizeof(m));
@@ -469,6 +491,20 @@ void K10_BLE_Service10ms(void)
 #endif
 }
 
+static uint32_t sModalTick;
+
+/* Foreground loops (Apps menu, overlay apps, spectrum) call this as often as
+ * they like. Without it the module had no power after a power-on that resumed
+ * one of them, and could not be found until the main screen was back. */
+void K10_BLE_ModalTick(void)
+{
+    const uint32_t now = SCHEDULER_GetTick10ms(), n = now - sModalTick;
+    sModalTick = now;
+    service((uint8_t)(n > 255u ? 255u : n));
+}
+
+void K10_BLE_Service10ms(void) { service(1); }
+
 #ifdef ENABLE_K10_BLE_DEBUG
 /* 0x07E8: link state for debugging lost answers, 32 B */
 void K10_BLE_Diag(uint8_t o[32])
@@ -505,11 +541,7 @@ bool K10_BLE_SendAudio(const uint8_t *payload, uint16_t n)
     if (!gOn || !gBleLinked || gPendLen || sTxI < sTxN || gTxGap10ms < AUDIO_GAP_10MS + sAfterReply ||
         gRxQuiet10ms < AUDIO_QUIET_10MS || n + 8u > sizeof(sTx))
         return false;
-    const uint16_t crc = K10_BLE_Crc8408(payload, n);
-    sTx[0] = 0xAB; sTx[1] = 0xCD; sTx[2] = (uint8_t)n; sTx[3] = (uint8_t)(n >> 8);
-    memcpy(sTx + 4, payload, n);
-    sTx[4 + n] = (uint8_t)crc; sTx[5 + n] = (uint8_t)(crc >> 8); sTx[6 + n] = 0xDC; sTx[7 + n] = 0xBA;
-    tx_start((uint16_t)(n + 8u));
+    frame_now(payload, n);
     gTxGap10ms = 0;
     sAfterReply = 0;
     return true;
@@ -539,17 +571,6 @@ static uint32_t sRunAddr;
 
 bool K10_BLE_Hooked(void) { return gOn && sHooked; }
 void K10_BLE_ClearScratch(void) { sBlobMax = 0; }
-
-static uint32_t crc32(const uint8_t *p, uint16_t n)
-{
-    uint32_t c = 0xFFFFFFFFu;
-    while (n--) {
-        c ^= *p++;
-        for (uint8_t i = 0; i < 8; i++)
-            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
-    }
-    return ~c;
-}
 
 static void inj_tx(const uint8_t *p, uint16_t n) { K10_BLE_Send(p, n); }
 static int inj_rx(void)
@@ -608,7 +629,7 @@ uint8_t K10_BLE_InjectCmd(const uint8_t *d, uint16_t n, uint8_t *out, bool *run)
             if (len < 4 || len > sBlobMax || len > MI_ADDR_HI - MI_ADDR_LO ||
                 addr < MI_ADDR_LO || addr > MI_ADDR_HI - len)
                 st = 1;
-            else if (crc32(sBlob, len) != crc)
+            else if (MB_Crc32Bytes(sBlob, len) != crc)
                 st = 2;
             else if (!gOn)
                 st = 3;
@@ -663,5 +684,6 @@ void K10_BLE_InjectRun(void)
     gNameDue = true;                    /* the stock firmware asked for its name */
     gRxQuiet10ms = 0;
     gTxGap10ms = 0;
+    sModalTick = SCHEDULER_GetTick10ms();   /* these seconds do not count as "the phone stays away" */
     gUpdateStatus = true;
 }

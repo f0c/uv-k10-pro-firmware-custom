@@ -58,6 +58,7 @@
 
 #include "functions.h"
 #include "misc.h"
+#include "scheduler.h"
 #include "settings.h"
 #include "version.h"
 
@@ -214,12 +215,12 @@ typedef union
 
 #if defined(ENABLE_UART)
     static uint32_t UART_Timestamp;
-    static UART_Command_t UART_Command;
+    APP_LENT static UART_Command_t UART_Command;
     static uint16_t gUART_WriteIndex;
 #endif
 #if defined(ENABLE_USB)
     static uint32_t VCP_Timestamp;
-    static UART_Command_t VCP_Command;
+    APP_LENT static UART_Command_t VCP_Command;
     uint16_t VCP_ReadIndex;   /* also read by overlay apps (app_overlay.c) */
 #endif
 #if defined(ENABLE_K10)
@@ -863,7 +864,7 @@ bool UART_IsCommandAvailable(uint32_t Port)
     {
         if (!K10_BLE_IsEnabled())
             return false;
-        DmaLength = K10_BLE_RxPos();
+        DmaLength = K10_BLE_SeenPos();
         ReadBuf = BLE_DMA_Buffer;
         ReadBufSize = sizeof(BLE_DMA_Buffer);
         pReadPointer = &BLE_ReadIndex;
@@ -1010,34 +1011,7 @@ bool UART_IsCommandAvailable(uint32_t Port)
 #endif
 }
 
-#if defined(ENABLE_FEAT_F4HWN_MULTIBOOT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_K10)
-/* Timestamp latched by the device-info handshake (0x0514) for this port. Slot
- * writes/erases require it to match, like the EEPROM write command (CMD_051D). */
-static uint32_t mb_port_timestamp(uint32_t Port)
-{
-#if defined(ENABLE_UART)
-    if (Port == UART_PORT_UART)
-        return UART_Timestamp;
-#endif
-#if defined(ENABLE_USB)
-    if (Port == UART_PORT_VCP)
-        return VCP_Timestamp;
-#endif
 #if defined(ENABLE_K10)
-    if (Port == UART_PORT_BLE)
-        return BLE_Timestamp;
-#endif
-    (void)Port;
-    return 0;
-}
-#endif
-
-#if defined(ENABLE_K10)
-/* ---------------------------------------------------------------------------
- * Stock UV-K10 Pro command set (8.02.16, dispatcher 0x8003468), so the stock
- * phone app / PC tool features work on this firmware too. Payload offsets are
- * from the frame payload start (ID u16, len u16, data...).
- */
 static uint32_t *k10_ts(uint32_t Port)
 {
 #if defined(ENABLE_UART)
@@ -1049,9 +1023,48 @@ static uint32_t *k10_ts(uint32_t Port)
     (void)Port;
     return &BLE_Timestamp;
 }
+#endif
 
+#if defined(ENABLE_FEAT_F4HWN_MULTIBOOT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_K10)
+/* Timestamp latched by the device-info handshake (0x0514) for this port. Slot
+ * writes/erases require it to match, like the EEPROM write command (CMD_051D). */
+static uint32_t mb_port_timestamp(uint32_t Port)
+{
+#if defined(ENABLE_K10)
+    return *k10_ts(Port);
+#else
+#if defined(ENABLE_UART)
+    if (Port == UART_PORT_UART)
+        return UART_Timestamp;
+#endif
+#if defined(ENABLE_USB)
+    if (Port == UART_PORT_VCP)
+        return VCP_Timestamp;
+#endif
+    (void)Port;
+    return 0;
+#endif
+}
+#endif
+
+#if defined(ENABLE_K10)
+/* ---------------------------------------------------------------------------
+ * Stock UV-K10 Pro command set (8.02.16, dispatcher 0x8003468), so the stock
+ * phone app / PC tool features work on this firmware too. Payload offsets are
+ * from the frame payload start (ID u16, len u16, data...).
+ */
 static inline uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static inline uint32_t rd32(const uint8_t *p) { return p[0] | (p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+/* 0 no overlay app, 1 one that has the transmitter on, 2 one that does not. Loading
+ * the module hook stops the app for 3 s: never with a carrier on the air. */
+static uint8_t k10_app_state(void)
+{
+    if (!APP_OverlayRunning())
+        return 0;
+    const uint16_t r = BK4819_ReadRegister(BK4819_REG_30);
+    return (r & 0x0002u) && (r & 0x00F0u) ? 1u : 2u;    /* TX DSP and synthesizer; a local beep has only the first */
+}
 
 static void k10_reply(uint32_t Port, uint16_t id, uint8_t *r, uint16_t len)
 {
@@ -1132,8 +1145,9 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
     {
         extern int16_t gK10VfoRssi[2];
         const uint16_t rssi = BK4819_ReadRegister(BK4819_REG_67) & 0x01FF;
-        const uint16_t a = (uint16_t)gK10VfoRssi[0];
-        const uint16_t b = (uint16_t)gK10VfoRssi[1];
+        const bool app = APP_OverlayRunning();      /* they are from before the app: -201 = "none, an app runs" */
+        const uint16_t a = (uint16_t)(app ? -201 : gK10VfoRssi[0]);
+        const uint16_t b = (uint16_t)(app ? -201 : gK10VfoRssi[1]);
         r[4] = (uint8_t)rssi; r[5] = (uint8_t)(rssi >> 8);
         r[6] = BK4819_ReadRegister(BK4819_REG_65) & 0x7F;
         r[7] = (uint8_t)BK4819_ReadRegister(BK4819_REG_63);
@@ -1790,15 +1804,17 @@ void UART_HandleCommand(uint32_t Port)
                 uint8_t  Audio[8];      /* on, capturing, seq, waiting, dropped u16, sent u16 */
                 uint8_t  Hooked;        /* the module runs the 15 ms hook */
                 uint8_t  Duplex;        /* 1: a command does not hold the audio up */
-                uint8_t  Pad;
-            } Reply = { { 0x07E1, 12 }, 0, { 0 }, 0, 1, 0 };
+                uint8_t  App;           /* an overlay app runs, no audio until it ends: 1 it transmits, no
+                                         * hook now either; 2 the hook is taken, the app stops for 3 s */
+            } Reply = { { 0x07E1, 12 }, 0, { 0 }, 0, 1, k10_app_state() };
             if (op == 0xFE) {   /* why it restarted last (K10_Crash_t), and the free stack at worst */
                 struct __attribute__((packed)) {
                     Header_t    Header;
                     K10_Crash_t Crash;
                     uint16_t    StackFree;
-                    uint16_t    Pad;
-                } R = { { 0x07E1, 28 }, *K10_CRASH_Last(), (uint16_t)STACK_FreeMinimum(), 0 };
+                    uint16_t    Up;         /* since power-on, units of 2.56 s | module power cycles << 13 */
+                } R = { { 0x07E1, 28 }, *K10_CRASH_Last(), (uint16_t)STACK_FreeMinimum(),
+                        (uint16_t)(((SCHEDULER_GetTick10ms() >> 8) & 0x1FFFu) | (uint32_t)gK10BleOffs << 13) };
                 SendReply(Port, &R, sizeof(R));
                 break;
             }
@@ -2047,6 +2063,32 @@ void UART_HandleCommand(uint32_t Port)
     #endif
 }
 
+#if defined(ENABLE_K10)
+/* While an overlay app runs its code sits in the flash sector cache, and the
+ * receiver is the app's: only commands that neither write flash nor retune are
+ * answered. The others are dropped, not kept for later (the phone's request
+ * has timed out by then). The phone reconnects after five silent commands. */
+void UART_K10_AppCommands(void)
+{
+    K10_BLE_ModalTick();
+    if (!UART_IsCommandAvailable(UART_PORT_BLE))
+        return;
+    switch (BLE_Command.Header.ID) {
+    case 0x02BC:    /* handshake */
+    case 0x02C3:    /* read flash */
+    case 0x02CF:    /* RSSI */
+    case 0x02D1:    /* battery */
+    case 0x07E0:    /* receive audio: starts when the app has ended */
+        UART_HandleCommand(UART_PORT_BLE);
+        break;
+    case 0x07E4:    /* module hook, right after the phone connects: later it would cut the link */
+        if (k10_app_state() == 2u)
+            UART_HandleCommand(UART_PORT_BLE);
+        break;
+    }
+}
+#endif
+
 void UART_ServiceCommands(void)
 {
 #ifdef ENABLE_USB
@@ -2059,6 +2101,7 @@ void UART_ServiceCommands(void)
         UART_HandleCommand(UART_PORT_UART);
 #endif
 #if defined(ENABLE_K10)
+    K10_BLE_ModalTick();
     if (UART_IsCommandAvailable(UART_PORT_BLE))
         UART_HandleCommand(UART_PORT_BLE);
 #endif

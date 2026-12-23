@@ -11,16 +11,16 @@ uv-k1-k5v3-firmware-custom（v7.0）移植而来，保持上游的做法：电�
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Version 1.3.3.** Tested on a UV-K10 Pro before release: Doppler SSTV
-> reception, SW remote control and recording, normal recording, and APRS
-> decoding. Update overlay apps together with the firmware (`APP_ABI_K10`).
+> **Version 1.3.4.** Tested on a UV-K10 Pro before release: Bluetooth inside
+> overlay apps (connecting, resuming after power-off, boost). Apps of 1.3.3 keep
+> working; update older ones together with the firmware (`APP_ABI_K10`).
 > Back up the external flash (calibration at 0x020000) before flashing, and
 > keep the stock firmware at hand. Use it at your own risk.
 >
-> **1.3.3 版。** 发布前已在 UV-K10 Pro 上实测：多普勒 SSTV 接收、SW 遥控与录音、普通录音以及 APRS 解码。
-> 请将小程序与固件一并更新（接口号 `APP_ABI_K10`）。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
+> **1.3.4 版。** 发布前已在 UV-K10 Pro 上实测小程序内的蓝牙连接、断电恢复与加速。
+> 1.3.3 的小程序可直接使用，更早的请与固件一并更新（接口号 `APP_ABI_K10`）。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
 
-## User Manual / 使用说明 (v1.3.3)
+## User Manual / 使用说明 (v1.3.4)
 
 Interactive multilingual user manual (简体中文 / English / 繁體中文 / 日本語)
 with UV-K10 Pro LCD screen illustrations, complete keybindings, flashing &

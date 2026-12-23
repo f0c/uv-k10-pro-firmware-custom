@@ -185,6 +185,7 @@ uint8_t APP_LaunchOverlay(uint8_t slot);
  * staged and return its slot, for the boot to launch it again; else 0xFF.
  * Until it has run, launches are not logged. */
 uint8_t APP_ResumeOverlay(void);
+bool    APP_OverlayRunning(void);
 
 /* Set when an app staged a VFO or memory selection: the Apps menu then hands
  * back to the main screen and clears it. */

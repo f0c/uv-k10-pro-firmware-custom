@@ -25,6 +25,7 @@ bool     K10_APRS_LastRow(uint8_t k, char *call, char *dist);    /* k 0 = newest
  * its place at once; reception and the phone's audio go on under it */
 bool     K10_APRS_PopupDraw(void);            /* false: no popup, draw the main screen */
 bool     K10_APRS_PopupOn(void);
+uint8_t *K10_APRS_Scratch(void);            /* the 256 B record buffer: between two calls it holds nothing */
 void     K10_APRS_PopupClose(void);
 
 /* side-key action "APRS": the next APRS TX launch sends one frame and returns */

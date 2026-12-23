@@ -16,7 +16,11 @@ void     K10_BLE_SendFrame(const void *payload, uint16_t n);   /* AB CD .. crc D
 bool     K10_BLE_Linked(void);
 uint16_t K10_BLE_Crc8408(const uint8_t *p, uint16_t n);   /* stock frame CRC */
 uint16_t K10_BLE_RxPos(void);            /* DMA write index into BLE_DMA_Buffer */
+uint16_t K10_BLE_SeenPos(void);          /* up to here the module events are taken out: the command parser wipes what
+                                          * it reads, and an 0x0323 lost to it made the module lose power 5 s later */
 void     K10_BLE_Service10ms(void);
+extern uint8_t gK10BleOffs;             /* times the module lost power because the phone stayed away */
+void     K10_BLE_ModalTick(void);        /* the same, from loops that keep the main loop from running */
 #ifdef ENABLE_K10_BLE_DEBUG
 void     K10_BLE_Diag(uint8_t o[32]);   /* 0x07E8 link diagnostics */
 #endif
