@@ -121,6 +121,7 @@
             "inherits": "default",
             "cacheVariables": {
                 "ENABLE_K10": true,
+                "ENABLE_SQUELCH_MORE_SENSITIVE": false,
                 "ENABLE_FEAT_F4HWN_MENU_CAT": true,
                 "ENABLE_K10_TX": true,
                 "ENABLE_SPECTRUM": true,

@@ -101,6 +101,9 @@ void K10_BLE_SetEnabled(bool on)
         pins(true);
 
         LL_DMA_DisableChannel(DMA1, BLE_DMA);
+        /* The ring starts at 0 again: an app that reads it on its own goes on
+         * from its old place, over what must not be old commands. */
+        memset(BLE_DMA_Buffer, 0, sizeof(BLE_DMA_Buffer));
         LL_DMA_InitTypeDef d;
         LL_DMA_StructInit(&d);
         d.Direction = LL_DMA_DIRECTION_PERIPH_TO_MEMORY;

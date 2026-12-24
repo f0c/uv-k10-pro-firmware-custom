@@ -1857,6 +1857,7 @@ void UART_HandleCommand(uint32_t Port)
         case 0x07D2: // K10 Reload F4HWN Settings & Channels from Flash without reboot
         {
             PY25Q16_InvalidateCache();
+            gSquelchLevelOriginal = 10;     /* the level is the stored one again */
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
             SETTINGS_InitEEPROM(false);
 #else

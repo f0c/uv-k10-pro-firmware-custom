@@ -23,6 +23,7 @@
 #ifdef ENABLE_K10
 #include "app/k10_clock.h"
 #include "app/k10_aprs.h"
+#include "driver/k10_ble.h"
 #include "driver/keyboard.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
@@ -282,6 +283,9 @@ void Main(void)
         {   // 2.55 second boot-up screen
             while (boot_counter_10ms > 0)
             {
+#ifdef ENABLE_K10
+                K10_BLE_ModalTick();    /* the module starts and gets its name meanwhile */
+#endif
                 if (KEYBOARD_Poll() != KEY_INVALID)
                 {   // halt boot beeps
                     boot_counter_10ms = 0;
@@ -342,6 +346,14 @@ void Main(void)
         RADIO_ConfigureNOAA();
 #endif
     }
+
+#ifdef ENABLE_K10
+    /* Bluetooth on before a resumed screen or app, as when it is opened from the
+     * main screen: an app that reads the USART3 DMA ring on its own (DTrac Radio)
+     * looks for it once, at its start, and stayed deaf without it (issue 1). */
+    if (!gReducedService)
+        K10_BLE_ModalTick();
+#endif
 
     #ifdef ENABLE_FEAT_F4HWN_RESUME_STATE
         if (gEeprom.CURRENT_STATE == 2 || gEeprom.CURRENT_STATE == 5)

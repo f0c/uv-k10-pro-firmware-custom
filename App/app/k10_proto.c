@@ -160,8 +160,11 @@ uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
     }
 
     /* bits 7..4: squelch level + 1 until the next reload (0x07D2), RAM only. A
-     * satellite fades in and out: with the squelch closed there is no audio */
+     * satellite fades in and out: with the squelch closed there is no audio.
+     * The user's own level is what a settings save meanwhile must write. */
     if (flags >> 4 && gEeprom.SQUELCH_LEVEL != (flags >> 4) - 1u) {
+        if (gSquelchLevelOriginal == 10)
+            gSquelchLevelOriginal = gEeprom.SQUELCH_LEVEL;
         gEeprom.SQUELCH_LEVEL = (uint8_t)((flags >> 4) - 1u);
         gEeprom.RX_VFO = vfo;
         mode_changed = true;

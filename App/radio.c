@@ -604,7 +604,7 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
         uint16_t noise_open   = pInfo->SquelchOpenNoiseThresh;
         uint16_t noise_close  = pInfo->SquelchCloseNoiseThresh;
 
-#if ENABLE_SQUELCH_MORE_SENSITIVE
+#if ENABLE_SQUELCH_MORE_SENSITIVE && !defined(ENABLE_K10)
         uint16_t rssi_open    = pInfo->SquelchOpenRSSIThresh;
         uint16_t rssi_close   = pInfo->SquelchCloseRSSIThresh;
         uint16_t glitch_open  = pInfo->SquelchOpenGlitchThresh;

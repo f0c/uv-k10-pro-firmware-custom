@@ -11,16 +11,18 @@ uv-k1-k5v3-firmware-custom（v7.0）移植而来，保持上游的做法：电�
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Version 1.3.4.** Tested on a UV-K10 Pro before release: Bluetooth inside
-> overlay apps (connecting, resuming after power-off, boost). Apps of 1.3.3 keep
+> **Version 1.3.5.** Fixes squelch stuck open on some K10 units (restores stock
+> K10 squelch calibration), brings BLE up before boot-resumed overlay apps
+> (fixes direct-DMA apps such as DTrac Radio after power-off), and fixes
+> live-tune squelch restore and clock digit buffer. Apps of 1.3.3/1.3.4 keep
 > working; update older ones together with the firmware (`APP_ABI_K10`).
 > Back up the external flash (calibration at 0x020000) before flashing, and
 > keep the stock firmware at hand. Use it at your own risk.
 >
-> **1.3.4 版。** 发布前已在 UV-K10 Pro 上实测小程序内的蓝牙连接、断电恢复与加速。
-> 1.3.3 的小程序可直接使用，更早的请与固件一并更新（接口号 `APP_ABI_K10`）。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
+> **1.3.5 版。** 修复部分 K10 机器静噪常开（恢复原厂 K10 静噪校准阈值）、开机恢复小程序前先初始化蓝牙（修复 DTrac Radio 等直接读写蓝牙串口 DMA 的小程序在断电恢复后收不到数据的问题），并修复蓝牙实时调频静噪恢复与时钟输入缓冲区。
+> 1.3.3/1.3.4 的小程序可直接使用，更早的请与固件一并更新（接口号 `APP_ABI_K10`）。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
 
-## User Manual / 使用说明 (v1.3.4)
+## User Manual / 使用说明 (v1.3.5)
 
 Interactive multilingual user manual (简体中文 / English / 繁體中文 / 日本語)
 with UV-K10 Pro LCD screen illustrations, complete keybindings, flashing &

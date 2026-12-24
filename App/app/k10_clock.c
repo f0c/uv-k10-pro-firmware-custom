@@ -174,7 +174,7 @@ void K10_Clock_ShortText(char *s, uint32_t utc)
 
 /* ----------------------------------------------- set-time screen (menu) */
 static bool    gEdit;
-static char    gDig[12];               /* YYYYMMDDhhmm */
+static char    gDig[13];               /* YYYYMMDDhhmm and the NUL of sprintf */
 static uint8_t gPos;
 
 bool K10_Clock_EditActive(void) { return gEdit; }
