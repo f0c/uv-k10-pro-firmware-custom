@@ -48,15 +48,12 @@ static const uint16_t FSK_RogerTable[7] = {0xF1A2, 0x7446, 0x61A4, 0x6544, 0x4E8
 
 static uint16_t gBK4819_GpioOutState;
 
-#define SHORT_DELAY()                                                          \
-  __asm volatile("nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n"                               \
-                 "nop\n nop\n nop\n nop\n nop\n")
+/* 40 cycles of nops and the call. One copy: inlined, each of the ten uses took
+ * 80 bytes of flash. */
+__attribute__((noinline)) static void SHORT_DELAY(void)
+{
+    __asm volatile(".rept 40\n nop\n .endr");
+}
 
 bool gRxIdleMode;
 

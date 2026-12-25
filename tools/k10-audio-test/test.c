@@ -5,9 +5,12 @@
  *    the log, the phone forward and the main-screen rows;
  *  - the position parsers on the APRS spec's examples; the log ring wrapping. */
 #include "host.h"
-#include "../../App/app/k10_aprs_rx.c"
-#include "../../App/app/k10_audio.c"
-#include "../../App/app/k10_aprs.c"
+#include "app/k10_aprs_rx.h"
+#include "app/k10_audio.h"
+#include "app/k10_aprs.h"
+#include "k10_aprs_rx.c"
+#include "k10_audio.c"
+#include "k10_aprs.c"
 
 /* ---- stubs ---- */
 int gCurrentFunction = FUNCTION_INCOMING, gScreenToDisplay = DISPLAY_MAIN;
@@ -19,6 +22,15 @@ int LL_ADC_REG_GetDMATransfer(void *a) { return LL_ADC_REG_DMA_TRANSFER_NONE; }
 void BOARD_ADC_Init(void) {}
 bool K10_BLE_Linked(void) { return true; }
 KEY_Code_t KEYBOARD_Poll(void) { return KEY_INVALID; }
+int16_t gK10VfoRssi[2]; struct eeprom gEeprom;
+bool FUNCTION_IsRx(void) { return true; } bool K10_PROTO_SiActive(void) { return false; } bool K10_PROTO_SiRsq(uint8_t *r, uint8_t *s) { return false; }
+void K10_PROTO_Wake(void) {} bool K10_PROTO_CalTxActive(void) { return false; } void K10_BLE_ClearScratch(void) {} static bool in_app, pa_on; bool APP_OverlayRunning(void) { return in_app; }
+bool BK4819_IsGpioOutSet(int g) { return pa_on; } int16_t BK4819_GetRSSI_dBm(void) { return -101; }
+VFO_Info_t *gRxVfo, *gTxVfo; uint8_t gBatteryDisplayLevel, gInputBoxIndex; bool gPttIsPressed, gWasFKeyPressed; int8_t gScanStateDir;
+uint32_t SCHEDULER_GetTick10ms(void) { return 0; } uint16_t BK4819_ReadRegister(int r) { return 0; } uint8_t SETTINGS_FetchAprsOptions(void) { return 0; }
+bool APP_AprsStation(char *c, uint8_t *r) { return false; } uint8_t APP_RunNamedService(const char *n) { return 1; } int TX_freq_check(uint32_t f) { return 0; }
+bool GPIO_IsPttPressed(void) { return false; } bool SerialConfigInProgress(void) { return false; } void BACKLIGHT_TurnOn(void) {}
+bool K10_Clock_EditActive(void) { return false; } void K10_Clock_ShortText(char *s, uint32_t utc) { strcpy(s, "12-06 13:46"); } uint32_t K10_Clock_Local(void) { return 1765028800u; }
 static uint8_t flash[0x200000];
 void PY25Q16_ReadBuffer(uint32_t a, void *p, uint32_t n) { memcpy(p, flash + a, n); }
 void PY25Q16_WriteBuffer(uint32_t a, const void *p, uint32_t n, bool app)
@@ -27,11 +39,13 @@ void PY25Q16_WriteBuffer(uint32_t a, const void *p, uint32_t n, bool app)
     for (uint32_t i = 0; i < n; i++) { if ((flash[a + i] & s[i]) != s[i]) { fprintf(stderr, "write needs an erase at %x\n", a + i); exit(9); } flash[a + i] = s[i]; }
 }
 static int erases;
+void PY25Q16_WriteBufferPhysical(uint32_t a, const void *p, uint32_t n) { PY25Q16_WriteBuffer(a, p, n, true); }
 void PY25Q16_SectorErase(uint32_t a) { memset(flash + (a & ~0xFFFu), 0xFF, 4096); erases++; }
+void PY25Q16_SectorErasePhysical(uint32_t a) { PY25Q16_SectorErase(a); }
 void ST7565_BlitFullScreen(void) {} void SYSTEM_DelayMs(uint32_t ms) {} 
 /* the screen as text lines, to check what the popups show */
 static char scr[8][64];
-void UI_PrintStringSmallNormal(const char *s, uint8_t a, uint8_t b, uint8_t l) { if (l < 8) snprintf(scr[l], 64, "%s", s); }
+void UI_PrintStringSmallNormal(const char *s, uint8_t a, uint8_t b, uint8_t l) { if (l < 8 && a) strncat(scr[l], s, 63 - strlen(scr[l])); else if (l < 8) snprintf(scr[l], 64, "%s", s); }
 void UI_PrintStringSmallBold(const char *s, uint8_t a, uint8_t b, uint8_t l) { if (l < 8 && a == 0) snprintf(scr[l], 64, "%s", s); else if (l < 8) strncat(scr[l], s, 63 - strlen(scr[l])); }
 void UI_PrintString(const char *s, uint8_t a, uint8_t b, uint8_t l, uint8_t w) { if (l < 8) snprintf(scr[l], 64, "%s", s); }
 void GUI_DisplaySmallest(const char *s, uint8_t x, uint8_t y, bool sb, bool fill) {}
@@ -41,6 +55,7 @@ uint32_t K10_Clock_ToLocal(uint32_t utc) { return utc + 8 * 3600; }
 void K10_Clock_Split(uint32_t t, k10_tm_t *tm) { tm->year = 2025; tm->month = 12; tm->day = 6; tm->hour = (uint8_t)(t / 3600 % 24); tm->min = (uint8_t)(t / 60 % 60); tm->sec = (uint8_t)(t % 60); }
 static void show(const char *title) { printf("     -- %s --\n", title); for (int i = 0; i < 7; i++) if (scr[i][0]) printf("     | %s\n", scr[i]); memset(scr, 0, sizeof scr); }
 uint32_t K10_Clock_Utc(void) { return 1765000000u; } bool K10_Clock_Valid(void) { return true; }
+bool K10_GPS_BestPos(int32_t *la, int32_t *lo) { *la = 31100000; *lo = 121500000; return true; }
 bool K10_GPS_Pos(int32_t *la, int32_t *lo) { *la = 31100000; *lo = 121500000; return true; }   /* 31.1 N 121.5 E */
 bool K10_GPS_PhonePos(int32_t *la, int32_t *lo) { return false; }
 static uint8_t fwd[300]; static int fwdn, nfwd;
@@ -157,12 +172,42 @@ int main(void)
         printf("     wrote %d frames to /tmp/k10_adpcm_frames.bin (+ reference samples)\n", nframes);
     }
 
+    printf("an app runs (Sat): audio to the phone goes on\n");
+    {
+        in_app = true; gRxVfo = NULL;
+        K10_AUDIO_Pause(); K10_AUDIO_Set(true); K10_AUDIO_Service10ms();
+        ck(!K10_AUDIO_Capturing(), "another app: no audio, its ADC and stack are left alone");
+        K10_AUDIO_App(true); K10_AUDIO_Service10ms();
+        ck(K10_AUDIO_Capturing(), "after k10_tune the capture starts");
+        nout = nframes = 0; last_seq = -1; seqerr = hdrerr = 0; gF = 1900; gA = 1000;
+        /* its loop as on the radio: get_key about every `p` ms, once a second a pause for the drawing; the link takes a
+         * frame when the last is 3 ticks old (K10_BLE_SendAudio) */
+        for (int p = 6; p <= 13; p++) {
+            const uint16_t before = sDropped; double t_ms = 0, next = 0, last = -100; int sent = 0; long blk = 0;
+            for (; t_ms < 20000; t_ms += 64000 / 13201.3) {
+                for (int i = 0; i < 64; i++, fed++) au_buf[(blk & 1) * 64 + i] = (uint16_t)lround(sine(fed));
+                block((uint8_t)((blk++ & 1) * 64));
+                if (t_ms >= next) {
+                    next = t_ms + p + ((int)(t_ms / 1000) != (int)((t_ms - p) / 1000) ? 50 : 0);
+                    if ((int)(t_ms / 10) - (int)(last / 10) >= 3 && sHead != sTail) { K10_BLE_SendAudio(sFrame[sTail % AU_SLOTS], K10_AUDIO_PAYLOAD); sTail = AU_NEXT(sTail); last = t_ms; sent++; }
+                }
+            }
+            if (p == 6 || p == 13) { char q[120]; snprintf(q, sizeof q, "  a key poll every %d ms, 50 ms of drawing each second: %d frames in 20 s, %d dropped", p, sent, (uint16_t)(sDropped - before)); ck(sDropped == before && sent > 490, q); }
+            nout = 0;
+        }
+        ck(!seqerr && !hdrerr, "  the frames follow each other and decode");
+        pa_on = true; K10_AUDIO_Service10ms(); ck(!K10_AUDIO_Capturing(), "PTT: stopped while it transmits");
+        pa_on = false; K10_AUDIO_Service10ms(); ck(K10_AUDIO_Capturing(), "  and on again afterwards");
+        K10_AUDIO_Set(false); K10_AUDIO_Service10ms(); ck(!K10_AUDIO_Capturing(), "the phone stops it");
+        K10_AUDIO_Set(true); K10_AUDIO_Pause(); K10_AUDIO_Service10ms(); ck(!K10_AUDIO_Capturing(), "the next app starts without it"); K10_AUDIO_Set(false); in_app = false;
+    }
+
     printf("APRS: an AFSK packet through the capture into the demodulator\n");
     memset(flash, 0xFF, sizeof flash);
     K10_APRS_Init();
     ck(K10_APRS_LogCount() == 0, "empty log after init");
     txn = 0;
-    addr(txf, "APK10P", 0, false); addr(txf + 7, "BG9KJD", 9, false); addr(txf + 14, "WIDE1", 1, true);
+    addr(txf, "APK10P", 0, false); addr(txf + 7, "Q0TEST", 9, false); addr(txf + 14, "WIDE1", 1, true);
     txn = 21; txf[txn++] = 0x03; txf[txn++] = 0xF0;
     const char *info = "!3106.52N/12128.31E>fork1 resident RX test";
     memcpy(txf + txn, info, strlen(info)); txn += (int)strlen(info);
@@ -184,17 +229,12 @@ int main(void)
     char call[12], dist[16];
     const bool row = K10_APRS_LastRow(0, call, dist);
     snprintf(m, sizeof m, "main-screen row: \"%s\" \"%s\" (own position 31.1N 121.5E)", row ? call : "-", row ? dist : "-");
-    ck(row && strcmp(call, "BG9KJD-9") == 0 && strcmp(dist, "W2.8km") == 0, m);   /* 2.67 km W, 0.97 km N */
-    ck(K10_APRS_PopupActive(), "the stock popup is up");
-    K10_APRS_DrawPopup(); show("popup");
-    K10_APRS_PopupKey(KEY_UP, true, false); K10_APRS_DrawPopup(); show("popup, right: the text page");
-    ck(!K10_APRS_PopupKey(KEY_PTT, true, false) && !K10_APRS_PopupActive(), "PTT closes the popup and still keys up");
+    ck(row && strcmp(call, "Q0TEST-9") == 0 && strcmp(dist, "W2.8km") == 0, m);   /* 2.67 km W, 0.97 km N */
+    ck(K10_APRS_PopupOn(), "the popup is up");
     { uint8_t t[64]; memcpy(t, txf, 23); t[7] = 'B' << 1; memcpy(t + 23, "!3110.00N/12130.00E>own", 23); K10_APRS_Log('T', t, 46); }
-    K10_APRS_ShowHistory(); K10_APRS_DrawPopup(); show("history list (side key 3 long)");
-    K10_APRS_PopupKey(KEY_UP, true, false); K10_APRS_PopupKey(KEY_MENU, true, false); K10_APRS_DrawPopup(); show("entry 2: stock detail (HIS)");
-    K10_APRS_PopupKey(KEY_UP, true, false); K10_APRS_DrawPopup(); show("entry 2: text");
-    ck(K10_APRS_PopupKey(KEY_EXIT, true, false) && K10_APRS_PopupKey(KEY_EXIT, true, false) && !K10_APRS_PopupActive(), "EXIT: back to the list, EXIT: closed");
-    for (int i = 0; i < 13; i++) K10_APRS_PopupTick500ms();
+    ck(K10_APRS_PopupDraw(), "it is drawn"); show("popup");   /* 2.0 also keeps it on the received frame after a transmission */
+    for (int i = 0; i < 600; i++) K10_APRS_Service10ms();
+    ck(!K10_APRS_PopupOn(), "gone after 6 s");
 
     printf("position parsers (APRS spec examples)\n");
     {
@@ -234,7 +274,7 @@ int main(void)
         for (uint32_t a = 0; a < 0x200000; a++) if ((a < 0x0E1000 || a >= 0x0F0000) && flash[a] != 0xFF) { inside = false; break; }
         ck(inside, "nothing written outside 0x0E1000-0x0EFFFF");
         uint16_t n2; log_get(0, &gRec, &n2);
-        ck(gRec.dir == 'T' && gRec.pad[0] == 0xFF && strcmp(gRec.call, "BG9KJD-9") == 0, "stock layout: call text, then 'T' (sent) / 00 (received), FF FF FF");
+        ck(gRec.dir == 'T' && gRec.pad[0] == 0xFF && strcmp(gRec.call, "Q0TEST-9") == 0, "stock layout: call text, then 'T' (sent) / 00 (received), FF FF FF");
     }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;

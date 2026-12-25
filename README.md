@@ -11,26 +11,25 @@ uv-k1-k5v3-firmware-custom（v7.0）移植而来，保持上游的做法：电�
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Version 1.3.5.** Fixes squelch stuck open on some K10 units (restores stock
-> K10 squelch calibration), brings BLE up before boot-resumed overlay apps
-> (fixes direct-DMA apps such as DTrac Radio after power-off), and fixes
-> live-tune squelch restore and clock digit buffer. Apps of 1.3.3/1.3.4 keep
-> working; update older ones together with the firmware (`APP_ABI_K10`).
+> **Version 1.3.6.** Apps built for the upstream F4HWN firmware (v7.0 and
+> earlier) run again. SSTV reception during a satellite pass no longer stops
+> half-way; the radio never transmits in the air band. Apps of 1.3.3 to 1.3.5
+> keep working; update older ones of ours with the firmware.
 > Back up the external flash (calibration at 0x020000) before flashing, and
 > keep the stock firmware at hand. Use it at your own risk.
 >
-> **1.3.5 版。** 修复部分 K10 机器静噪常开（恢复原厂 K10 静噪校准阈值）、开机恢复小程序前先初始化蓝牙（修复 DTrac Radio 等直接读写蓝牙串口 DMA 的小程序在断电恢复后收不到数据的问题），并修复蓝牙实时调频静噪恢复与时钟输入缓冲区。
-> 1.3.3/1.3.4 的小程序可直接使用，更早的请与固件一并更新（接口号 `APP_ABI_K10`）。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
+> **1.3.6 版。** 上游 F4HWN（v7.0 及更早）的小程序又可以直接用了；收卫星过境的 SSTV 不再中途断掉；航空波段始终禁止发射。
+> 1.3.3–1.3.5 的小程序可直接使用，我们更早的小程序请与固件一并更新。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
 
-## User Manual / 使用说明 (v1.3.5)
+## User Manual / 使用说明 (v1.3.6)
 
 Interactive multilingual user manual (简体中文 / English / 繁體中文 / 日本語)
 with UV-K10 Pro LCD screen illustrations, complete keybindings, flashing &
-recovery guide, K10 overlay app guides, and a searchable 51-app catalog:
+recovery guide, K10 overlay app guides, and a searchable 50-app catalog:
 
 - **Online User Manual / 在线使用说明网页**: [https://f0c.github.io/uv-k10-pro-firmware-custom/docs/](https://f0c.github.io/uv-k10-pro-firmware-custom/docs/)
 
-交互式多语言使用说明网页（支持简体中文、English、繁體中文、日本語切换，含 10 张电台点阵截屏配图、完整按键对照、刷机与恢复步骤、K10 核心小程序详解及全部 51 个小程序速查）：直接点击上方 GitHub Pages 链接在线打开网页。
+交互式多语言使用说明网页（支持简体中文、English、繁體中文、日本語切换，含 10 张电台点阵截屏配图、完整按键对照、刷机与恢复步骤、K10 核心小程序详解及全部 50 个小程序速查）：直接点击上方 GitHub Pages 链接在线打开网页。
 
 ## Companion iOS App / 配套 iOS 蓝牙应用 — BLE Asst Plus for UV-K10 Pro
 
@@ -95,8 +94,9 @@ Bluetooth companion app built for this custom firmware: stream receive audio to 
 > The hidden **F Lock** menu (hold PTT and side key 1 while switching the
 > radio on) can narrow it (`CE HAM` 144-146 / 430-440, `DISABLE ALL`) or widen
 > it (`FCC HAM`, `GB HAM`, `137-174 / 400-430`, `137-174 / 400-438`, `PMR 446`,
-> `UNLOCK ALL`). A wider setting can transmit where you may not (air band,
-> marine, public-safety and other services) and on frequencies the K10's
+> `UNLOCK ALL`). The air band, 108-137 MHz, stays blocked with every setting. A
+> wider setting can transmit where you may not (marine, public-safety and other
+> services) and on frequencies the K10's
 > transmitter is not calibrated for, where it can radiate spurious signals or
 > damage the power amplifier. Choosing it is your decision and your
 > responsibility.
@@ -107,7 +107,7 @@ Bluetooth companion app built for this custom firmware: stream receive audio to 
 > 默认（F Lock 为 `DEFAULT`）只允许在 **144–148 MHz 和 430–440 MHz**（2 米和 70 厘米业余波段）
 > 发射。这两个波段也不是所有地方都能用，请核对你的执照和当地频率规划。隐藏的 **F Lock** 菜单
 > （按住 PTT 和侧键 1 开机）可以收窄（`CE HAM`、`DISABLE ALL`）或放宽（`FCC HAM`、`UNLOCK ALL`
-> 等）。放宽后可能在航空、海事、公共安全等禁止发射的频率上发射，也可能在 K10 发射电路未校准的
+> 等）。航空波段 108–137 MHz 无论怎么设都禁止发射。放宽后仍可能在海事、公共安全等禁止发射的频率上发射，也可能在 K10 发射电路未校准的
 > 频率上产生杂散或损坏功放，是否放宽由你决定，后果由你负责。
 
 ## Releases / 发布
@@ -175,9 +175,16 @@ on a long press of the digit:
 
 To open the apps menu: `#` then 6, or hold 6.
 
-Install the apps of the same release as the firmware. From 1.3.3 on, firmware and
-apps carry a K10 interface number (`APP_ABI_K10`): an app built for an older one is
-not started, the radio shows its name and `UPDATE APP`.
+Install our apps of the same release as the firmware. From 1.3.3 on, firmware and
+apps carry a K10 interface number (`APP_ABI_K10`): an app that does not fit is not
+started, the radio shows its name and `UPDATE APP`.
+
+Apps built for the upstream F4HWN firmware (ABI 1, API level 4 or lower: v7.0 and
+earlier) run from 1.3.6 on without being rebuilt. Not so CW Keyer, CW Trainer, KISS TNC,
+Hell Maze and FlashMap, which work the UV-K1's pins or flash layout directly: use the
+versions of this release. An app that reads the PTT pin (PB10) or the receive audio
+(PA4) by itself, instead of through the API, will not work on the K10 either. Apps for
+upstream v8.0 use another storage format and do not run.
 
 Side key 3: APRS TX (short) / APRS log (long) by default, both assignable in
 the menu (`F3Shrt`, `F3Long`; settings kept from an older version are not
@@ -205,7 +212,7 @@ are in the `GNSS/BLE` menu category.
 | 0x200000-0x27FFFF | 64 overlay app slots (8 KiB each), upper 2 MiB of the 4 MiB flash |
 | 0x280000-0x2FFFFF | not used |
 | 0x300000-0x31FFFF | SSTV colour picture (320 x 240, YCbCr 4:2:0, used by SSTV; upload via web flasher) |
-| 0x320000-0x32FFFF | satellite pass tables (8 x 8 KiB) |
+| 0x320000-0x320FFF | satellite pass for Sat (4 KiB) |
 | 0x330000-0x3FFFFF | not used |
 
 ## Building

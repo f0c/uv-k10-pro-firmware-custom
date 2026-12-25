@@ -25,8 +25,12 @@ K10_APPS = {
     "APRSEdit.app", "APRSLog.app", "APRSRX.app", "APRSTX.app",
     "CWKeyer.app", "CWMem.app", "CWTrainer.app", "CWUSB.app",
     "FlashMap.app", "HellMaze.app", "KISSTNC.app",
-    "SSTV.app", "SWRadio.app", "Sat.app", "SatSet.app", "SystemInfo.app",
+    "SSTV.app", "SWRadio.app", "Sat.app", "SystemInfo.app",
 }
+# Not offered any more, also when an older release is republished: the satellite downlink
+# simulator (called Sat with a version 0.x up to 1.3.5) and its settings.
+def withdrawn(fn: str, version: str) -> bool:
+    return fn in ("SatSim.app", "SatSet.app", "SatTX.app") or (fn == "Sat.app" and version.startswith("0."))
 # One English and one Chinese line per app; every released app needs one.
 DESC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "App", "apps", "descriptions.json")
 # Ticked by default in the flasher.
@@ -72,6 +76,9 @@ def main():
             continue
         data = open(os.path.join(a.apps, fn), "rb").read()
         name, ver = app_header(data, fn)
+        if withdrawn(fn, ver):
+            print(f"{fn} {ver}: withdrawn, left out")
+            continue
         shutil.copyfile(os.path.join(a.apps, fn), os.path.join(rel, "apps", fn))
         if fn not in desc:
             sys.exit(f"{fn}: no description in App/apps/descriptions.json")
@@ -80,7 +87,7 @@ def main():
             "sha256": sha256(data), "origin": "k10" if fn in K10_APPS else "upstream",
             "recommended": fn in RECOMMENDED, "desc": desc[fn],
         })
-    missing = set(K10_APPS) - {os.path.basename(x["file"]) for x in apps}
+    missing = set(K10_APPS) - {"Sat.app"} - {os.path.basename(x["file"]) for x in apps}
     if missing:
         sys.exit(f"K10 apps missing from {a.apps}: {sorted(missing)}")
 

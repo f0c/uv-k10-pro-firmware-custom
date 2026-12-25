@@ -228,7 +228,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             audio.activeSatellite = if (name != null) ActiveSatelliteTag(name, freq10Hz) else null
         },
         onLiveTune = { rx, tx, tone, noAck, sq ->
-            liveTune(rx, tx, tone, noAck = noAck, squelch = sq)
+            // FM wide and no receive tone, whatever the VFO was on: else no audio, or a distorted one
+            liveTune(rx, tx, tone, noAck = noAck, squelch = sq, rxToneHz = 0.0, modulation = 0, bandwidth = 0)
         },
         onSendSatPage = { frame ->
             viewModelScope.launch {
@@ -598,14 +599,17 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         return ((dbm + 127) / 6).coerceIn(0, 9)
     }
 
-    fun liveTune(rxMHz: Double, txMHz: Double? = null, txToneHz: Double? = null, noAck: Boolean = false, squelch: Int? = null) {
+    fun liveTune(rxMHz: Double, txMHz: Double? = null, txToneHz: Double? = null, noAck: Boolean = false, squelch: Int? = null,
+                 rxToneHz: Double? = null, modulation: Int = 0xFF, bandwidth: Int = 0xFF) {
         viewModelScope.launch {
             try {
                 val rxHz = (rxMHz * 1_000_000.0).roundToLong()
                 val txHz = if (txMHz != null && txMHz > 18.0) (txMHz * 1_000_000.0).roundToLong() else 0L
                 // null = leave the tone as it is, 0 = switch it off
                 val txCt = if (txToneHz != null) (txToneHz * 10.0).roundToInt() else 0xFFFF
-                ble.liveTune(rxHz = rxHz, txHz = txHz, txCtcssTenths = txCt, noAck = noAck, squelch = squelch)
+                val rxCt = if (rxToneHz != null) (rxToneHz * 10.0).roundToInt() else 0xFFFF
+                ble.liveTune(rxHz = rxHz, txHz = txHz, txCtcssTenths = txCt, rxCtcssTenths = rxCt, noAck = noAck,
+                    modulation = modulation, bandwidth = bandwidth, squelch = squelch)
                 _currentTuneMHz.value = rxMHz
                 if (!noAck) _statusBanner.value = String.format(Locale.US, "Tuned %.5f MHz", rxMHz)
             } catch (e: Exception) {

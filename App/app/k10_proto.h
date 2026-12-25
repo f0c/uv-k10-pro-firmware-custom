@@ -22,6 +22,7 @@ bool K10_PROTO_CalTxActive(void);
 
 void K10_PROTO_PaHook(void);      /* radio.c, after BK4819_SetupPowerAmplifier */
 void K10_PROTO_Tick500ms(void);
+void K10_PROTO_SatPass(uint32_t aos, uint32_t los);   /* opens Sat for it; los 0: none */
 
 /* Real-time RAM-only single-VFO tune (0x07D0), no flash wear. flags: bit 0 no
  * reply, bits 7..4 squelch level + 1 (0 = keep). Simplex or cross-band RX/TX and

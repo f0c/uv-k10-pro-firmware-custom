@@ -1132,6 +1132,18 @@ static void DualwatchAlternate(void)
     #endif
 }
 
+#ifdef ENABLE_K10
+/* Squelch 0 while the phone takes the audio (a satellite pass, 0x07D0): open all
+ * the time. The chip may report "closed" by mistake when it is retuned, and need
+ * not report "open" again after that: a reception that ended would not come back
+ * and an SSTV picture would be cut (K1 r51, r73). */
+static bool SquelchHeldOpen(void)
+{
+    return gEeprom.SQUELCH_LEVEL == 0 && K10_AUDIO_IsOn() &&
+           (gSquelchLevelOriginal < 10 || !K10_PROTO_SiActive());   /* not over the SW radio unless the phone set it */
+}
+#endif
+
 static void CheckRadioInterrupts(void)
 {
     if (SCANNER_IsScanning())
@@ -1262,7 +1274,11 @@ static void CheckRadioInterrupts(void)
             #endif
         }
 
+#ifdef ENABLE_K10
+        if (interrupts.sqlFound && !SquelchHeldOpen()) {
+#else
         if (interrupts.sqlFound) {
+#endif
             g_SquelchLost = false;
             BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
         }
@@ -1533,6 +1549,10 @@ void APP_Update(void)
     if (gReducedService)
         return;
 
+#ifdef ENABLE_K10
+    if (gCurrentFunction == FUNCTION_FOREGROUND && SquelchHeldOpen())
+        g_SquelchLost = true;
+#endif
     if (gCurrentFunction != FUNCTION_TRANSMIT)
         HandleFunction();
 

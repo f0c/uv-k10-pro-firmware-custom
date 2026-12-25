@@ -87,6 +87,7 @@ uint32_t MB_Crc32Bytes(const uint8_t *p, uint32_t len)
 #ifdef ENABLE_USB
 #define APP_SERIAL 1
 #include "app/uart.h"
+#include "driver/k10_ble.h"
 #include "driver/vcp.h"
 #endif
 
@@ -147,7 +148,7 @@ enum {
 
 /* Keep the small zero-initialized state together so callbacks can address it
  * from one base. The nonzero RNG seed stays separate to keep this in .bss. */
-#define APP_SHORTCUT_COUNT 7u   /* positions used by app_shortcut_index() */
+#define APP_SHORTCUT_COUNT 8u   /* positions used by app_shortcut_index() */
 
 static struct {
     uint16_t asset_size;
@@ -1239,6 +1240,38 @@ static void app_fm_state(app_fm_state_t *s, bool write)
 static void app_fm_commit(void) { app_state.fm_dirty = true; }
 #endif
 
+/* A header's NUL-padded name against a C string, like strncmp over
+ * APP_NAME_LEN: never reads name past its NUL, nor past APP_NAME_LEN bytes. */
+static bool app_name_is(const char field[APP_NAME_LEN], const char *name)
+{
+    for (uint8_t i = 0; i < APP_NAME_LEN; i++) {
+        if (field[i] != name[i])
+            return false;
+        if (name[i] == '\0')
+            return true;
+    }
+    return true;
+}
+
+#ifdef ENABLE_K10
+/* Apps built for the upstream firmware (ABI 1) run too: their service table is the
+ * first part of ours, unchanged since 6.0. Not those that work the UV-K1's pins, ADC or
+ * flash map on their own: they are named here, the K10 build of the same app is to be
+ * installed (UPDATE APP). Our own apps up to 1.3.2 carry 1 as well. */
+static bool app_abi_ok(const app_header_t *h)
+{
+    static const char own_build[] = "SW Radio\0KISS TNC\0CW Keyer\0CW Trainer\0FlashMap\0Hell Maze\0";
+    if (h->abi_major != 1u)
+        return h->abi_major == APP_ABI_K10;
+    for (const char *p = own_build; *p; p += strlen(p) + 1u)
+        if (app_name_is(h->name, p))
+            return false;
+    return true;
+}
+#else
+#define app_abi_ok(h) ((h)->abi_major == APP_ABI_MAJOR)
+#endif
+
 /* Internal callers discard the header on failure, so read directly into their
  * aligned object without another 64-byte stack object and copy. */
 static uint8_t app_read_validated_header(uint8_t slot, app_header_t *h)
@@ -1250,7 +1283,7 @@ static uint8_t app_read_validated_header(uint8_t slot, app_header_t *h)
 
     if (h->magic != APP_MAGIC)               return APP_ERR_MAGIC;
     if (h->hdr_version != APP_HDR_VERSION)    return APP_ERR_MAGIC;
-    if (h->abi_major != APP_ABI_MAJOR || h->api_min == 0u ||
+    if (!app_abi_ok(h) || h->api_min == 0u ||
         h->api_min > APP_API_LEVEL)           return APP_ERR_ABI;
     if (!(h->flags & APP_FLAG_COMMITTED))     return APP_ERR_NOT_COMMITTED;
     if (h->required_caps & ~APP_AVAILABLE_CAPS) return APP_ERR_CAP;
@@ -1319,19 +1352,6 @@ static void app_config_proxy_resolve(void)
  * committed, so the overlay is never overwritten under the running code. */
 _Static_assert(APP_HANDOFF_MAX >= 1u && APP_HANDOFF_MAX <= UINT8_MAX,
                "hand-off lengths are uint8_t: a larger mailbox would wrap the clamp");
-
-/* A header's NUL-padded name against a C string, like strncmp over
- * APP_NAME_LEN: never reads name past its NUL, nor past APP_NAME_LEN bytes. */
-static bool app_name_is(const char field[APP_NAME_LEN], const char *name)
-{
-    for (uint8_t i = 0; i < APP_NAME_LEN; i++) {
-        if (field[i] != name[i])
-            return false;
-        if (name[i] == '\0')
-            return true;
-    }
-    return true;
-}
 
 static bool app_handoff(const char *name, const void *msg, uint8_t len)
 {
@@ -1497,6 +1517,7 @@ static int8_t app_shortcut_index(uint8_t shortcut)
     if (shortcut == APP_SHORTCUT_TONECALL) return SHORTCUT_POS(4);
     if (shortcut == APP_SHORTCUT_APRS)     return SHORTCUT_POS(5);
     if (shortcut == APP_SHORTCUT_APRSLOG)  return SHORTCUT_POS(6);
+    if (shortcut == APP_SHORTCUT_SAT)      return SHORTCUT_POS(7);
     return -1;
 }
 _Static_assert(APP_SLOT_COUNT < 0xFFu, "0xFF marks a shortcut no app holds");
@@ -1707,6 +1728,55 @@ static void app_screen_save(uint32_t base, uint16_t asset_size, uint8_t *ws)
  * roughly quarter-kilobyte automatic object on every launch and removes that
  * object from the launcher's stack frame.  Callbacks must also obey the ABI's
  * no-external-flash-write rule while entry() is running. */
+#ifdef ENABLE_K10
+/* k10_tune (app_api.h): app/k10_proto.c's live tune, undone by app_tune_restore. */
+static struct { bool on, phone, reload; uint8_t sql, sql_user, cross; uint16_t screen, freq; } app_tune;
+
+bool APP_PhoneWelcome(void) { return app_tune.on; }     /* Sat runs: the phone's commands as on the main screen */
+void APP_PhoneTuned(void)   { app_tune.phone = true; }  /* it knows the transponder and the tone: it goes on tuning */
+bool APP_PhoneReload(void)                              /* it is done; the settings come back when the app ends */
+{
+    app_tune.phone = false;
+    app_tune.reload = app_tune.on;
+    return app_tune.on;
+}
+
+static bool app_k10_tune(const app_k10_tune_t *t)
+{
+    const uint8_t vfo = gEeprom.TX_VFO;
+    if (!app_tune.on) {
+        app_tune.screen   = gEeprom.ScreenChannel[vfo];
+        app_tune.freq     = gEeprom.FreqChannel[vfo];
+        app_tune.sql      = gEeprom.SQUELCH_LEVEL;
+        app_tune.sql_user = gSquelchLevelOriginal;
+        app_tune.cross    = gEeprom.CROSS_BAND_RX_TX;
+        gEeprom.CROSS_BAND_RX_TX = CROSS_BAND_OFF;     /* it would receive on the other VFO */
+        app_tune.on = true;
+    }
+    if (!t->rx)
+        return true;                            /* only to say that it is there */
+    K10_AUDIO_App(t->open);
+    if (app_tune.phone && t->open && K10_BLE_Linked())
+        return true;
+    app_tune.phone = false;
+    gEeprom.VfoInfo[vfo].TX_LOCK = true;        /* a channel free of the TX lock must not free this one */
+    return K10_PROTO_LiveTune(t->rx, t->tx, t->ctcss, 0, t->open ? 0x10u : 0u, vfo, t->am ? MODULATION_AM : MODULATION_FM, 0) == 0;
+}
+static void app_tune_restore(void)
+{
+    if (!app_tune.on)
+        return;
+    const uint8_t vfo = gEeprom.TX_VFO;
+    app_tune.on = false;
+    gEeprom.ScreenChannel[vfo] = app_tune.screen;
+    gEeprom.FreqChannel[vfo]   = app_tune.freq;
+    gEeprom.SQUELCH_LEVEL      = app_tune.sql;
+    gSquelchLevelOriginal      = app_tune.sql_user;
+    gEeprom.CROSS_BAND_RX_TX   = app_tune.cross;
+    RADIO_ConfigureChannel(vfo, VFO_CONFIGURE_RELOAD);
+}
+#endif
+
 static const app_api_t app_api = {
     .abi_major        = APP_ABI_MAJOR,
     .api_level        = APP_API_LEVEL,
@@ -1832,7 +1902,8 @@ static const app_api_t app_api = {
     .si_io            = SI4732_Io,
     .si_patch         = SI4732_LoadSsbPatch,
     .si_refclk        = K10_PROTO_SiRefclk,
-    .k10_aprs         = K10_APRS_AppService
+    .k10_aprs         = K10_APRS_AppService,
+    .k10_tune         = app_k10_tune
 #endif
 };
 
@@ -2021,6 +2092,9 @@ static uint8_t app_launch(uint8_t slot)
     gRxVfo         = saved_rx;
     gTxVfo         = saved_tx;
     gCurrentVfo    = saved_current;
+#ifdef ENABLE_K10
+    app_tune_restore();
+#endif
     RADIO_ConfigureSquelchAndOutputPower(gTxVfo); /* drop a tx_power override */
     RADIO_SetupRegisters(true);
 
@@ -2039,6 +2113,12 @@ static uint8_t app_launch(uint8_t slot)
         app_state.fm_dirty = false;
         SETTINGS_SaveFM();
         PY25Q16_InvalidateCache();
+    }
+#endif
+#ifdef ENABLE_K10
+    if (app_tune.reload) {
+        app_tune.reload = false;
+        UART_K10_Reload();
     }
 #endif
     /* Everything is committed: nothing left to resume. */

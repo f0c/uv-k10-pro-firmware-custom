@@ -27,7 +27,8 @@ if [ "${APP_TARGET:-}" = "k10" ]; then
 fi
 OVERLAY_MAX=4096
 APP_VMA=${APP_VMA:-0x20000280}      # pinned overlay VMA (Core/py32f071xb.ld)
-ALL_EXCLUDED_APPS=(handoffa handoffb vfotest) # API test apps remain explicit targets
+# API test apps, and the satellite downlink simulator with its settings (not released): explicit targets only
+ALL_EXCLUDED_APPS=(handoffa handoffb vfotest sattx satset)
 
 cd "$(dirname "$0")"
 

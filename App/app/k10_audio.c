@@ -21,6 +21,7 @@
 #include "settings.h"
 #include "driver/k10_ble.h"
 #include "board.h"
+#include "driver/bk4819.h"
 #include "functions.h"
 #include "py32f071_ll_adc.h"
 #include "py32f071_ll_bus.h"
@@ -71,6 +72,7 @@ static const int8_t kIndex[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
 APP_LENT static uint16_t au_buf[2 * AU_N];
 static volatile bool     au_on;             /* sampling */
 static bool              sOn;               /* the phone wants audio */
+static bool              sApp;              /* the app that runs leaves the buffers alone (k10_tune) */
 static volatile uint16_t au_irqs;
 static uint16_t          au_last_irqs;
 static uint8_t           au_stuck;
@@ -166,7 +168,8 @@ static void resample(uint8_t pos)
 
 static void block(uint8_t pos)
 {
-    ARX_Block(au_buf + pos, AU_N);           /* the APRS demodulator, always */
+    if (!APP_OverlayRunning())
+        ARX_Block(au_buf + pos, AU_N);       /* the APRS demodulator, always */
     if (sOn)
         resample(pos);
 }
@@ -268,10 +271,15 @@ static void capture_stop(void)
  * app's stack may overwrite the buffers (APP_LENT): nothing in them counts. */
 void K10_AUDIO_Pause(void)
 {
+    sApp = false;
     capture_stop();
     sTail = sHead;
     ARX_Release();
 }
+
+/* The app that runs (Sat) receives with k10_tune: audio to the phone goes on. Its
+ * stack must stay above the APP_LENT buffers: tools/check_app_stack.py. */
+void K10_AUDIO_App(bool on) { sApp = on; }
 
 uint8_t K10_AUDIO_Set(bool on)
 {
@@ -317,7 +325,9 @@ void K10_AUDIO_Service10ms(void)
     if (sOn && !K10_BLE_Linked())           /* the phone is gone: stop until asked again */
         K10_AUDIO_Set(false);
     /* squelch open (or Si4732 active while phone wants audio), and the phone wants audio or the standby screen decodes APRS */
-    const bool rx = (FUNCTION_IsRx() && (sOn || gScreenToDisplay == DISPLAY_MAIN)) ||
+    const bool app = APP_OverlayRunning();   /* called from its get_key then: not while it transmits */
+    const bool rx = app ? sOn && sApp && !BK4819_IsGpioOutSet(BK4819_GPIO1_PIN29_PA_ENABLE) :
+                    (FUNCTION_IsRx() && (sOn || gScreenToDisplay == DISPLAY_MAIN)) ||
                     (sOn && K10_PROTO_SiActive());
     const bool adc_free = au_on || (LL_ADC_REG_GetTriggerSource(ADC1) == LL_ADC_REG_TRIG_SOFTWARE &&
                                     LL_ADC_REG_GetDMATransfer(ADC1) == LL_ADC_REG_DMA_TRANSFER_NONE);
@@ -340,7 +350,9 @@ void K10_AUDIO_Service10ms(void)
     static uint8_t wait;
     if (sOn && au_on && ++wait >= 100u) {
         wait = 0;
-        if (!K10_PROTO_SiRsq(&sLevel[0], &sLevel[1]))
+        if (app)
+            sLevel[0] = sLevel[1] = (uint8_t)-BK4819_GetRSSI_dBm();
+        else if (!K10_PROTO_SiRsq(&sLevel[0], &sLevel[1]))
             sLevel[0] = sLevel[1] = (uint8_t)-gK10VfoRssi[gEeprom.RX_VFO];
     }
 

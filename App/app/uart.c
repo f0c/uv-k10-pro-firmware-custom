@@ -76,6 +76,7 @@
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     #include "apps/app_overlay.h"
+#include "apps/sat_pass.h"
 #endif
 
 #if defined(ENABLE_OVERLAY)
@@ -1056,6 +1057,40 @@ static uint32_t mb_port_timestamp(uint32_t Port)
 static inline uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static inline uint32_t rd32(const uint8_t *p) { return p[0] | (p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 
+/* The pass goes into flash as it came. Directly, not through the sector cache: Sat may run in it. */
+static void k10_sat_pass(const uint8_t *b, uint16_t len)
+{
+    const uint32_t magic = SAT_PASS_MAGIC;
+    if (len < SAT_PASS_HEAD || b[1] > SAT_PASS_POINTS || len < SAT_PASS_HEAD + 4u * b[1])
+        return;
+    const bool clear = b[0] & SAT_PASS_CLEAR;
+    if (!APP_PhoneWelcome())        /* Sat opens by itself for it */
+        K10_PROTO_SatPass(rd32(b + 4), clear ? 0u : rd32(b + 8));
+    PY25Q16_SectorErasePhysical(SAT_PASS_BASE);
+    if (clear)
+        return;
+    PY25Q16_WriteBufferPhysical(SAT_PASS_BASE + 4u, b, SAT_PASS_HEAD + 4u * b[1]);
+    PY25Q16_WriteBufferPhysical(SAT_PASS_BASE, &magic, 4u);
+}
+
+/* 0x07D2: settings and channels from flash, without a restart */
+void UART_K10_Reload(void)
+{
+    PY25Q16_InvalidateCache();
+    gSquelchLevelOriginal = 10;     /* the level is the stored one again */
+#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
+    SETTINGS_InitEEPROM(false);
+#else
+    SETTINGS_InitEEPROM();
+#endif
+    RADIO_ConfigureChannel(0, VFO_CONFIGURE_RELOAD);
+    RADIO_ConfigureChannel(1, VFO_CONFIGURE_RELOAD);
+    RADIO_SelectVfos();
+    RADIO_SetupRegisters(true);
+    gUpdateStatus  = true;
+    gUpdateDisplay = true;
+}
+
 /* 0 no overlay app, 1 one that has the transmitter on, 2 one that does not. Loading
  * the module hook stops the app for 3 s: never with a carrier on the air. */
 static uint8_t k10_app_state(void)
@@ -1063,7 +1098,7 @@ static uint8_t k10_app_state(void)
     if (!APP_OverlayRunning())
         return 0;
     const uint16_t r = BK4819_ReadRegister(BK4819_REG_30);
-    return (r & 0x0002u) && (r & 0x00F0u) ? 1u : 2u;    /* TX DSP and synthesizer; a local beep has only the first */
+    return (r & 0x0002u) && (r & 0x00F0u) ? 1u : APP_PhoneWelcome() ? 0u : 2u;    /* TX DSP and synthesizer; a local beep has only the first */
 }
 
 static void k10_reply(uint32_t Port, uint16_t id, uint8_t *r, uint16_t len)
@@ -1146,8 +1181,10 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
         extern int16_t gK10VfoRssi[2];
         const uint16_t rssi = BK4819_ReadRegister(BK4819_REG_67) & 0x01FF;
         const bool app = APP_OverlayRunning();      /* they are from before the app: -201 = "none, an app runs" */
-        const uint16_t a = (uint16_t)(app ? -201 : gK10VfoRssi[0]);
-        const uint16_t b = (uint16_t)(app ? -201 : gK10VfoRssi[1]);
+        if (APP_PhoneWelcome())
+            gK10VfoRssi[0] = gK10VfoRssi[1] = BK4819_GetRSSI_dBm();
+        const uint16_t a = (uint16_t)(app && !APP_PhoneWelcome() ? -201 : gK10VfoRssi[0]);
+        const uint16_t b = (uint16_t)(app && !APP_PhoneWelcome() ? -201 : gK10VfoRssi[1]);
         r[4] = (uint8_t)rssi; r[5] = (uint8_t)(rssi >> 8);
         r[6] = BK4819_ReadRegister(BK4819_REG_65) & 0x7F;
         r[7] = (uint8_t)BK4819_ReadRegister(BK4819_REG_63);
@@ -1805,7 +1842,8 @@ void UART_HandleCommand(uint32_t Port)
                 uint8_t  Hooked;        /* the module runs the 15 ms hook */
                 uint8_t  Duplex;        /* 1: a command does not hold the audio up */
                 uint8_t  App;           /* an overlay app runs, no audio until it ends: 1 it transmits, no
-                                         * hook now either; 2 the hook is taken, the app stops for 3 s */
+                                         * hook now either; 2 the hook is taken, the app stops for 3 s.
+                                         * Sat works with the phone: 0, as on the main screen */
             } Reply = { { 0x07E1, 12 }, 0, { 0 }, 0, 1, k10_app_state() };
             if (op == 0xFE) {   /* why it restarted last (K10_Crash_t), and the free stack at worst */
                 struct __attribute__((packed)) {
@@ -1854,26 +1892,19 @@ void UART_HandleCommand(uint32_t Port)
             }
             break;
         }
+        case 0x07D4: // the satellite pass for the Sat app (apps/sat_pass.h) -> 0x07D5 status
         case 0x07D2: // K10 Reload F4HWN Settings & Channels from Flash without reboot
         {
-            PY25Q16_InvalidateCache();
-            gSquelchLevelOriginal = 10;     /* the level is the stored one again */
-#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
-            SETTINGS_InitEEPROM(false);
-#else
-            SETTINGS_InitEEPROM();
-#endif
-            RADIO_ConfigureChannel(0, VFO_CONFIGURE_RELOAD);
-            RADIO_ConfigureChannel(1, VFO_CONFIGURE_RELOAD);
-            RADIO_SelectVfos();
-            RADIO_SetupRegisters(true);
-            gUpdateStatus  = true;
-            gUpdateDisplay = true;
+            const bool pass = pUART_Command->Header.ID == 0x07D4;
+            if (pass)
+                k10_sat_pass(pUART_Command->Data, pUART_Command->Header.Size);
+            else if (!APP_PhoneReload())    /* under Sat: when it ends */
+                UART_K10_Reload();
             struct __attribute__((packed)) {
                 Header_t Header;
                 uint8_t  Status;
                 uint8_t  Reserved;
-            } Reply = { { 0x07D3, 2 }, 0u, 0u };
+            } Reply = { { pass ? 0x07D5 : 0x07D3, 2 }, 0u, 0u };
             SendReply(Port, &Reply, sizeof(Reply));
             break;
         }
@@ -2066,24 +2097,32 @@ void UART_HandleCommand(uint32_t Port)
 
 #if defined(ENABLE_K10)
 /* While an overlay app runs its code sits in the flash sector cache, and the
- * receiver is the app's: only commands that neither write flash nor retune are
- * answered. The others are dropped, not kept for later (the phone's request
+ * receiver is the app's: only commands that neither write flash (but the passes of
+ * the Sat app) nor retune are answered. The others are dropped, not kept for later (the phone's request
  * has timed out by then). The phone reconnects after five silent commands. */
 void UART_K10_AppCommands(void)
 {
     K10_BLE_ModalTick();
+    K10_AUDIO_Service10ms();
     if (!UART_IsCommandAvailable(UART_PORT_BLE))
         return;
     switch (BLE_Command.Header.ID) {
+    case 0x07D0:    /* tune, and back to the settings: Sat only */
+    case 0x07D2:
+        if (!APP_PhoneWelcome())
+            break;
+        APP_PhoneTuned();
+        /* fall through */
+    case 0x07D4:    /* the pass for Sat */
     case 0x02BC:    /* handshake */
     case 0x02C3:    /* read flash */
     case 0x02CF:    /* RSSI */
     case 0x02D1:    /* battery */
-    case 0x07E0:    /* receive audio: starts when the app has ended */
+    case 0x07E0:    /* receive audio: at once in Sat, else when the app has ended */
         UART_HandleCommand(UART_PORT_BLE);
         break;
     case 0x07E4:    /* module hook, right after the phone connects: later it would cut the link */
-        if (k10_app_state() == 2u)
+        if (k10_app_state() != 1u)
             UART_HandleCommand(UART_PORT_BLE);
         break;
     }

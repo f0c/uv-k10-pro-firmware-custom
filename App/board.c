@@ -283,12 +283,16 @@ void BOARD_ADC_GetBatteryInfo(uint16_t *pVoltage, uint16_t *pCurrent)
      * channel back for this conversion, whoever asks for it. */
     const bool capture = APP_AfCaptureYieldAdc();
 #endif
-    LL_ADC_REG_StartConversionSWStart(ADC1);
-    while (!LL_ADC_IsActiveFlag_EOS(ADC1))
-        ;
-    LL_ADC_ClearFlag_JEOS(ADC1);
-
-    *pVoltage = LL_ADC_REG_ReadConversionData12(ADC1);
+    /* Two conversions, the first dropped: the sample-and-hold may still hold the
+     * receive audio of a capture. EOS may be left set by an earlier conversion,
+     * which would then be taken for the battery (upstream 8.0). */
+    for (uint8_t n = 2u; n; n--) {
+        LL_ADC_ClearFlag_EOS(ADC1);
+        LL_ADC_REG_StartConversionSWStart(ADC1);
+        while (!LL_ADC_IsActiveFlag_EOS(ADC1))
+            ;
+        *pVoltage = LL_ADC_REG_ReadConversionData12(ADC1);
+    }
     *pCurrent = 0;
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     if (capture)

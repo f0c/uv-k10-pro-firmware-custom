@@ -51,6 +51,7 @@ data class AmateurSatellite(
             "iss-fm" -> "FM (437.800 / 145.990)"
             "iss-aprs" -> "APRS (437.825)"
             "iss-sstv-u" -> "SSTV (437.550)"
+            "iss-sstv-v" -> "SSTV (145.800)"
             else -> "$mode (${String.format(Locale.US, "%.3f", downlinkMHz)})"
         }
 }
@@ -95,6 +96,7 @@ object SatelliteEngine {
         AmateurSatellite("iss-fm", 25544, "ISS (FM Voice)", "FM Voice", 437.800, 145.990, 67.0),
         AmateurSatellite("iss-aprs", 25544, "ISS (APRS 437.825)", "APRS 1200", 437.825, 437.825, null),
         AmateurSatellite("iss-sstv-u", 25544, "ISS (SSTV 437.550)", "SSTV UHF", 437.550, 0.0, null),
+        AmateurSatellite("iss-sstv-v", 25544, "ISS (SSTV 145.800)", "SSTV VHF", 145.800, 0.0, null),
         AmateurSatellite("umka1-sstv", 57172, "UMKA-1 (RS40S · SSTV)", "SSTV", 437.625, 0.0, null),
         AmateurSatellite("sonate2-sstv", 59112, "SONATE-2 (SSTV)", "SSTV", 145.880, 0.0, null),
         AmateurSatellite("so50", 27607, "SO-50 (SaudiSat-1C)", "FM Voice", 436.795, 145.850, 67.0),

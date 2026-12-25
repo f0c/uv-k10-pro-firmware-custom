@@ -267,6 +267,11 @@ class SatelliteTracker(
             onRecomputePasses()
         }
 
+        // after a break the radio may have been restarted, or have closed the squelch: tune at once
+        if (!isConnected()) {
+            lastTuneRxHz = 0L
+            lastTuneAtMs = 0L
+        }
         if (!_tracking.value || !isConnected() || isBusy() || now - lastTuneAtMs < 2000L) return
         val sat = target ?: return
         val (lat, lon) = getObserver()

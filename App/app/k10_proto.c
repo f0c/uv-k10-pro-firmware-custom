@@ -4,8 +4,13 @@
 #include <string.h>
 
 #include "app/app.h"
+#include "app/k10_audio.h"
+#include "app/k10_clock.h"
 #include "app/k10_proto.h"
+#include "app/chFrScanner.h"
+#include "apps/app_overlay.h"
 #include "driver/bk4819.h"
+#include "driver/k10_ble.h"
 #include "frequencies.h"
 #include "functions.h"
 #include "misc.h"
@@ -17,6 +22,8 @@
 #include "driver/st7565.h"
 #include "external/printf/printf.h"
 #include "ui/helper.h"
+#include "ui/inputbox.h"
+#include "ui/ui.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
 #include "app/fm.h"
 #endif
@@ -80,17 +87,28 @@ static uint8_t k10_match_ctcss(uint16_t tenths_hz)
     return best;
 }
 
+/* 500 ms steps left before the squelch the phone opened for a pass goes back to the
+ * user's level: it only counts while the phone is away. 0 = not opened by a phone. */
+static uint8_t gPassLeft;
+#define PASS_AWAY 120u                          /* 1 min */
+
 uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
                            uint16_t tx_ctcss_tenths, uint16_t rx_ctcss_tenths,
                            uint8_t flags, uint8_t req_vfo,
                            uint8_t modulation, uint8_t bandwidth)
 {
-    if (gCurrentFunction == FUNCTION_TRANSMIT)
+    if (gCurrentFunction == FUNCTION_TRANSMIT || BK4819_IsGpioOutSet(BK4819_GPIO1_PIN29_PA_ENABLE))   /* or an app does */
         return 1u;
 
     const uint32_t rx_f = rx_hz / 10u;
     if (rx_f < 1800000u || rx_f > 130000000u)
         return 2u;
+
+    /* a scan would move the receiver on. Not under an app: stopping it writes flash */
+    if (gScanStateDir != SCAN_OFF && !APP_OverlayRunning()) {
+        gScanKeepResult = false;
+        CHFRSCANNER_Stop();
+    }
 
     const uint8_t vfo = (req_vfo <= 1u) ? req_vfo : gEeprom.TX_VFO;
     VFO_Info_t *v = &gEeprom.VfoInfo[vfo];
@@ -166,13 +184,25 @@ uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
         if (gSquelchLevelOriginal == 10)
             gSquelchLevelOriginal = gEeprom.SQUELCH_LEVEL;
         gEeprom.SQUELCH_LEVEL = (uint8_t)((flags >> 4) - 1u);
+        if (K10_BLE_Linked())
+            gPassLeft = PASS_AWAY;
+        mode_changed = true;
+    }
+
+    /* a pass (squelch given): dual watch may have left the receiver on the other VFO */
+    if (flags >> 4 && gEeprom.RX_VFO != vfo) {
         gEeprom.RX_VFO = vfo;
         mode_changed = true;
     }
 
+    /* also when only the transmit frequency moved: another band, another PA calibration */
+    RADIO_ConfigureSquelchAndOutputPower(v);
     if (band_changed || mode_changed) {
-        RADIO_ConfigureSquelchAndOutputPower(v);
         RADIO_SelectVfos();
+        if (flags >> 4) {                   /* cross-band without dual watch would receive on the other one */
+            gEeprom.RX_VFO = vfo;
+            gRxVfo = v;
+        }
         RADIO_SetupRegisters(false);
     } else if (vfo == gEeprom.RX_VFO) {
         /* In-band: the chip takes the frequency on a rising edge of the VCO
@@ -222,8 +252,45 @@ void K10_PROTO_PaHook(void)
     BK4819_WriteRegister(BK4819_REG_36, (uint16_t)((bias << 8) | 0x80u | gCalGain));
 }
 
+/* A pass armed on the phone: a minute before AOS, or at once when it is later, the
+ * Sat app opens, once. Only while the phone wants the audio (armed, not taken back),
+ * and never over a transmission, a menu, an entry or the short wave receiver. */
+static uint32_t gSatAos, gSatLos;
+void K10_PROTO_SatPass(uint32_t aos, uint32_t los) { gSatAos = aos; gSatLos = los; }
+static void sat_due(void)
+{
+    const uint32_t now = K10_Clock_Utc();
+    if (now >= gSatLos) {
+        gSatLos = 0;
+        return;
+    }
+    if (now + 60u < gSatAos || !K10_AUDIO_IsOn() || gScreenToDisplay != DISPLAY_MAIN ||
+        gCurrentFunction == FUNCTION_TRANSMIT || gInputBoxIndex || K10_PROTO_SiActive())
+        return;
+    gSatLos = 0;
+    if (APP_LaunchOverlayShortcut(APP_SHORTCUT_SAT) == APP_OK)
+        APP_WaitKeyRelease();
+    gUpdateStatus  = true;
+    gUpdateDisplay = true;
+}
+
 void K10_PROTO_Tick500ms(void)
 {
+    if (gSatLos)
+        sat_due();
+    if (gPassLeft) {
+        if (gSquelchLevelOriginal == 10) {      /* reloaded, or set in the menu */
+            gPassLeft = 0;
+        } else if (K10_BLE_Linked()) {
+            gPassLeft = PASS_AWAY;
+        } else if (gCurrentFunction != FUNCTION_TRANSMIT && --gPassLeft == 0) {
+            gEeprom.SQUELCH_LEVEL = gSquelchLevelOriginal;      /* it went away in the middle: no endless noise */
+            gSquelchLevelOriginal = 10;
+            RADIO_ConfigureSquelchAndOutputPower(&gEeprom.VfoInfo[0]);
+            RADIO_ConfigureSquelchAndOutputPower(&gEeprom.VfoInfo[1]);
+            RADIO_SetupRegisters(true);
+        }
+    }
     if (!gCalTx)
         return;
     /* RADIO_PrepareTX refused (TX lock / band), or the safety limit */

@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""The released phone app (Plus 1.2) -> the firmware -> Sat, on this computer. plus12.txt holds the frames its own
+source makes for a pass, a Doppler step and the end of a pass; the firmware's handlers are cut out of App/app/uart.c.
+    python3 link.py [directory for a screenshot]     (needs unicorn, pyelftools, a C compiler)"""
+import os, re, struct, subprocess, sys, tempfile
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")); sys.dont_write_bytecode = True
+sys.path[:0] = [ROOT + "/tools", ROOT + "/App/apps"]
+import k10_sat as ks
+KEY = bytes.fromhex("166c14e62e910d402135d5401303e980"); fr = {}
+for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "plus12.txt")):
+    n, h = l.split(); b = bytes.fromhex(h); assert b[:2] == b"\xab\xcd" and b[-2:] == b"\xdc\xba"; raw = b[4:-2]; ok = []
+    for d in (raw, bytes(x ^ KEY[i % 16] for i, x in enumerate(raw))):
+        if struct.unpack_from("<H", d, 2)[0] <= len(d) - 4 and struct.unpack_from("<H", d)[0] in (0x07D4, 0x07D0, 0x07D2): ok.append(d)
+    fr[n] = ok[0]
+U = open(ROOT + "/App/app/uart.c").read()
+f = U[U.index("static void k10_sat_pass("):U.index("/* 0x07D2: settings and channels")]
+sw = U[U.index("void UART_K10_AppCommands(void)"):]; sw = sw[:sw.index("\n}\n") + 3]
+C = r"""
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "%s/App/apps/sat_pass.h"
+static uint8_t nor[4096]; static int erased;
+static void PY25Q16_SectorErasePhysical(uint32_t a) { if (a != SAT_PASS_BASE) puts("BAD"); memset(nor, 0xFF, 4096); erased++; }
+static void PY25Q16_WriteBufferPhysical(uint32_t a, const void *p, uint32_t n) { for (uint32_t i = 0; i < n; i++) nor[a - SAT_PASS_BASE + i] &= ((const uint8_t *)p)[i]; }
+static bool sat; static uint32_t due[2]; static bool APP_PhoneWelcome(void) { return sat; } static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; } static void K10_PROTO_SatPass(uint32_t a, uint32_t l) { due[0] = a; due[1] = l; }
+%s
+enum { UART_PORT_BLE }; static struct { struct { uint16_t ID, Size; } Header; uint8_t d[250]; } BLE_Command; static bool avail; static int tuned, handled;
+static void K10_BLE_ModalTick(void) {} static void K10_AUDIO_Service10ms(void) {} static bool UART_IsCommandAvailable(int p) { (void)p; return avail; } static uint8_t k10_app_state(void) { return sat ? 0 : 2; }
+static void APP_PhoneTuned(void) { tuned++; }
+static void UART_HandleCommand(int p) { (void)p; handled++; if (BLE_Command.Header.ID == 0x07D4) k10_sat_pass(BLE_Command.d, BLE_Command.Header.Size); }
+%s
+static int run(const uint8_t *b, int n, bool s) { memcpy(&BLE_Command, b, n); sat = s; avail = true; handled = tuned = 0; UART_K10_AppCommands(); return handled * 10 + tuned; }
+#define D(n, ...) static const uint8_t n[] = { __VA_ARGS__ };
+%s
+int main(void) {
+    memset(nor, 0x55, 4096);
+    int q[5]; q[0] = run(PAGE, sizeof PAGE, true) + (due[1] ? 1000 : 0); q[1] = run(TUNE, sizeof TUNE, true); q[2] = run(RELOAD, sizeof RELOAD, true); q[3] = run(TUNE, sizeof TUNE, false); q[4] = run(PAGE, sizeof PAGE, false);
+    printf("%%d %%d %%d %%d %%d\n", q[0], q[1], q[2], q[3], q[4]);
+    for (int i = 0; i < 128; i++) printf("%%02x", nor[i]);
+    uint8_t x[128]; memcpy(x, PAGE, 128); x[3] = 0; x[2] = 60; int e = erased; run(x, 128, true); printf("\n%%d\n%%u %%u\n", erased - e, due[0], due[1]); }
+""" % (ROOT, f, sw, "\n".join("D(%s, %s)" % (n, ",".join(map(str, b[:4 + struct.unpack_from("<H", b, 2)[0]]))) for n, b in fr.items()))
+with tempfile.TemporaryDirectory() as d:
+    open(d + "/t.c", "w").write(C); subprocess.run(["cc", "-std=gnu11", "-w", "-fsanitize=address,undefined", "-o", d + "/t", d + "/t.c"], check=True, env={k: v for k, v in os.environ.items() if k not in ("CC", "LIBRARY_PATH")})
+    o = subprocess.run([d + "/t"], capture_output=True, text=True, check=True).stdout.split("\n")
+bad = 0
+def ck(ok, what):
+    global bad; bad += not ok; print("ok  " if ok else "FAIL", what)
+ck(o[0] == "10 11 11 0 10", "under Sat the pass, the tuning and the reload are taken; under another app the pass only")
+page = bytes.fromhex(o[1]); ck(struct.unpack_from("<I", page)[0] == ks.MAGIC and page[4:] == fr["PAGE"][4:128], "the pass is in flash as Plus 1.2 sent it")
+ck(o[3] == "1800000000 1800000600", "Sat is to open for it, unless it runs already")
+ck(o[2] == "0", "a cut-off pass leaves the old one")
+sys.argv = ["emu"] + sys.argv[1:]; src = open(ROOT + "/App/apps/sat/test/emu.py").read()
+g = {"__file__": ROOT + "/App/apps/sat/test/emu.py", "__name__": "emu"}; exec(compile(src[:src.index("aos, geo, demo =")], "emu", "exec"), g)
+rx, tx = struct.unpack_from("<II", fr["TUNE"], 4); T0 = g["T0"]
+e = g["Sat"](None, T0 + 100, 14, phone=[(3, page[4:]), (7, (rx, tx))], shots=[("plus12", 11)]).run().shot()
+first = next(x for x in e.tunes if x[5]); ck(first[0] <= T0 + 105 and abs(first[1] - 437_800_000) < 11000 and e.sound, f"Sat open, Plus 1.2 sends the pass: heard after {first[0] - T0 - 103} s")
+ck(e.byphone and e.vfo == (rx, tx), "then Plus 1.2 tunes: its frequencies stay")
+print("FAILED" if bad else "all passed"); sys.exit(bad > 0)

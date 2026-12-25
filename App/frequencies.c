@@ -166,6 +166,12 @@ int32_t TX_freq_check(const uint32_t Frequency)
     if (RX_freq_check(Frequency))
         return -1;
 
+#ifdef ENABLE_K10
+    /* never transmit in the aeronautical band 108-137 MHz, whatever F Lock says */
+    if (Frequency >= 10800000 && Frequency < 13700000)
+        return -1;
+#endif
+
     switch (gSetting_F_LOCK)
     {
         case F_LOCK_DEF:

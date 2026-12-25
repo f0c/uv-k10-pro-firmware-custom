@@ -57,9 +57,10 @@
  *      tx_power (the PA setting of the app's own transmissions);
  *      gps_position: fresh position supplied by a connected K5Viewer host */
 /* The UV-K10 Pro has its own ABI numbers, from 16 up: this firmware runs only
- * the apps built for the same number. An older app is not started, the radio
- * shows its name and UPDATE APP; one built for a newer firmware (or for the
- * UV-K1) shows UPDATE APP / UPDATE FIRMWARE the same way.
+ * the apps built for the same number, and those of the upstream firmware (ABI 1)
+ * but a few that work the UV-K1's hardware directly (app_abi_ok in app_overlay.c).
+ * An app that may not run is not started, the radio shows its name and UPDATE APP;
+ * one built for a newer firmware UPDATE FIRMWARE.
  * Raise APP_ABI_K10 by one in the release whose firmware must not run the apps
  * of the release before it (a service changed, an app fix the firmware relies
  * on), and publish every app with it.
@@ -219,6 +220,10 @@ enum {
  * Past that, the run's later changes are kept on EXIT only, and a switch-off
  * resumes on the last one logged. An app started by a hand-off reads the same
  * message again (handoff_read) after a resume. */
+
+#if defined(ENABLE_K10) || defined(APP_K10)
+typedef struct { uint32_t rx, tx; uint16_t ctcss; uint8_t am, open; } app_k10_tune_t;   /* Hz, 0.1 Hz (0 none) */
+#endif
 
 typedef struct app_api {
     /* Fixed four-byte prefix; services remain naturally pointer-aligned. */
@@ -570,10 +575,24 @@ typedef struct app_api {
      *   the side key (the log).
      * APP_K10_TIME: the clock, see below. */
     int      (*k10_aprs)(uint8_t op, void *p, uint16_t n);
+
+    /* ---- UV-K10 Pro tuning (firmware 1.3.6, probe api_size >= APP_API_SIZE_K10_TUNE) ----
+     * The selected VFO in RAM to a receive and a transmit frequency (Hz), CTCSS
+     * for the transmitter, FM or AM, with open the squelch open: tx_state, tx_set_params and
+     * tx_power then work for them, TX lock included. A step within the band only
+     * moves the synthesizer, without a gap in the audio; otherwise the receiver is
+     * set up anew: set_af and audio_path again. The loader restores the VFO when
+     * the app returns. False: refused.
+     * rx 0 only announces the app. While it runs the phone may tune too, and with open its
+     * frequencies then stay: rx_freq and tx_freq tell them.
+     * With open the receive audio also goes to the phone when it asks for it: such an app must not use the ADC, polls get_key every 10 ms or so, and keeps
+     * its stack out of the audio buffers (tools/check_app_stack.py tests that). */
+    bool     (*k10_tune)(const app_k10_tune_t *t);
 #endif
 } app_api_t;
 #define APP_API_SIZE_K10 424u
 #define APP_API_SIZE_K10_APRS 428u
+#define APP_API_SIZE_K10_TUNE 432u
 enum { APP_K10_APRS_POSITION = 0, APP_K10_APRS_LOG_TX = 1, APP_K10_APRS_ONESHOT = 2,
        APP_K10_APRS_LOG_COUNT = 3, APP_K10_APRS_LOG_GET = 4, APP_K10_APRS_LOG_RX = 5,
        APP_K10_APRS_VIEW = 6, APP_K10_TIME = 7 };
@@ -610,7 +629,7 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, tx_power) == 400u &&
                offsetof(app_api_t, gps_position) == 404u &&
 #if defined(ENABLE_K10) || defined(APP_K10)
-               sizeof(app_api_t) == APP_API_SIZE_K10_APRS,
+               sizeof(app_api_t) == APP_API_SIZE_K10_TUNE,
 #else
                sizeof(app_api_t) == 408u,
 #endif

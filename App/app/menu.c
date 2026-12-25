@@ -2214,6 +2214,10 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
         Direction = -Direction;
     }
 
+    // BatCal edits an ADC divisor: a larger one shows a lower voltage.
+    if (UI_MENU_GetCurrentMenuId() == MENU_BATCAL && gIsInSubMenu)
+        Direction = -Direction;
+
     if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && gIsInSubMenu && edit_index >= 0)
     {   // change the character
         if (edit_index < 10 && Direction != 0)

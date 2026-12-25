@@ -24,7 +24,7 @@
 #define SAT_IVALS    { 5u, 10u, 20u, 30u, 60u, 90u, 120u }
 #define SAT_IVALS_N  7u
 
-#define SAT_TX_APP_NAME   "Sat"
+#define SAT_TX_APP_NAME   "Sat Sim"
 #define SAT_SET_APP_NAME  "Sat Set"
 #define SAT_HANDOFF_RETURN 1u
 

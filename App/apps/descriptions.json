@@ -195,12 +195,8 @@
   "en": "Sends sequential tone calls (ZVEI, CCIR) from your presets on the current channel.",
   "zh": "在当前频道发送你预设的选呼音（ZVEI、CCIR）。"
  },
- "SatSet.app": {
-  "en": "Settings for Sat: frequency, pause, max elevation, orbit, speed, power and level.",
-  "zh": "Sat 的设置：频率、间隔、最大仰角、轨道高度、倍速、功率和电平。"
- },
  "Sat.app": {
-  "en": "Satellite downlink simulator: the radio plays a LEO satellite pass, the TX frequency follows the Doppler curve while it sends APRS frames. For testing receivers and apps; transmit only where your licence allows.",
-  "zh": "卫星下行模拟：电台模拟一次低轨卫星过境，发射频率按多普勒曲线变化，同时发 APRS 帧。用来测试接收机和 app；只在执照允许的频率上发射。"
+  "en": "Working a satellite pass: sky plot, countdown, azimuth, elevation, distance, Doppler on both frequencies, and PTT to talk through FM satellites. The passes come from the satellite page of the phone app.",
+  "zh": "卫星过境界面：天空图、倒计时、方位、仰角、距离，收发频率自动修正多普勒，按 PTT 可经 FM 卫星通话。过境数据由手机 App 的卫星页传来。"
  }
 }

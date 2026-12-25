@@ -25,11 +25,11 @@ VALUES = [
 ROWS = ["Freq", "Pause", "Max El", "Orbit", "Speed", "Power", "Level"]
 
 a = Assets("SATSET")
-a.prefix("CFG_PROXY", struct.pack("<I16sHBBI", PROXY_MAGIC, b"Sat".ljust(16, b"\0"),
+a.prefix("CFG_PROXY", struct.pack("<I16sHBBI", PROXY_MAGIC, b"Sat Sim".ljust(16, b"\0"),
                                   OFF, LEN, 0, SAT_MAGIC))
 a.text("T_TITLE", "SAT SET")
 a.const("T_TITLE_CHARS", 7)
-a.text("T_NOTX", "Sat not found")
+a.text("T_NOTX", "No Sat Sim")
 a.table("T_ROW", [r.ljust(7) for r in ROWS], stride=8)
 STRIDE, PER = 11, 8
 blob = b""
