@@ -5,6 +5,8 @@
 #include <string.h>
 #include "app/k10_aprs.h"
 #include "app/k10_audio.h"
+#include "app/k10_proto.h"
+#include "apps/app_overlay.h"
 #include "app/k10_aprs_rx.h"
 #include "app/k10_clock.h"
 #include "app/k10_gps.h"
@@ -387,6 +389,18 @@ int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
         const bool o = gOneshot;
         gOneshot = false;
         return o;
+    }
+    case APP_K10_SI: {
+        K10_SiStatus_t st;
+        const bool first = APP_PhoneWelcome() != APP_PHONE_SW;
+        APP_PhoneSw();
+        if (n || first)
+            K10_AUDIO_App(!n || ((const uint8_t *)p)[0] != 3u);     /* 3: the app searches, muted */
+        if (n > 1u && ((const uint8_t *)p)[0] == 1u)
+            K10_AUDIO_Hold(true);
+        K10_PROTO_SiRemote((const uint8_t *)p, n, &st);
+        memcpy(p, &st, sizeof(st));
+        return 1;
     }
     case APP_K10_APRS_LOG_COUNT:
         return gLogCount;

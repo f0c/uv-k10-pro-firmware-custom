@@ -148,7 +148,7 @@ enum {
 
 /* Keep the small zero-initialized state together so callbacks can address it
  * from one base. The nonzero RNG seed stays separate to keep this in .bss. */
-#define APP_SHORTCUT_COUNT 8u   /* positions used by app_shortcut_index() */
+#define APP_SHORTCUT_COUNT 9u   /* positions used by app_shortcut_index() */
 
 static struct {
     uint16_t asset_size;
@@ -1518,6 +1518,7 @@ static int8_t app_shortcut_index(uint8_t shortcut)
     if (shortcut == APP_SHORTCUT_APRS)     return SHORTCUT_POS(5);
     if (shortcut == APP_SHORTCUT_APRSLOG)  return SHORTCUT_POS(6);
     if (shortcut == APP_SHORTCUT_SAT)      return SHORTCUT_POS(7);
+    if (shortcut == APP_SHORTCUT_SWRADIO)  return SHORTCUT_POS(8);
     return -1;
 }
 _Static_assert(APP_SLOT_COUNT < 0xFFu, "0xFF marks a shortcut no app holds");
@@ -1732,7 +1733,9 @@ static void app_screen_save(uint32_t base, uint16_t asset_size, uint8_t *ws)
 /* k10_tune (app_api.h): app/k10_proto.c's live tune, undone by app_tune_restore. */
 static struct { bool on, phone, reload; uint8_t sql, sql_user, cross; uint16_t screen, freq; } app_tune;
 
-bool APP_PhoneWelcome(void) { return app_tune.on; }     /* Sat runs: the phone's commands as on the main screen */
+static bool app_sw;
+uint8_t APP_PhoneWelcome(void) { return app_tune.on ? APP_PHONE_SAT : app_sw ? APP_PHONE_SW : APP_PHONE_NONE; }
+void APP_PhoneSw(void)      { app_sw = true; }
 void APP_PhoneTuned(void)   { app_tune.phone = true; }  /* it knows the transponder and the tone: it goes on tuning */
 bool APP_PhoneReload(void)                              /* it is done; the settings come back when the app ends */
 {
@@ -2065,6 +2068,7 @@ static uint8_t app_launch(uint8_t slot)
 #ifdef ENABLE_K10
     /* The squelch capture (TIM3 + DMA on the ADC) would keep running under
      * the app and break its own ADC reads (af_capture, battery). */
+    app_sw = false;
     K10_AUDIO_Pause();
     STACK_WatermarkInit();      /* the APP_LENT buffers are the app's now */
     K10_CRASH_Pause();          /* apps may work for long without the keys */
@@ -2093,6 +2097,7 @@ static uint8_t app_launch(uint8_t slot)
     gTxVfo         = saved_tx;
     gCurrentVfo    = saved_current;
 #ifdef ENABLE_K10
+    app_sw = false;
     app_tune_restore();
 #endif
     RADIO_ConfigureSquelchAndOutputPower(gTxVfo); /* drop a tx_power override */

@@ -24,7 +24,7 @@ C = r"""
 static uint8_t nor[4096]; static int erased;
 static void PY25Q16_SectorErasePhysical(uint32_t a) { if (a != SAT_PASS_BASE) puts("BAD"); memset(nor, 0xFF, 4096); erased++; }
 static void PY25Q16_WriteBufferPhysical(uint32_t a, const void *p, uint32_t n) { for (uint32_t i = 0; i < n; i++) nor[a - SAT_PASS_BASE + i] &= ((const uint8_t *)p)[i]; }
-static bool sat; static uint32_t due[2]; static bool APP_PhoneWelcome(void) { return sat; } static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; } static void K10_PROTO_SatPass(uint32_t a, uint32_t l) { due[0] = a; due[1] = l; }
+static bool sat; static uint32_t due[2]; enum { APP_PHONE_NONE, APP_PHONE_SAT, APP_PHONE_SW }; static bool siact; static void K10_PROTO_SiTick10ms(void) {} static bool K10_PROTO_SiActive(void) { return siact; } static uint8_t APP_PhoneWelcome(void) { return sat; } static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; } static void K10_PROTO_SatPass(uint32_t a, uint32_t l) { due[0] = a; due[1] = l; }
 %s
 enum { UART_PORT_BLE }; static struct { struct { uint16_t ID, Size; } Header; uint8_t d[250]; } BLE_Command; static bool avail; static int tuned, handled;
 static void K10_BLE_ModalTick(void) {} static void K10_AUDIO_Service10ms(void) {} static bool UART_IsCommandAvailable(int p) { (void)p; return avail; } static uint8_t k10_app_state(void) { return sat ? 0 : 2; }

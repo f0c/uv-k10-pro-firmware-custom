@@ -118,6 +118,7 @@
 #define APP_SHORTCUT_BEAM     0x08u
 #define APP_SHORTCUT_TONECALL 0x03u
 #define APP_SHORTCUT_APRS     0x05u   /* APRS TX: side-key action APRS */
+#define APP_SHORTCUT_SWRADIO  0x09u   /* SW Radio: opened when the phone starts the Si4732 */
 #define APP_SHORTCUT_SAT      0x07u   /* Sat: opened by the pass the phone sent */
 #define APP_SHORTCUT_APRSLOG  0x06u   /* APRS Log: K10 received-frame popup and log */
 
@@ -233,7 +234,9 @@ void APP_NotifySlotChanged(void);
 void APP_ScheduleAprsPosUpdate(int32_t lat_ude, int32_t lon_ude, bool immediate);
 void APP_FlushAprsPosUpdate(bool force);
 bool APP_GetAprsFixedPos(int32_t *lat_ude, int32_t *lon_ude);
-bool APP_PhoneWelcome(void);    /* the app that runs works with the phone (Sat, k10_tune) */
+enum { APP_PHONE_NONE, APP_PHONE_SAT, APP_PHONE_SW };
+uint8_t APP_PhoneWelcome(void); /* the app that runs works with the phone: Sat (k10_tune), SW Radio (APP_K10_SI) */
+void APP_PhoneSw(void);
 void APP_PhoneTuned(void);
 bool APP_PhoneReload(void);     /* false: no such app, reload now */
 #endif

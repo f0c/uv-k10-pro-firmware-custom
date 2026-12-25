@@ -1064,7 +1064,7 @@ static void k10_sat_pass(const uint8_t *b, uint16_t len)
     if (len < SAT_PASS_HEAD || b[1] > SAT_PASS_POINTS || len < SAT_PASS_HEAD + 4u * b[1])
         return;
     const bool clear = b[0] & SAT_PASS_CLEAR;
-    if (!APP_PhoneWelcome())        /* Sat opens by itself for it */
+    if (APP_PhoneWelcome() != APP_PHONE_SAT)        /* Sat opens by itself for it */
         K10_PROTO_SatPass(rd32(b + 4), clear ? 0u : rd32(b + 8));
     PY25Q16_SectorErasePhysical(SAT_PASS_BASE);
     if (clear)
@@ -1916,6 +1916,7 @@ void UART_HandleCommand(uint32_t Port)
             } Reply;
             Reply.Header.ID   = 0x07D7;
             Reply.Header.Size = sizeof(Reply.Data);
+            K10_AUDIO_Hold(false);
             K10_PROTO_SiRemote(pUART_Command->Data, pUART_Command->Header.Size, &Reply.Data);
             SendReply(Port, &Reply, sizeof(Reply));
             break;
@@ -2103,16 +2104,26 @@ void UART_HandleCommand(uint32_t Port)
 void UART_K10_AppCommands(void)
 {
     K10_BLE_ModalTick();
+    if (APP_PhoneWelcome() == APP_PHONE_SW) {
+        K10_PROTO_SiTick10ms();
+        if (!K10_PROTO_SiActive())      /* stopped, SW Radio is about to end: the main screen answers the rest */
+            return;
+    }
     K10_AUDIO_Service10ms();
     if (!UART_IsCommandAvailable(UART_PORT_BLE))
         return;
     switch (BLE_Command.Header.ID) {
     case 0x07D0:    /* tune, and back to the settings: Sat only */
     case 0x07D2:
-        if (!APP_PhoneWelcome())
+        if (APP_PhoneWelcome() != APP_PHONE_SAT)
             break;
         APP_PhoneTuned();
-        /* fall through */
+        UART_HandleCommand(UART_PORT_BLE);
+        break;
+    case 0x07D6:    /* the Si4732: SW Radio only */
+        if (APP_PhoneWelcome() == APP_PHONE_SW)
+            UART_HandleCommand(UART_PORT_BLE);
+        break;
     case 0x07D4:    /* the pass for Sat */
     case 0x02BC:    /* handshake */
     case 0x02C3:    /* read flash */

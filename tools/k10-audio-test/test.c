@@ -27,7 +27,7 @@ bool FUNCTION_IsRx(void) { return true; } bool K10_PROTO_SiActive(void) { return
 void K10_PROTO_Wake(void) {} bool K10_PROTO_CalTxActive(void) { return false; } void K10_BLE_ClearScratch(void) {} static bool in_app, pa_on; bool APP_OverlayRunning(void) { return in_app; }
 bool BK4819_IsGpioOutSet(int g) { return pa_on; } int16_t BK4819_GetRSSI_dBm(void) { return -101; }
 VFO_Info_t *gRxVfo, *gTxVfo; uint8_t gBatteryDisplayLevel, gInputBoxIndex; bool gPttIsPressed, gWasFKeyPressed; int8_t gScanStateDir;
-uint32_t SCHEDULER_GetTick10ms(void) { return 0; } uint16_t BK4819_ReadRegister(int r) { return 0; } uint8_t SETTINGS_FetchAprsOptions(void) { return 0; }
+static uint32_t ticks; uint32_t SCHEDULER_GetTick10ms(void) { return ticks; } uint16_t BK4819_ReadRegister(int r) { return 0; } uint8_t SETTINGS_FetchAprsOptions(void) { return 0; }
 bool APP_AprsStation(char *c, uint8_t *r) { return false; } uint8_t APP_RunNamedService(const char *n) { return 1; } int TX_freq_check(uint32_t f) { return 0; }
 bool GPIO_IsPttPressed(void) { return false; } bool SerialConfigInProgress(void) { return false; } void BACKLIGHT_TurnOn(void) {}
 bool K10_Clock_EditActive(void) { return false; } void K10_Clock_ShortText(char *s, uint32_t utc) { strcpy(s, "12-06 13:46"); } uint32_t K10_Clock_Local(void) { return 1765028800u; }
@@ -198,6 +198,9 @@ int main(void)
         ck(!seqerr && !hdrerr, "  the frames follow each other and decode");
         pa_on = true; K10_AUDIO_Service10ms(); ck(!K10_AUDIO_Capturing(), "PTT: stopped while it transmits");
         pa_on = false; K10_AUDIO_Service10ms(); ck(K10_AUDIO_Capturing(), "  and on again afterwards");
+        ticks = 100; K10_AUDIO_Hold(true); K10_AUDIO_Service10ms(); ck(!K10_AUDIO_Capturing(), "tuned on the radio: the audio waits for the phone to ask");
+        K10_AUDIO_Hold(false); K10_AUDIO_Service10ms(); ck(K10_AUDIO_Capturing(), "  it asked: on");
+        K10_AUDIO_Hold(true); K10_AUDIO_Service10ms(); ticks += 599; K10_AUDIO_Service10ms(); const bool w = K10_AUDIO_Capturing(); ticks++; K10_AUDIO_Service10ms(); ck(!w && K10_AUDIO_Capturing(), "  it did not: on after 6 s");
         K10_AUDIO_Set(false); K10_AUDIO_Service10ms(); ck(!K10_AUDIO_Capturing(), "the phone stops it");
         K10_AUDIO_Set(true); K10_AUDIO_Pause(); K10_AUDIO_Service10ms(); ck(!K10_AUDIO_Capturing(), "the next app starts without it"); K10_AUDIO_Set(false); in_app = false;
     }

@@ -101,17 +101,17 @@ for l in subprocess.run([OD, '-t', elf], capture_output=True, text=True).stdout.
 have = sym['_estack'] - sym['_app_lent']
 fr = front(k, 'APP_LaunchOverlay')
 key = max(depth(k, f, NOT_IN_APP)[0] for f in k if f.startswith('app_get_key.lto_priv.0'))    # .1 is the Apps menu's
-# under Sat the phone also tunes; its reload waits for the end
-PHONE = tuple(b for b in NOT_IN_APP if b not in ('LiveTune', 'RADIO_')) + ('K10_Reload', 'InitEEPROM')
+# under Sat and SW Radio the phone also tunes; its reload waits for the end
+PHONE = tuple(b for b in NOT_IN_APP if b not in ('LiveTune', 'RADIO_', 'SiRemote', 'SiStop')) + ('K10_Reload', 'InitEEPROM')
 key_phone = max(depth(k, f, PHONE)[0] for f in k if f.startswith('app_get_key.lto_priv.0'))
-print(f'stack {have} B, before the app {fr}, get_key {key} (Sat {key_phone}), interrupts {IRQ}')
+print(f'stack {have} B, before the app {fr}, get_key {key} (Sat, SW Radio {key_phone}), interrupts {IRQ}')
 bad = 0
 rows = []
 for e in glob.glob(ROOT + '/App/apps/*/*.elf'):
     a = load(e)
     own = max(depth(a, f)[0] for f in a)
     need = fr + IRQ + max([own] + [at_service(a, f, w) + n for f in a for w, n in (('key', key), ('other', OTHER))])
-    if any('k10_tune(' in open(c).read() for c in glob.glob(os.path.dirname(e) + '/*.c')):      # it leaves the APP_LENT buffers to the audio, whose interrupt nests too
+    if any(re.search(r'k10_tune\(|APP_K10_SI', open(c).read()) for c in glob.glob(os.path.dirname(e) + '/*.c')):      # it leaves the APP_LENT buffers to the audio, whose interrupt nests too
         need += 170 + max(0, own + key_phone - (need - fr - IRQ)) + sym['__bss_end__'] - sym['_app_lent']
     odd = any(v[2] for v in a.values())
     rows.append((have - need, os.path.basename(e)[:-4], own, need, odd))

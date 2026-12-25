@@ -573,7 +573,12 @@ typedef struct app_api {
      * APP_K10_APRS_VIEW: firmware before 1.3.3: 1 once when it launched the log viewer for
      *   a frame just received on the main screen (a popup), 0 from the menu or
      *   the side key (the log).
-     * APP_K10_TIME: the clock, see below. */
+     * APP_K10_TIME: the clock, see below.
+     * APP_K10_SI (firmware 1.3.6): the Si4732 as the phone works it, both together. p = the
+     *   data of command 0x07D6, n bytes (0: only ask), replaced by the 16 bytes of its answer
+     *   0x07D7 (App/app/k10_proto.h). The phone's own commands go on while the app runs, and
+     *   the audio to it; a request of one byte, 3, stops the
+     *   audio until the next tune: the app searches with si_io. Else it keeps off that, the ADC and deep stacks, as with k10_tune. */
     int      (*k10_aprs)(uint8_t op, void *p, uint16_t n);
 
     /* ---- UV-K10 Pro tuning (firmware 1.3.6, probe api_size >= APP_API_SIZE_K10_TUNE) ----
@@ -595,7 +600,7 @@ typedef struct app_api {
 #define APP_API_SIZE_K10_TUNE 432u
 enum { APP_K10_APRS_POSITION = 0, APP_K10_APRS_LOG_TX = 1, APP_K10_APRS_ONESHOT = 2,
        APP_K10_APRS_LOG_COUNT = 3, APP_K10_APRS_LOG_GET = 4, APP_K10_APRS_LOG_RX = 5,
-       APP_K10_APRS_VIEW = 6, APP_K10_TIME = 7 };
+       APP_K10_APRS_VIEW = 6, APP_K10_TIME = 7, APP_K10_SI = 8 };
 /* APP_K10_TIME (firmware 1.2.1): p = uint32_t[2], n = 8: [0] UTC Unix seconds
  * from the RTC, [1] local minus UTC (seconds); returns 0 without a clock. */
 /* One APRS log record for APP_K10_APRS_LOG_GET. */

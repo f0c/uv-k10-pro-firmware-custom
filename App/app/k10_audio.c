@@ -22,6 +22,7 @@
 #include "driver/k10_ble.h"
 #include "board.h"
 #include "driver/bk4819.h"
+#include "scheduler.h"
 #include "functions.h"
 #include "py32f071_ll_adc.h"
 #include "py32f071_ll_bus.h"
@@ -281,6 +282,11 @@ void K10_AUDIO_Pause(void)
  * stack must stay above the APP_LENT buffers: tools/check_app_stack.py. */
 void K10_AUDIO_App(bool on) { sApp = on; }
 
+/* Tuned on the radio while the phone listens: the phone app asks where the receiver is
+ * only when no audio comes. So the audio waits until it has asked, 6 s at most. */
+static uint32_t sHold;
+void K10_AUDIO_Hold(bool on) { sHold = on ? SCHEDULER_GetTick10ms() + 600u : 0u; }
+
 uint8_t K10_AUDIO_Set(bool on)
 {
     if (on && !K10_BLE_Linked())
@@ -326,7 +332,9 @@ void K10_AUDIO_Service10ms(void)
         K10_AUDIO_Set(false);
     /* squelch open (or Si4732 active while phone wants audio), and the phone wants audio or the standby screen decodes APRS */
     const bool app = APP_OverlayRunning();   /* called from its get_key then: not while it transmits */
-    const bool rx = app ? sOn && sApp && !BK4819_IsGpioOutSet(BK4819_GPIO1_PIN29_PA_ENABLE) :
+    if (sHold && (int32_t)(SCHEDULER_GetTick10ms() - sHold) >= 0)
+        sHold = 0;
+    const bool rx = app ? sOn && sApp && !sHold && !BK4819_IsGpioOutSet(BK4819_GPIO1_PIN29_PA_ENABLE) :
                     (FUNCTION_IsRx() && (sOn || gScreenToDisplay == DISPLAY_MAIN)) ||
                     (sOn && K10_PROTO_SiActive());
     const bool adc_free = au_on || (LL_ADC_REG_GetTriggerSource(ADC1) == LL_ADC_REG_TRIG_SOFTWARE &&
@@ -350,10 +358,8 @@ void K10_AUDIO_Service10ms(void)
     static uint8_t wait;
     if (sOn && au_on && ++wait >= 100u) {
         wait = 0;
-        if (app)
-            sLevel[0] = sLevel[1] = (uint8_t)-BK4819_GetRSSI_dBm();
-        else if (!K10_PROTO_SiRsq(&sLevel[0], &sLevel[1]))
-            sLevel[0] = sLevel[1] = (uint8_t)-gK10VfoRssi[gEeprom.RX_VFO];
+        if (!K10_PROTO_SiRsq(&sLevel[0], &sLevel[1]))
+            sLevel[0] = sLevel[1] = (uint8_t)-(app ? BK4819_GetRSSI_dBm() : gK10VfoRssi[gEeprom.RX_VFO]);
     }
 
     if (sOn && sHead != sTail && K10_BLE_SendAudio(sFrame[sTail % AU_SLOTS], K10_AUDIO_PAYLOAD)) {

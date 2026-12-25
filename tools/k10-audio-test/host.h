@@ -109,6 +109,15 @@ typedef int DCS_CodeType_t;
 static bool gSetting_k10_gps, gRequestSaveSettings, gScanUseCssResult;
 static DCS_CodeType_t gScanCssResultType; static uint8_t gScanCssResultCode;
 static int APP_StagedChannel(uint16_t ch) { (void)ch; return 0; }
+#ifndef HOST_SI
+#define HOST_SI
+enum { APP_K10_SI = 8 };
+typedef struct { uint8_t b[16]; } K10_SiStatus_t;
+static void APP_PhoneSw(void) {}
+enum { APP_PHONE_SW = 2 };
+static uint8_t APP_PhoneWelcome(void) { return 0; }
+static void K10_PROTO_SiRemote(const uint8_t *p, uint16_t n, K10_SiStatus_t *o) { memset(o, 0, sizeof *o); }
+#endif
 #ifndef HOST_BK
 #define HOST_BK
 #define BK4819_GPIO1_PIN29_PA_ENABLE 1

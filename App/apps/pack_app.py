@@ -58,6 +58,7 @@ SHORTCUTS = {
     "tonecall": cdefine("app_overlay.h", "APP_SHORTCUT_TONECALL"),
     "aprs": cdefine("app_overlay.h", "APP_SHORTCUT_APRS"),
     "aprslog": cdefine("app_overlay.h", "APP_SHORTCUT_APRSLOG"),
+    "swradio": cdefine("app_overlay.h", "APP_SHORTCUT_SWRADIO"),
     "sat": cdefine("app_overlay.h", "APP_SHORTCUT_SAT"),
 }
 CAPABILITIES = {

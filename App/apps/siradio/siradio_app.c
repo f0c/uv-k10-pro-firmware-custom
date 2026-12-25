@@ -1,15 +1,15 @@
 /*
  * SW Radio - overlay app for the UV-K10 Pro's Si4732 (AM / shortwave / SSB,
- * plus FM). Needs the K10 port's API extension (si_io / si_patch / si_refclk,
- * app_api.h). Power-up, tuning and RSQ follow stock 8.02.16 (0x8019cac,
- * 0x801a060, 0x8019e5c, 0x8019bdc); the SSB patch is stock's, in external
- * flash at 0xA0000.
+ * plus FM). The firmware works the chip (App/app/k10_proto.c, K10_PROTO_SiRemote);
+ * this is its screen and its keys (APP_K10_SI, firmware 1.3.6). The phone app's
+ * shortwave page does the same with command 0x07D6, so both work together: a
+ * station tuned on one shows on the other, and the audio goes to the phone. The
+ * firmware opens this app when the phone starts the receiver.
  *
- * Keys: UP/DOWN tune (hold = repeat) · MENU or V/M: mode FM/AM/LSB/USB ·
+ * Keys: LEFT/RIGHT (UP/DOWN) tune one step, held: search (FM and AM) or repeat (SSB) · MENU or V/M: mode FM/AM/LSB/USB ·
  *   * step · 2 or A/B: bandwidth · 0 or BAND: next broadcast band ·
  *   F + 0/4-9 (or F F, then any digits) = frequency in kHz, F/MENU to set
  *   it, EXIT to cancel · EXIT quits.
- * SSB below 1 kHz is the BFO (property 0x0100), the display shows the sum.
  */
 
 #include <stdint.h>
@@ -30,11 +30,20 @@ typedef struct __attribute__((packed)) {   /* saved: within the 16-byte local co
     uint8_t  mode, st, bwv;
 } saved_t;
 
+typedef struct __attribute__((packed)) {   /* K10_SiStatus_t */
+    uint8_t  status, active, mode, bw;
+    uint32_t hz;
+    int16_t  bfo;
+    uint8_t  agc, vol, rssi, snr, present, muted;
+} status_t;
+_Static_assert(sizeof(status_t) == 16, "K10_SiStatus_t");
+
 struct globals {
-    uint8_t  inLen, rssi, snr, powered;
+    uint8_t  inLen;
     bool     running, entry, ok, fArm;
     char     in[6];
     cfg_t    c;
+    status_t st;
     const app_api_t *A;
 };
 static struct globals g;
@@ -57,97 +66,62 @@ static const uint32_t kStep[3][6] = {
 /* AM_CHANNEL_FILTER codes 0..6 = 6/4/3/2/1/1.8/2.5 kHz; SSB AUDIOBW 0..5 = 1.2/2.2/3/4/0.5/1 kHz */
 static const char kBwAm[7][4]  = { "6k", "4k", "3k", "2k", "1k", "1.8", "2.5" };
 static const char kBwSsb[6][4] = { "1.2", "2.2", "3k", "4k", ".5k", "1k" };
-/* broadcast bands, kHz */
-static const uint16_t kBand[] = { 531, 3200, 3900, 4750, 5900, 7200, 9400, 11600, 13570,
-                                  15100, 17480, 18900, 21450, 25670 };
+/* broadcast bands, kHz: nextBand goes to their start, the search through them */
+#define BANDS 14u
+static const uint16_t kBand[BANDS][2] = {
+    { 531, 1602 },    { 3200, 3400 },   { 3900, 4000 },   { 4750, 5060 },   { 5900, 6200 },
+    { 7200, 7450 },   { 9400, 9900 },   { 11600, 12100 }, { 13570, 13870 }, { 15100, 15830 },
+    { 17480, 17900 }, { 18900, 19020 }, { 21450, 21850 }, { 25670, 26100 },
+};
 
 static void clearLine(uint8_t l) { for (uint8_t x = 0; x < 128; x++) A->fb[l][x] = 0; }
 
 /* ---------------------------------------------------------------- Si4732 */
-static bool io(const uint8_t *c, uint8_t n, uint8_t *r, uint8_t rn, uint16_t ms)
+/* n bytes of a 0x07D6 command in b; the answer into g.st */
+static bool svc(uint8_t *b, uint16_t n)
 {
-    return A->si_io(c, n, r, rn, ms);
-}
-static void prop(uint16_t p, uint16_t v)
-{
-    const uint8_t c[6] = { 0x12, 0, (uint8_t)(p >> 8), (uint8_t)p, (uint8_t)(v >> 8), (uint8_t)v };
-    io(c, 6, 0, 0, 20);
-}
-static void powerDown(void)
-{
-    static const uint8_t c[1] = { 0x11 };
-    if (g.powered) io(c, 1, 0, 0, 20);
-    g.powered = 0;
+    const int k = A->k10_aprs(APP_K10_SI, b, n);
+    for (uint8_t i = 0; i < sizeof(g.st); i++) ((uint8_t *)&g.st)[i] = b[i];
+    return k == 1;
 }
 static bool isSsb(void) { return g.c.mode >= M_LSB; }
 static uint8_t si(void) { return isSsb() ? 2 : g.c.mode; }   /* step index */
 
-static void bw(void)
+/* what is on the screen from what is tuned */
+static bool adopt(void)
 {
-    if (g.c.mode == M_AM)
-        prop(0x3102, (uint16_t)(0x0100u | g.c.bw[0]));          /* + line-noise filter */
-    else if (isSsb())                                              /* AVCEN, AFC off, cut filter */
-        prop(0x0101, (uint16_t)(0x9010u | g.c.bw[1]));
+    cfg_t *const c = &g.c;
+    const uint8_t m = g.st.mode;
+    const uint32_t hz = g.st.hz + (m >= M_LSB ? (uint32_t)(int32_t)g.st.bfo : 0u);
+    uint8_t none = 0, *const w = m == M_AM ? &c->bw[0] : m >= M_LSB ? &c->bw[1] : &none;
+    if (m >= M_N || (c->mode == m && c->hz[m] == hz && (w == &none || *w == g.st.bw))) return false;
+    c->mode = m; c->hz[m] = hz; *w = g.st.bw;
+    return true;
 }
-
-static void tune(void)
+/* what: 1 tune, 2 stop; first: volume, AGC and speaker as the app wants them */
+static void command(uint8_t what, bool first)
 {
-    const uint32_t hz = g.c.hz[g.c.mode];
-    uint8_t c[6];
-    uint8_t n = 5;
-    c[0] = 0x40; c[1] = 0x01; c[4] = 0; c[5] = 0;
-    uint16_t v;
-    if (g.c.mode == M_FM) {
-        v = (uint16_t)(hz / 10000u); c[0] = 0x20; n = 4;
-    } else if (isSsb()) {
-        const uint32_t k = (hz + 500u) / 1000u;
-        v = (uint16_t)k;
-        c[1] = g.c.mode == M_USB ? 0x80 : 0x40;
-        c[5] = k >= 1800u;
-        n = 6;
-        prop(0x0100, (uint16_t)(int16_t)((int32_t)hz - (int32_t)(k * 1000u)));   /* SSB_BFO */
-    } else {
-        v = (uint16_t)(hz / 1000u);
-    }
-    c[2] = (uint8_t)(v >> 8); c[3] = (uint8_t)v;
-    io(c, n, 0, 0, 100);
+    uint8_t b[sizeof(status_t)];
+    const uint8_t m = g.c.mode, x = first ? 0u : 0xFFu;
+    const uint32_t hz = g.c.hz[m];
+    b[0] = what; b[1] = m;
+    b[2] = (uint8_t)hz; b[3] = (uint8_t)(hz >> 8); b[4] = (uint8_t)(hz >> 16); b[5] = (uint8_t)(hz >> 24);
+    b[6] = b[7] = 0;
+    b[8] = m == M_AM ? g.c.bw[0] : isSsb() ? g.c.bw[1] : 0xFFu;
+    b[9] = x; b[10] = first ? 63u : 0xFFu; b[11] = x;
+    svc(b, what == 1u ? 12u : 1u);
+    g.ok = g.st.active && !g.st.status;
 }
-
-static void powerUp(void)
+static void tune(void) { command(1, false); }
+/* a mode: the chip starts anew, for SSB with its patch (about 1 s) */
+static void setMode(bool first)
 {
-    powerDown();
-    const uint8_t m = g.c.mode;
-    const uint8_t c[3] = { 0x01, m == M_FM ? 0x10 : isSsb() ? 0x31 : 0x11, 0x05 };
-    g.ok = io(c, 3, 0, 0, 800);
-    if (g.ok && isSsb()) {
+    if (isSsb()) {
         for (uint8_t l = 3; l < 7; l++) clearLine(l);
         A->print_normal("Loading SSB patch...", 0, 127, 4);
         A->blit_full();
-        g.ok = A->si_patch();
     }
-    if (!g.ok) return;
-    g.powered = 1;
-    prop(0x4000, 63);                                  /* RX_VOLUME */
-    {   /* GPO2 = AM/SW antenna path (stock 0x8019ee0): high for AM/SSB, low for FM */
-        static const uint8_t ctl[2] = { 0x80, 0x04 };
-        const uint8_t set[2] = { 0x81, m == M_FM ? 0x00 : 0x04 };
-        io(ctl, 2, 0, 0, 20);
-        io(set, 2, 0, 0, 20);
-    }
-    if (m != M_FM) {
-        prop(0x3302, 0);                               /* soft mute off */
-        prop(0x3103, 0x7800);
-    }
-    prop(0x0201, A->si_refclk());                      /* REFCLK_FREQ calibration */
-    bw();
-    tune();
-}
-
-static void rsq(void)
-{
-    const uint8_t c[2] = { g.c.mode == M_FM ? 0x23 : 0x43, 0x01 };
-    uint8_t r[8];
-    if (g.powered && io(c, 2, r, g.c.mode == M_FM ? 8 : 6, 20)) { g.rssi = r[4]; g.snr = r[5]; }
+    command(1, first);
 }
 
 /* ------------------------------------------------------------------- UI */
@@ -170,7 +144,7 @@ static void drawRsq(bool blit)
     char b[24], *o;
     clearLine(5); clearLine(6);
     if (!g.ok) return;
-    const int16_t dbm = (int16_t)g.rssi - 107;
+    const int16_t dbm = (int16_t)g.st.rssi - 107;
     const int16_t s9 = (g.c.mode == M_FM) ? -93 : -73;
     const int16_t s1 = s9 - 48;
     uint8_t lvl;
@@ -189,7 +163,7 @@ static void drawRsq(bool blit)
         o = putu(o, s);
         lvl = s;
     }
-    *o++ = ' '; o = putu(o, g.rssi); o = put(o, "dBuV N"); o = putu(o, g.snr); *o = 0;
+    *o++ = ' '; o = putu(o, g.st.rssi); o = put(o, "dBuV N"); o = putu(o, g.st.snr); *o = 0;
     A->print_normal(b, 0, 127, 5);
     const uint8_t w = (uint8_t)((uint16_t)lvl * 127u / 13u);   /* 0..13: S0..S9+40 */
     for (uint8_t x = 0; x < w; x++) A->fb[6][x] = 0x3C;
@@ -202,6 +176,7 @@ static void drawStatus(void)
     A->draw_battery();
     A->print_tiny("SI4732", 2, 1, true, true);
     if (g.fArm) A->print_tiny("F", 30, 1, true, true);
+    if (g.st.muted) A->print_tiny("MUTE", 38, 1, true, true);     /* by the phone */
     A->blit_status();
 }
 
@@ -211,6 +186,93 @@ static void drawFreq(void)
     clearLine(1); clearLine(2);
     A->draw_frequency(g.c.hz[g.c.mode] / 10u, 16, 1);
     A->blit_page(2); A->blit_page(3);
+}
+
+/* ---------------------------------------------------------------- search
+ * AM goes through the broadcast bands, on the 9 kHz grid below 1800 kHz (10 kHz with
+ * the 10 kHz step) and 5 kHz above; FM every 100 kHz, 87.5-108 MHz (64-108 when it
+ * starts below). A station is a rise of 6 dB over the lowest RSSI + SNR since the start,
+ * over the chip's own seek thresholds; the search ends past its top and goes back to it.
+ * The firmware keeps the state of before, so that a phone tuning meanwhile is noticed. */
+static void hardTune(uint32_t hz)
+{
+    const bool fm = g.c.mode == M_FM;
+    const uint16_t v = (uint16_t)(hz / (fm ? 10000u : 1000u));
+    const uint8_t c[5] = { fm ? 0x20 : 0x40, 0, (uint8_t)(v >> 8), (uint8_t)v, 0 };
+    static const uint8_t q[1] = { 0x14 };              /* GET_INT_STATUS, until the tune is complete */
+    uint8_t r[1];
+    A->si_io(c, fm ? 4 : 5, 0, 0, 100);
+    for (uint8_t i = 0; i < 40u; i++) {
+        A->delay_ms(5);
+        if (A->si_io(q, 1, r, 1, 20) && (r[0] & 1u)) break;
+    }
+}
+static void mute(uint8_t v)
+{
+    const uint8_t c[6] = { 0x12, 0, 0x40, 0x01, 0, v };
+    A->si_io(c, 6, 0, 0, 20);
+}
+static uint32_t nextHz(uint32_t hz, int8_t d, bool low)
+{
+    const bool fm = g.c.mode == M_FM;
+    uint32_t k = hz / 1000u;
+    const uint32_t s = fm ? 100u : k >= 1800u ? 5u : g.c.step[1] == 3u ? 10u : 9u;
+    k = d > 0 ? (k / s + 1u) * s : (k - 1u) / s * s;
+    if (fm) {
+        const uint32_t lo = low ? 64000u : 87500u;
+        if (k > 108000u) k = lo;
+        else if (k < lo) k = 108000u;
+    } else if (d > 0) {
+        uint8_t i = 0;
+        while (i < BANDS && kBand[i][1] < k) i++;
+        if (i == BANDS) i = 0;
+        if (k < kBand[i][0] || k > kBand[i][1]) k = kBand[i][0];
+    } else {
+        uint8_t i = BANDS;
+        while (i && kBand[i - 1u][0] > k) i--;
+        if (!i) i = BANDS;
+        if (k > kBand[i - 1u][1]) k = kBand[i - 1u][1];
+    }
+    return k * 1000u;
+}
+static void search(uint8_t held)
+{
+    const bool fm = g.c.mode == M_FM;
+    const int8_t d = A->nav_dir(held);
+    uint8_t b[sizeof(status_t)], low = 0xFF, best = 0;
+    uint32_t *const h = &g.c.hz[g.c.mode];
+    const uint32_t start = *h;
+    uint32_t top = start;
+    A->print_tiny("SEARCH", 38, 1, true, true);
+    A->blit_status();
+    b[0] = 3; svc(b, 1);                               /* nothing for the phone meanwhile */
+    mute(3);
+    for (uint16_t left = fm ? 441u : 1100u; ; left--) {
+        const uint8_t key = A->get_key();
+        if (key == APP_KEY_INVALID) held = key;
+        else if (key != held && key != APP_KEY_SAVER && key != APP_KEY_WAKE) { top = *h; break; }
+        svc(b, 0);
+        if (!g.st.active || g.st.mode != g.c.mode || g.st.hz != start) {     /* the phone */
+            mute(0);
+            adopt();
+            b[0] = 0xFF; svc(b, 1);                    /* its audio again */
+            return;
+        }
+        const uint8_t v = (uint8_t)(g.st.rssi + g.st.snr);
+        const bool ok = fm ? g.st.rssi >= 20u && g.st.snr >= 3u : g.st.rssi >= 25u && g.st.snr >= 5u;
+        if (v < low) low = v;
+        if (*h != start && ok && v >= low + 6u && v > best) { best = v; top = *h; }
+        else if (best && (!ok || v + 3u <= best)) break;
+        if (!left) break;
+        *h = nextHz(*h, d, start < 87500000u);
+        hardTune(*h);
+        if (key != APP_KEY_SAVER) drawFreq();
+        A->backlight_update();
+    }
+    *h = top;
+    hardTune(top);                                     /* the firmware may find nothing changed */
+    tune();
+    mute(0);
 }
 
 static void draw(void)
@@ -264,9 +326,9 @@ static void nextBand(void)
     if (g.c.mode == M_FM) { *h = *h < 87500000u ? 87500000u : 64000000u; tune(); return; }
     const uint32_t k = *h / 1000u;
     uint8_t i = 0;
-    while (i < sizeof(kBand) / sizeof(kBand[0]) && kBand[i] <= k) i++;
-    if (i == sizeof(kBand) / sizeof(kBand[0])) i = 0;
-    *h = kBand[i] * 1000u;
+    while (i < BANDS && kBand[i][0] <= k) i++;
+    if (i == BANDS) i = 0;
+    *h = kBand[i][0] * 1000u;
     tune();
 }
 
@@ -295,7 +357,7 @@ static void onKey(uint8_t k)
     switch (k) {
     case APP_KEY_UP:
     case APP_KEY_DOWN: stepTune(A->nav_dir(k)); break;
-    case APP_KEY_MENU: g.c.mode = (uint8_t)((g.c.mode + 1u) % M_N); powerUp(); break;
+    case APP_KEY_MENU: g.c.mode = (uint8_t)((g.c.mode + 1u) % M_N); setMode(false); break;
     case APP_KEY_STAR: {
         uint8_t *s = &g.c.step[si()];
         *s = (uint8_t)(*s + 1u);
@@ -305,7 +367,7 @@ static void onKey(uint8_t k)
     case APP_KEY_2:
         if (g.c.mode == M_AM) g.c.bw[0] = (uint8_t)((g.c.bw[0] + 1u) % 7u);
         else if (isSsb()) g.c.bw[1] = (uint8_t)((g.c.bw[1] + 1u) % 6u);
-        bw();
+        tune();
         break;
     case APP_KEY_0: nextBand(); break;
     case APP_KEY_F: g.fArm = true; break;
@@ -355,53 +417,63 @@ void app_main(const app_api_t *api)
 {
     A = api;
     A->backlight_on();
-    if (A->api_size < APP_API_SIZE_K10 || !A->si_detect || !A->si_detect()) {
+    uint8_t b[sizeof(status_t)];
+    if (A->api_size < APP_API_SIZE_K10 || !svc(b, 0) || !g.st.present) {
         A->display_clear();
-        A->print_normal("No Si4732 / K10 FW", 0, 127, 3);
+        A->print_normal("No Si4732 / FW 1.3.6", 0, 127, 3);
         A->blit_full();
         A->delay_ms(1500);
         return;
     }
     load();
-
-    A->set_af(APP_AF_MUTE);                 /* BK4829 quiet, Si4732 owns the speaker */
-    A->audio_path(true);
-    powerUp();
+    if (g.st.active) { g.ok = true; adopt(); }      /* started by the phone */
+    else setMode(true);
 
     g.running = true;
-    uint8_t held = APP_KEY_INVALID, t = 0;
-    uint16_t heldMs = 0;
+    uint8_t held = APP_KEY_INVALID, up = 0, t = 0;
+    uint16_t down = 0;                              /* polls, about 6 ms each: the audio to the phone wants them */
     bool ignore = true, dirty = true;
     while (g.running) {
         const uint8_t key = A->get_key();
+        const bool saver = key == APP_KEY_SAVER;
         if (ignore) {
             if (key == APP_KEY_INVALID) ignore = false;
-        } else if (key == APP_KEY_SAVER) {
+        } else if (saver) {
             held = APP_KEY_INVALID;
         } else if (key == APP_KEY_INVALID || key == APP_KEY_WAKE || key == APP_KEY_PTT) {
-            held = APP_KEY_INVALID; heldMs = 0;
+            if (up < 3u) up++; else held = APP_KEY_INVALID;       /* a bouncing key is one press */
             if (key == APP_KEY_WAKE) dirty = true;
         } else if (key != held) {
             A->backlight_on();
-            held = key; heldMs = 0;
+            held = key; up = 0; down = 0;
             const bool tuneOnly = (key == APP_KEY_UP || key == APP_KEY_DOWN) && !g.entry && !g.fArm;
             onKey(key);
             if (tuneOnly) drawFreq(); else dirty = true;
-        } else if (key == APP_KEY_UP || key == APP_KEY_DOWN) {
-            heldMs = (uint16_t)(heldMs + 50u);
-            if (heldMs >= 400u) { onKey(key); drawFreq(); }   /* repeat: frequency lines only */
+        } else {
+            up = 0;
+            if ((key == APP_KEY_UP || key == APP_KEY_DOWN) && ++down >= 80u) {
+                down = 70u;                                       /* repeat: frequency lines only */
+                if (isSsb() || g.entry) { onKey(key); drawFreq(); }
+                else {
+                    search(key);
+                    A->backlight_on();
+                    ignore = dirty = true;                        /* until every key is up */
+                    held = APP_KEY_INVALID;
+                }
+            }
         }
-        const bool saver = key == APP_KEY_SAVER;
         if (dirty && !saver) { draw(); dirty = false; t = 0; }
-        else if (++t >= 10) {                     /* RSQ every 0.5 s, lines 5-6 only */
-            t = 0; rsq();
-            if (!saver) drawRsq(true);
+        else if (++t >= 80u) {                    /* every 0.5 s: the signal, and what the phone did */
+            t = 0;
+            svc(b, 0);
+            if (!g.st.active) break;
+            if (adopt()) dirty = true;
+            else if (!saver) drawRsq(true);
         }
-        for (uint8_t i = 0; i < 5; i++) { A->delay_ms(10); A->backlight_update(); }
+        A->delay_ms(5); A->backlight_update();
     }
 
+    command(2, false);
     while (A->get_key() != APP_KEY_INVALID) A->delay_ms(10);
-    powerDown();
-    A->audio_path(false);
     save();
 }

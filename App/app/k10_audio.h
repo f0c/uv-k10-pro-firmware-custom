@@ -28,6 +28,7 @@ bool     K10_AUDIO_IsOn(void);              /* the phone asked for it */
 bool     K10_AUDIO_Capturing(void);         /* PB1 is being sampled now */
 void     K10_AUDIO_Pause(void);             /* before an overlay app takes the ADC */
 void     K10_AUDIO_App(bool on);            /* the running app leaves the ADC and the buffers alone */
+void     K10_AUDIO_Hold(bool on);           /* none until the phone has asked the Si4732 */
 uint8_t *K10_AUDIO_Scratch(void);          /* 256 B while audio is off, else NULL */
 void     K10_AUDIO_Service10ms(void);       /* squelch follow, sending */
 uint16_t K10_AUDIO_ReadBattery(void);       /* battery ADC while sampling */

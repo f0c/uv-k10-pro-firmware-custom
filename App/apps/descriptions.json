@@ -144,8 +144,8 @@
   "zh": "收发 14 种模式的 SSTV 图片（Robot、Martin、Scottie、PD）：优先发送已上传的 320x240 彩色图片，未上传时回退发送开机图。"
  },
  "SWRadio.app": {
-  "en": "Shortwave / AM / SSB receiver on the Si4732 (SW antenna).",
-  "zh": "Si4732 短波 / 中波 / 单边带收音（短波天线）。"
+  "en": "Shortwave / AM / SSB receiver on the Si4732 (SW antenna) with station search, together with the shortwave page of the phone app.",
+  "zh": "Si4732 短波 / 中波 / 单边带收音（短波天线），可自动搜台，和手机 App 的短波页联动。"
  },
  "SigFinder.app": {
   "en": "Direction finding of any carrier with a directional antenna: beeps get faster as you turn towards the strongest direction (receive only).",

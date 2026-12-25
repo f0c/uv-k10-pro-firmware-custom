@@ -256,6 +256,17 @@ void K10_PROTO_PaHook(void)
  * Sat app opens, once. Only while the phone wants the audio (armed, not taken back),
  * and never over a transmission, a menu, an entry or the short wave receiver. */
 static uint32_t gSatAos, gSatLos;
+static bool gSiOpen;                        /* the phone has just started the Si4732: SW Radio shows it */
+static bool open_app(uint8_t shortcut)      /* false: not now */
+{
+    if (gScreenToDisplay != DISPLAY_MAIN || gCurrentFunction == FUNCTION_TRANSMIT || gInputBoxIndex)
+        return false;
+    if (APP_LaunchOverlayShortcut(shortcut) == APP_OK)
+        APP_WaitKeyRelease();
+    gUpdateStatus  = true;
+    gUpdateDisplay = true;
+    return true;
+}
 void K10_PROTO_SatPass(uint32_t aos, uint32_t los) { gSatAos = aos; gSatLos = los; }
 static void sat_due(void)
 {
@@ -264,20 +275,20 @@ static void sat_due(void)
         gSatLos = 0;
         return;
     }
-    if (now + 60u < gSatAos || !K10_AUDIO_IsOn() || gScreenToDisplay != DISPLAY_MAIN ||
-        gCurrentFunction == FUNCTION_TRANSMIT || gInputBoxIndex || K10_PROTO_SiActive())
+    const uint32_t los = gSatLos;
+    if (now + 60u < gSatAos || !K10_AUDIO_IsOn() || K10_PROTO_SiActive())
         return;
-    gSatLos = 0;
-    if (APP_LaunchOverlayShortcut(APP_SHORTCUT_SAT) == APP_OK)
-        APP_WaitKeyRelease();
-    gUpdateStatus  = true;
-    gUpdateDisplay = true;
+    gSatLos = 0;                            /* first: another may come while Sat runs */
+    if (!open_app(APP_SHORTCUT_SAT))
+        gSatLos = los;
 }
 
 void K10_PROTO_Tick500ms(void)
 {
     if (gSatLos)
         sat_due();
+    if (gSiOpen && !FUNCTION_IsRx() && open_app(APP_SHORTCUT_SWRADIO))
+        gSiOpen = false;
     if (gPassLeft) {
         if (gSquelchLevelOriginal == 10) {      /* reloaded, or set in the menu */
             gPassLeft = 0;
@@ -309,6 +320,8 @@ void K10_PROTO_Tick500ms(void)
 #define SI_CAL_MAGIC 0x5349u           /* "SI" */
 
 static bool     gSiOn;
+/* The VFO has the audio. Under an app it has not: its state is from before */
+static bool si_vfo_busy(void) { return !APP_OverlayRunning() && (FUNCTION_IsRx() || gCurrentFunction == FUNCTION_TRANSMIT); }
 static uint16_t gSiRef;
 static uint8_t  gSiPowerGroup = 0xFFu;   /* 0 FM, 1 AM, 2 SSB, 0xFF off */
 static uint8_t  gSiMode       = 1u;      /* 0 FM, 1 AM, 2 LSB, 3 USB */
@@ -350,7 +363,7 @@ static void si_apply_speaker(void)
  * reception or transmission going on keeps the audio */
 static void si_start_audio(void)
 {
-    gSiPaused = FUNCTION_IsRx() || gCurrentFunction == FUNCTION_TRANSMIT;
+    gSiPaused = si_vfo_busy();
     if (gSiPaused)
         SI4732_SetProperty(0x4001u, 3u);            /* RX_HARD_MUTE, see SiTick10ms */
     else
@@ -428,7 +441,7 @@ void K10_PROTO_SiStop(void)
 {
     if (!gSiOn)
         return;
-    gSiOn = false;
+    gSiOn = gSiOpen = false;
     gSiPowerGroup = 0xFFu;
     gSiSpeakerMuted = false;
     gSiRssi = 0;
@@ -453,7 +466,7 @@ void K10_PROTO_SiTick10ms(void)
     static uint8_t quiet;
     if (!gSiOn)
         return;
-    if (FUNCTION_IsRx() || gCurrentFunction == FUNCTION_TRANSMIT) {
+    if (si_vfo_busy()) {
         quiet = 0;
         if (gCurrentFunction != FUNCTION_TRANSMIT)
             K10_AfDac(true);
@@ -703,6 +716,7 @@ void K10_PROTO_SiRemote(const uint8_t *req, uint16_t reqLen, K10_SiStatus_t *out
                     }
 
                     if (out->Status == 0u) {
+                        gSiOpen |= !prevOn && !APP_OverlayRunning();
                         if (prevMuted != gSiSpeakerMuted && !gSiPaused)
                             si_apply_speaker();
                         gUpdateStatus  = true;
