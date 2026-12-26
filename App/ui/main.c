@@ -2210,9 +2210,7 @@ void UI_DisplayMain(void)
                 uint8_t currentPower = gRxVfo->OUTPUT_POWER;
 #ifdef ENABLE_K10
                 uint8_t pwrIdx;
-                if (currentPower == OUTPUT_POWER_USER)
-                    pwrIdx = (gSetting_set_pwr < 3) ? gSetting_set_pwr : 0;
-                else if (currentPower == OUTPUT_POWER_HIGH)
+                if (currentPower == OUTPUT_POWER_HIGH)
                     pwrIdx = 2;
                 else if (currentPower == OUTPUT_POWER_MID)
                     pwrIdx = 1;
@@ -2339,15 +2337,8 @@ void UI_DisplayMain(void)
         if (state == VFO_STATE_NORMAL)
         {   // show the TX power
             uint8_t currentPower = vfoInfo->OUTPUT_POWER % 8;
-            uint8_t arrowPos = 19;
-            bool userPower = false;
 #ifdef ENABLE_K10
-            if (currentPower == OUTPUT_POWER_USER)
-            {
-                currentPower = (gSetting_set_pwr < 3) ? gSetting_set_pwr : 0;
-                userPower = true;
-            }
-            else if (currentPower == OUTPUT_POWER_HIGH)
+            if (currentPower == OUTPUT_POWER_HIGH)
                 currentPower = 2;
             else if (currentPower == OUTPUT_POWER_MID)
                 currentPower = 1;
@@ -2358,7 +2349,6 @@ void UI_DisplayMain(void)
             {
                 const char pwr_short[][2] = {"L", "M", "H"};
                 UI_PrintStringSmallNormal(pwr_short[currentPower], LCD_WIDTH + 42, 0, line + 1);
-                arrowPos = 38;
             }
             else
             {
@@ -2366,6 +2356,8 @@ void UI_DisplayMain(void)
                 GUI_DisplaySmallest(pwr_long[currentPower], 24, line == 0 ? 17 : 49, false, true);
             }
 #else
+            uint8_t arrowPos = 19;
+            bool userPower = false;
             if(currentPower == OUTPUT_POWER_USER)
             {
                 currentPower = gSetting_set_pwr;
@@ -2391,11 +2383,11 @@ void UI_DisplayMain(void)
                 const char pwr_long[][5] = {"LOW1", "LOW2", "LOW3", "LOW4", "LOW5", "MID", "HIGH"};
                 GUI_DisplaySmallest(pwr_long[currentPower], 24, line == 0 ? 17 : 49, false, true);
             }
-#endif
             if(userPower == true)
             {
                 FW_ASSETS_COPY(p_line0 + 256 + arrowPos, BITMAP_PowerUser);
             }
+#endif
         }
 
         if (vfoInfo->freq_config_RX.Frequency != vfoInfo->freq_config_TX.Frequency)

@@ -5,6 +5,7 @@ import io.github.f0c.k10bleplus.audio.K10AudioEngine
 import io.github.f0c.k10bleplus.audio.SstvDecoder
 import io.github.f0c.k10bleplus.audio.SstvImage
 import io.github.f0c.k10bleplus.audio.SstvMode
+import io.github.f0c.k10bleplus.audio.Upsampler
 import io.github.f0c.k10bleplus.protocol.AprsDirection
 import io.github.f0c.k10bleplus.protocol.AprsPacketType
 import io.github.f0c.k10bleplus.protocol.Ax25Aprs
@@ -241,6 +242,35 @@ class K10CoreUnitTest {
         val pcm12 = K10AudioEngine.decodeLegacy12Bit(legacy)
         assertNotNull(pcm12)
         assertEquals(120, pcm12!!.size)
+    }
+
+    /** A frame as the firmware's own coder makes it (1234 Hz), and the rate change behind it. */
+    @Test
+    fun testLinearFrameAndUpsampler() {
+        val hex = "f0005d5d5e5d5d5e5e5d5288f9f101acf7060cfe5308f9f3018cf706ccfd7484f835028b7b07cafd9504f875026afb1788fd9684e7b702497b1848fdb684e7f70248ff1806fdb700d7f902277f29c6fcd880d63b0307ff2984fcf900c67b03067f3a84fc1981c5bd03e57e3a42fc3a01b5fd0bc5fe4a02f43b81b43d0ca47e5bc2f35b81a47d0c84fe5b80eb7c01947f14837e6c40eb9c8193bf14627e7c00ebbd0183ff1c"
+        val (seq, gap, s) = K10AudioEngine.decodeLinear(ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() })!!
+        assertEquals(240, seq)
+        assertFalse(gap)
+        assertEquals(listOf(3720, -20088, -20088, 5208, 5208, -18600), (s.take(4) + s.takeLast(2)).map { it.toInt() })
+        assertEquals(3739304, s.sumOf { kotlin.math.abs(it.toInt()) })
+        assertNull(K10AudioEngine.decodeLinear(ByteArray(164)))
+
+        val fr = 13201.3 / 2
+        val up = Upsampler()
+        val x = ShortArray(248 * 400) { (12000 * kotlin.math.sin(2 * Math.PI * 1900 * it / fr)).toInt().toShort() }
+        val whole = Upsampler().run(x)
+        val parts = (0 until 400).flatMap { up.run(x.copyOfRange(it * 248, it * 248 + 248)).toList() }.toShortArray()
+        assertArrayEquals("frame by frame as in one piece", whole, parts)
+        assertEquals((248 * 400 * 40 + 32) / 33, whole.size)
+        var c = 0.0
+        var q = 0.0
+        val w = 2 * Math.PI * 1900 / K10AudioEngine.SAMPLE_RATE
+        for (i in 8000 until 16000) { c += whole[i] * kotlin.math.cos(w * i); q += whole[i] * kotlin.math.sin(w * i) }
+        c *= 2.0 / 8000; q *= 2.0 / 8000
+        var e = 0.0
+        for (i in 8000 until 16000) { val d = whole[i] - c * kotlin.math.cos(w * i) - q * kotlin.math.sin(w * i); e += d * d }
+        assertTrue("level", kotlin.math.abs(kotlin.math.hypot(c, q) - 12000) < 60)
+        assertTrue("clean", (c * c + q * q) / 2 / (e / 8000) > 1e4)
     }
 
     @Test

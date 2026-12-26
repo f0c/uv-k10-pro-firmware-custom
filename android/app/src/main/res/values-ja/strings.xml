@@ -157,4 +157,5 @@
     <string name="sat_watch_armed">待機中: %1$s (%2$s)</string>
     <string name="sat_watch_recording">自動録音中: %1$s</string>
     <string name="sat_push_page">無線機画面へ送信</string>
+    <string name="sat_leave">衛星を終了し、元のチャンネルに戻す</string>
 </resources>

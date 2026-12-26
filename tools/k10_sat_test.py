@@ -31,7 +31,7 @@ async def main():
                 if (r := rx.got(rep)) is not None: return r, (time.monotonic() - t0) * 1000
             return None, t * 1000
         tune = lambda hz, sql, noack=0: struct.pack("<IIHHBBBB", hz, 0, 0, 0, noack | (sql + 1) << 4, 0xFF, 0, 0)
-        r, ms = await ask(0x07E0, b"\x01\x00", 0x07E1); print("明文开推流 0x07E1:", r and r[:8].hex(" "), "%.0f ms" % ms)
+        r, ms = await ask(0x07E0, b"\x03\x00", 0x07E1); print("明文开推流 0x07E1:", r and r[:8].hex(" "), "%.0f ms" % ms)
         if not r or r[0]: raise SystemExit("没开起来")
         await asyncio.sleep(2); before = rx.st; print("原来: 静噪%s %.5f MHz" % ("开" if before[0] & 1 else "关", before[3] / 1e5)); n0 = len(rx.f)
         r, ms = await ask(0x07D0, tune(437_560_000, 0), 0x07D1); print("调到 437.560 + 静噪全开 0x07D1:", r and r[:1].hex(), "%.0f ms" % ms)

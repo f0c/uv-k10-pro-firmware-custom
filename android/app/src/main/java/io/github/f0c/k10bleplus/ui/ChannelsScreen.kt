@@ -321,7 +321,7 @@ private fun ChannelEditorDialog(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    K10TxPower.entries.forEach { p ->
+                    K10TxPower.choices(txPower).forEach { p ->
                         FilterChip(selected = txPower == p, onClick = { txPower = p }, label = { Text(p.label) })
                     }
                 }

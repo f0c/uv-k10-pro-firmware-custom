@@ -102,6 +102,7 @@ static void look(void) {
     uint32_t i = 0;
     while (i < sizeof g.q && a[i] == b[i]) i++;
     if (i < sizeof g.q) {
+        if (g.have && g.q.magic == 0xFFFFFFFFu) g.running = false;     /* taken back on the phone */
         g.p = g.q;
         g.have = g.p.magic == SAT_PASS_MAGIC && g.p.n == SAT_PASS_POINTS && len() >= (int32_t)SEGS && len() < 5400;
         g.tuned = false;
@@ -126,7 +127,8 @@ static void tune(void) {
         g.tuned = A->k10_tune(&k);
         g.down = d;
     }
-    A->set_af(APP_AF_FM);                            /* the phone's tuning may have set the receiver up anew */
+    if ((A->bk_read(0x47) >> 8 & 15u) != APP_AF_FM)  /* the phone's tuning may have set the receiver up anew */
+        A->set_af(APP_AF_FM);
     g.audio = 2;                                     /* neither: set it whatever it was */
     audio();
 }

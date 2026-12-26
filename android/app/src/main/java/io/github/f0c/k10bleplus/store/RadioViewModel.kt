@@ -246,7 +246,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     init {
         ble.onLog = { appendLog(it) }
         ble.onAudioStatus = { audio.onStatusPacket(it) }
-        ble.onAdpcmFrame = { body, ts -> audio.onAdpcmFrame(body, ts) }
+        ble.onRadioAudioFrame = { cmd, body, ts -> audio.onRadioFrame(cmd, body, ts) }
         ble.onAudioFrame = { data, ts -> audio.onLegacy12BitFrame(data, ts) }
         audio.onStatusCallback = { viewModelScope.launch { tracker.tick() } }
         ble.onAprsFrameReceived = { ax25 ->
@@ -387,6 +387,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             audio.setHooked(false)
         }
 
+        // An armed pass the radio has not got: armed without a link, or the radio was restarted since
+        tracker.linkUp()
+
         // Start audio stream immediately after handshake + boost check so the first APRS packet isn't missed during Flash reads
         if (audio.wanted.value) {
             startAudioStreamNow()
@@ -421,7 +424,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
         audio.setStreamState(AudioStreamState.Starting)
         try {
-            val rep = ble.audio(1)
+            val rep = ble.startAudio()
             if (rep.hooked) audio.setHooked(true)
             if (rep.status == 0) {
                 audio.setStreamState(AudioStreamState.On)
@@ -473,7 +476,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             }
             audio.setStreamState(AudioStreamState.Starting)
             try {
-                val rep = ble.audio(1)
+                val rep = ble.startAudio()
                 if (rep.hooked) audio.setHooked(true)
                 if (rep.status == 0) {
                     audio.setStreamState(AudioStreamState.On)

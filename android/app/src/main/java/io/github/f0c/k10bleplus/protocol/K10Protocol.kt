@@ -60,7 +60,8 @@ object K10Protocol {
     const val CMD_AUDIO = 0x07E0
     const val REP_AUDIO = 0x07E1
     const val IND_AUDIO_STATUS = 0x07E2
-    const val IND_ADPCM = 0x07E6
+    const val IND_ADPCM = 0x07E6         // firmware up to 1.3.6: 320 samples, 4 bit IMA ADPCM, 8 kHz
+    const val IND_LINEAR = 0x07E9        // firmware from 1.3.7: 248 samples, 5 bit, 6.6 kHz
 
     const val DEFAULT_SESSION_ID: Long = 0x4B313050L // "K10P"
     const val MAX_FLASH_ADDR: Long = 0x1FF000L

@@ -72,9 +72,9 @@ void K10_APRS_Init(void)
     gLogCount = 0;
     bool any = false;
     for (uint16_t i = 0; i < LOG_SLOTS; i++) {
-        uint32_t seq;
-        PY25Q16_ReadBuffer(LOG_BASE + (uint32_t)i * LOG_SLOT, &seq, sizeof(seq));
-        if (seq == 0xFFFFFFFFu || (seq % LOG_SLOTS) != i)
+        PY25Q16_ReadBuffer(LOG_BASE + (uint32_t)i * LOG_SLOT, &gRec, 24);
+        const uint32_t seq = gRec.seq;          /* the padding: not what another firmware left here */
+        if (seq == 0xFFFFFFFFu || (seq % LOG_SLOTS) != i || (gRec.pad[0] & gRec.pad[1] & gRec.pad[2]) != 0xFFu)
             continue;
         gLogCount++;
         if (!any || seq > gLogSeq) { gLogSeq = seq; any = true; }

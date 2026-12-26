@@ -448,6 +448,10 @@ void RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure
             pVfo->FrequencyReverse  = !!((d4 >> 0) & 1u);
             pVfo->CHANNEL_BANDWIDTH = !!((d4 >> 1) & 1u);
             pVfo->OUTPUT_POWER      =   ((d4 >> 2) & 7u);
+#ifdef ENABLE_K10
+            if (pVfo->OUTPUT_POWER == OUTPUT_POWER_USER)    /* there is no USER level on the K10 */
+                pVfo->OUTPUT_POWER  = OUTPUT_POWER_LOW1;
+#endif
             pVfo->BUSY_CHANNEL_LOCK = !!((d4 >> 5) & 1u);
             pVfo->TX_LOCK           = !!((d4 >> 6) & 1u);
         }
@@ -563,6 +567,12 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
     /* K10: per-band (base, slope) squelch records at stock 0x20000 + band*24 */
     uint8_t k10_sq[12];
     PY25Q16_ReadBuffer(0x020000u + (uint32_t)Band * 24u, k10_sq, sizeof(k10_sq));
+    /* Another firmware may have written over the factory data (issue 2: always open). What
+     * cannot be a record gives way to a common one, and the power below to modest steps. */
+    static const uint8_t k10_sq_typ[12] = { 0x54, 3, 0x51, 3, 0x2D, 0xFE, 0x30, 0xFE, 0x28, 0xFE, 0x2A, 0xFE };
+    const bool k10_lost = k10_sq[0] > 127u || k10_sq[0] < k10_sq[2] || k10_sq[4] > k10_sq[6] || k10_sq[6] > 127u || k10_sq[8] > k10_sq[10] || k10_sq[10] > 127u;
+    if (k10_lost)
+        memcpy(k10_sq, k10_sq_typ, sizeof(k10_sq));
 #else
     // 0x1E60 : 0x1E00
     uint32_t Base = (Band < BAND4_174MHz) ? 0x010060 : 0x010000;
@@ -663,9 +673,7 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
 
 #ifdef ENABLE_K10
     /* UV-K10 Pro: native 7-band x 3-level (LOW/MIDDLE/HIGH) stock calibration at 0x0200A8 */
-    if (currentPower == OUTPUT_POWER_USER)
-        Op = (gSetting_set_pwr < 3) ? gSetting_set_pwr : 0;
-    else if (currentPower == OUTPUT_POWER_HIGH)
+    if (currentPower == OUTPUT_POWER_HIGH)
         Op = 2;
     else if (currentPower == OUTPUT_POWER_MID)
         Op = 1;
@@ -673,6 +681,8 @@ void RADIO_ConfigureSquelchAndOutputPower(VFO_Info_t *pInfo)
         Op = 0;
 
     PY25Q16_ReadBuffer(0x0200A8u + ((uint32_t)Band * 16u) + ((uint32_t)Op * 3u), Txp, 3);
+    if (k10_lost)
+        memset(Txp, 30 * (Op + 1), sizeof(Txp));
 #else
     if (currentPower == OUTPUT_POWER_USER)
         currentPower = gSetting_set_pwr;

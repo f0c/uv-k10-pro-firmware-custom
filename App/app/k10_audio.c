@@ -5,8 +5,8 @@
  * PB1 = ADC channel 9, TIM3 TRGO starts each conversion at 13.2 kHz, DMA
  * channel 1 fills 2 x 64 samples, the half / full interrupts feed the APRS
  * demodulator (k10_aprs_rx.c, tuned for 13.2 kHz) and, when the phone wants
- * audio, the branch's 13.2 -> 8 kHz resampler (polyphase 20 / 33, flat within
- * 0.3 dB from 300 to 3000 Hz) and the ADPCM frames. Sampling only runs while
+ * audio, a 13.2 -> 6.6 kHz resampler (polyphase 20 / 40) and the frames of
+ * k10_audio.h. Sampling only runs while
  * squelch is open; the battery shares the regular group and is read by pausing
  * TIM3 (K10_AUDIO_ReadBattery). */
 
@@ -36,39 +36,28 @@ extern int16_t gK10VfoRssi[2];
 #define AU_TIM    TIM3
 #define AU_DMA_CH LL_DMA_CHANNEL_1          /* 2 UART/GPS, 3 voice, 4/5 flash, 6 BLE, 7 backlight */
 #define AU_ARR    3636u                     /* 48 MHz / 3636 = 13.2013 kHz */
-#define AU_SLOTS  4u                        /* frames waiting: 160 ms, a phone command takes some 130 */
+#define AU_SLOTS  4u                        /* frames waiting: 150 ms, a phone command takes some 130 */
 #define AU_WRAP   252u                      /* head/tail run 0..251: a multiple of AU_SLOTS */
 _Static_assert(AU_WRAP % AU_SLOTS == 0u, "head/tail wrap");
 #define AU_NEXT(x) ((uint8_t)((x) + 1u >= AU_WRAP ? 0u : (x) + 1u))
-#define L_UP      20u                       /* 13.2 kHz x 20 / 33 = 8.0008 kHz */
-#define M_DOWN    33u
+#define L_UP      20u                       /* 13.2 kHz x 20 / 40 = 6.6007 kHz */
+#define M_DOWN    40u
 #define TAPS      12u
 
-/* 240 tap low pass at 264 kHz (Kaiser 3.8, 4.2 kHz), first half, 14 bit: flat
- * within 0.3 dB from 300 to 3000 Hz, images -57 dB (K10 BLE branch k10_stream.c) */
+/* 240 tap low pass at 264 kHz (Kaiser 3.8, 3.4 kHz), first half, 14 bit: flat to
+ * 2.3 kHz (SSTV white), -2 dB at 2.8 kHz; what folds back lies above 2.9 kHz */
 static const int16_t kFir[L_UP * TAPS / 2u] = {
-    -54, -65, -77, -89, -102, -114, -126, -138, -148, -158, -167, -174,
-    -180, -183, -184, -183, -179, -173, -163, -150, -135, -115, -93, -67,
-    -39, -7, 28, 65, 104, 146, 189, 233, 277, 322, 367, 410,
-    452, 491, 527, 560, 589, 612, 630, 642, 647, 645, 635, 617,
-    590, 555, 511, 458, 396, 326, 246, 159, 64, -38, -146, -260,
-    -378, -500, -625, -750, -875, -999, -1119, -1234, -1344, -1445, -1537, -1617,
-    -1685, -1739, -1776, -1797, -1798, -1779, -1739, -1677, -1592, -1482, -1349, -1190,
-    -1006, -796, -562, -303, -20, 286, 615, 964, 1333, 1721, 2124, 2542,
-    2972, 3412, 3859, 4312, 4767, 5221, 5673, 6118, 6556, 6982, 7394, 7789,
-    8165, 8520, 8850, 9154, 9430, 9675, 9889, 10069, 10215, 10325, 10399, 10437
+    -22, -16, -9, 0, 9, 20, 32, 45, 58, 73, 89, 105,
+    122, 140, 158, 176, 194, 212, 230, 247, 264, 279, 293, 306,
+    317, 326, 332, 337, 338, 337, 332, 325, 314, 299, 280, 258,
+    232, 202, 167, 129, 87, 42, -8, -61, -117, -176, -238, -302,
+    -369, -436, -505, -575, -645, -714, -782, -849, -913, -974, -1032, -1085,
+    -1133, -1176, -1212, -1241, -1263, -1276, -1280, -1274, -1258, -1231, -1193, -1143,
+    -1081, -1007, -919, -819, -705, -579, -439, -285, -119, 60, 252, 456,
+    672, 899, 1136, 1384, 1641, 1906, 2179, 2459, 2744, 3034, 3327, 3622,
+    3919, 4216, 4511, 4804, 5093, 5377, 5655, 5926, 6188, 6440, 6681, 6910,
+    7125, 7327, 7513, 7684, 7837, 7973, 8091, 8190, 8270, 8330, 8371, 8391
 };
-
-/* IMA ADPCM */
-static const int16_t kStep[89] = {
-    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
-    50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230,
-    253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963,
-    1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327,
-    3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487,
-    12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
-};
-static const int8_t kIndex[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
 
 APP_LENT static uint16_t au_buf[2 * AU_N];
 static volatile bool     au_on;             /* sampling */
@@ -93,56 +82,54 @@ static uint8_t           sSeq, sFlags;
 static uint8_t           sLevel[2];         /* for the flags byte, see k10_audio.h */
 static uint16_t          sDropped, sSent;
 static int32_t           sDc;               /* Q8 */
-static int16_t           sPred;
-static uint8_t           sIdx;
+APP_LENT static int16_t  sBlk[K10_AUDIO_BLOCK];
+static uint8_t           sByte, sBits;      /* where the next code goes in the frame */
+static uint32_t          sAcc;
 
-static uint8_t adpcm(int16_t s)
-{
-    const int16_t step = kStep[sIdx];
-    int32_t diff = (int32_t)s - sPred;
-    uint8_t code = 0;
-    if (diff < 0) { code = 8; diff = -diff; }
-    int32_t d = step >> 3;
-    if (diff >= step)        { code |= 4; diff -= step;        d += step; }
-    if (diff >= step >> 1)   { code |= 2; diff -= step >> 1;   d += step >> 1; }
-    if (diff >= step >> 2)   { code |= 1;                      d += step >> 2; }
-    int32_t p = sPred + ((code & 8) ? -d : d);
-    sPred = (int16_t)(p > 32767 ? 32767 : p < -32768 ? -32768 : p);
-    int8_t i = (int8_t)(sIdx + kIndex[code & 7]);
-    sIdx = (uint8_t)(i < 0 ? 0 : i > 88 ? 88 : i);
-    return code;
-}
-
+/* A frame is 8 blocks of 31 samples, 5 bits each, linear in steps of 16 x the scale of
+ * the block (k10_audio.h). What is left out keeps its place: the time stays right. */
 static void output(int16_t s)
 {
     uint8_t *f = sFrame[sHead % AU_SLOTS];
-    if (sFill == 0)
+    const uint8_t k = (uint8_t)(sFill % K10_AUDIO_BLOCK);
+    if (sFill == 0) {
         sFull = AU_WAITING() >= AU_SLOTS;   /* never write over a waiting frame */
-    if (sFill == 0 && !sFull) {
+        sByte = 14; sBits = 0; sAcc = 0;
+    }
+    sBlk[k] = s;
+    sFill++;
+    if (k < K10_AUDIO_BLOCK - 1u)
+        return;
+    uint8_t top = 1;
+    for (uint8_t i = 0; i < K10_AUDIO_BLOCK; i++) {
+        const uint8_t a = (uint8_t)(((sBlk[i] < 0 ? -sBlk[i] : sBlk[i]) >> 8) + 1);
+        if (a > top) top = a;
+    }
+    if (!sFull) {
+        f[5u + sFill / K10_AUDIO_BLOCK] = top;
+        for (uint8_t i = 0; i < K10_AUDIO_BLOCK; i++) {
+            sAcc |= ((uint32_t)(sBlk[i] + top * 256) / (top * 16u)) << sBits;
+            for (sBits += 5u; sBits >= 8u; sBits -= 8u, sAcc >>= 8)
+                f[sByte++] = (uint8_t)sAcc;
+        }
+    }
+    if (sFill < K10_AUDIO_SAMPLES)
+        return;
+    if (sFull) {
+        sDropped++;
+    } else {
         f[0] = (uint8_t)K10_AUDIO_ID; f[1] = (uint8_t)(K10_AUDIO_ID >> 8);
         f[2] = (uint8_t)(K10_AUDIO_PAYLOAD - 4u); f[3] = 0;
         f[4] = sSeq;
         f[5] = (uint8_t)(sFlags | sLevel[sSeq & 1u] << 1);
-        f[6] = (uint8_t)sPred; f[7] = (uint8_t)((uint16_t)sPred >> 8);
-        f[8] = sIdx;
+        sHead = AU_NEXT(sHead);
     }
-    const uint8_t c = adpcm(s);             /* also when left out: the state stays continuous */
-    if (!sFull) {
-        uint8_t *b = f + 9 + (sFill >> 1);
-        if (sFill & 1u) *b |= (uint8_t)(c << 4); else *b = c;
-    }
-    if (++sFill < K10_AUDIO_SAMPLES)
-        return;
     sFill = 0;
     sSeq++;
     sFlags = 0;
-    if (sFull)
-        sDropped++;
-    else
-        sHead = AU_NEXT(sHead);
 }
 
-/* 64 new samples at ring[pos..pos+63] of the 128 sample ring -> 8 kHz */
+/* 64 new samples at ring[pos..pos+63] of the 128 sample ring -> 6.6 kHz */
 static void resample(uint8_t pos)
 {
     uint8_t i = 0;
@@ -359,7 +346,10 @@ void K10_AUDIO_Service10ms(void)
     if (sOn && au_on && ++wait >= 100u) {
         wait = 0;
         if (!K10_PROTO_SiRsq(&sLevel[0], &sLevel[1]))
-            sLevel[0] = sLevel[1] = (uint8_t)-(app ? BK4819_GetRSSI_dBm() : gK10VfoRssi[gEeprom.RX_VFO]);
+        {                                   /* 7 bits in the frame: -130 dBm came out as -2 */
+            const int16_t d = app ? BK4819_GetRSSI_dBm() : gK10VfoRssi[gEeprom.RX_VFO];
+            sLevel[0] = sLevel[1] = d < -127 ? 127u : (uint8_t)-d;
+        }
     }
 
     if (sOn && sHead != sTail && K10_BLE_SendAudio(sFrame[sTail % AU_SLOTS], K10_AUDIO_PAYLOAD)) {

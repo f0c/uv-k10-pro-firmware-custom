@@ -64,6 +64,7 @@ void ARX_Reset(void)
     memset(sl, 0, sizeof(sl));
     d.dc = 2048 << 4;
     d.pm = d.ps = 64;
+    last_n = 0;         /* `now` stands still while nothing is sampled: a frame sent again is a new one */
 }
 
 /* 一个 UI 帧:地址段结束(某个 SSID 字节位 0)之后是控制 0x03、PID 0xF0。连续解时噪声大约一天

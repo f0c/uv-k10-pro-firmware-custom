@@ -2472,7 +2472,9 @@ void APP_TimeSlice500ms(void)
     // regular display updates (once every 2 sec) - if need be
     if ((gBatteryCheckCounter & 3) == 0)
     {
+#ifndef ENABLE_K10  /* always the voltage */
         if (gChargingWithTypeC || gSetting_battery_text > 0)
+#endif
             gUpdateStatus = true;
         #ifdef ENABLE_SHOW_CHARGE_LEVEL
             if (gChargingWithTypeC)

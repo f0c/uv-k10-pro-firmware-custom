@@ -1,5 +1,5 @@
 /* app/k10_audio.c + app/k10_aprs_rx.c + app/k10_aprs.c on the computer:
- *  - tones at 13.2 kHz through the real capture blocks, resampler, ADPCM and
+ *  - tones at 13.2 kHz through the real capture blocks, resampler, 5 bit coder and
  *    frame queue; the frames decoded as the app will (UVK10 BLE Plus);
  *  - an APRS packet as AFSK through the same blocks into the real demodulator,
  *    the log, the phone forward and the main-screen rows;
@@ -64,27 +64,23 @@ void UART_K10_ForwardAprs(const uint8_t *f, uint16_t n) { memcpy(fwd, f, n); fwd
 static int fails;
 static void ck(bool ok, const char *m) { printf("  %s %s\n", ok ? "ok  " : "FAIL", m); fails += !ok; }
 
-/* ---- ADPCM frames as the app decodes them ---- */
-static int16_t outbuf[400000]; static int nout, nframes, seqerr, hdrerr; static int last_seq = -1;
-static int16_t dp; static int di; static FILE *dump_f, *dump_r;
-static int16_t dec(uint8_t c)
-{
-    int step = kStep[di], d = step >> 3;
-    if (c & 4) d += step; if (c & 2) d += step >> 1; if (c & 1) d += step >> 2;
-    int p = dp + ((c & 8) ? -d : d); dp = p > 32767 ? 32767 : p < -32768 ? -32768 : p;
-    di += kIndex[c & 7]; di = di < 0 ? 0 : di > 88 ? 88 : di; return dp;
-}
+/* ---- the frames as the app decodes them ---- */
+#define RATE (13201.3 / 2)
+static int16_t outbuf[400000]; static int nout, nframes, seqerr, hdrerr; static int last_seq = -1, last_flags;
+static FILE *dump_f, *dump_r;
 bool K10_BLE_SendAudio(const uint8_t *f, uint16_t n)
 {
-    if (n != K10_AUDIO_PAYLOAD || f[0] != 0xE6 || f[1] != 0x07 || f[2] != 165) { hdrerr++; return true; }
+    if (n != 169 || f[0] != 0xE9 || f[1] != 0x07 || f[2] != 165 || f[3]) { hdrerr++; return true; }
     if (last_seq >= 0 && f[4] != (uint8_t)(last_seq + 1)) seqerr++;
-    last_seq = f[4];
-    int16_t hp = (int16_t)(f[6] | f[7] << 8);
-    if (nframes && (hp != dp || f[8] != di)) hdrerr++;
-    dp = hp; di = f[8];
-    int start = nout;
-    for (int i = 0; i < 320; i++) outbuf[nout++] = dec((f[9 + i / 2] >> ((i & 1) * 4)) & 15);
-    if (dump_f) { fwrite(f + 4, 1, 165, dump_f); fwrite(outbuf + start, 2, 320, dump_r); }
+    last_seq = f[4]; last_flags = f[5];
+    int start = nout; uint32_t acc = 0; int bits = 0, at = 14;
+    for (int i = 0; i < 248; i++) {
+        while (bits < 5) { acc |= (uint32_t)f[at++] << bits; bits += 8; }
+        const int c = acc & 31, st = f[6 + i / 31] * 16; acc >>= 5; bits -= 5;
+        if (!st) hdrerr++;
+        outbuf[nout++] = (int16_t)((c - 16) * st + st / 2);
+    }
+    if (dump_f) { fwrite(f + 4, 1, 165, dump_f); fwrite(outbuf + start, 2, 248, dump_r); }
     nframes++; return true;
 }
 
@@ -110,9 +106,9 @@ static double sine(long n) { return 2048 + gA * sin(2 * M_PI * gF * n / 13201.3)
 static double fit(double f, double *snr)
 {
     int a = nout / 2; double sc = 0, ss = 0, e = 0, w = 0;
-    for (int i = a; i < nout; i++) { double t = 2 * M_PI * f * i / 8000.8; sc += outbuf[i] * cos(t); ss += outbuf[i] * sin(t); }
+    for (int i = a; i < nout; i++) { double t = 2 * M_PI * f * i / RATE; sc += outbuf[i] * cos(t); ss += outbuf[i] * sin(t); }
     int m = nout - a; sc *= 2.0 / m; ss *= 2.0 / m;
-    for (int i = a; i < nout; i++) { double t = 2 * M_PI * f * i / 8000.8; double r = outbuf[i] - sc * cos(t) - ss * sin(t); e += r * r; w += pow(sc * cos(t) + ss * sin(t), 2); }
+    for (int i = a; i < nout; i++) { double t = 2 * M_PI * f * i / RATE; double r = outbuf[i] - sc * cos(t) - ss * sin(t); e += r * r; w += pow(sc * cos(t) + ss * sin(t), 2); }
     if (snr) *snr = 10 * log10(w / (e + 1e-9));
     return hypot(sc, ss);
 }
@@ -159,19 +155,29 @@ static double afsk(long n)
 
 int main(void)
 {
-    printf("audio (13.2 kHz capture -> 8000.8 Hz ADPCM frames)\n");
+    printf("audio (13.2 kHz capture -> 6600.7 Hz, 5 bit frames)\n");
     double snr, ref = play_tone(1000, 1000, 2, &snr);
     char m[160];
-    snprintf(m, sizeof m, "1000 Hz: %d frames in 2 s (expect 50), seq errors %d, header errors %d, SNR %.1f dB", nframes, seqerr, hdrerr, snr);
-    ck(nframes >= 49 && nframes <= 51 && !seqerr && !hdrerr && snr > 18, m);
-    double fs[] = { 300, 1200, 2200, 2300, 2800, 3000, 3600 };
-    for (int i = 0; i < 7; i++) { double s, a = play_tone(fs[i], 1000, 1, &s); printf("     %4.0f Hz: %+6.2f dB  SNR %5.1f dB\n", fs[i], 20 * log10(a / ref), s); }
+    snprintf(m, sizeof m, "1000 Hz: %d frames in 2 s (expect 53), seq errors %d, header errors %d, SNR %.1f dB", nframes, seqerr, hdrerr, snr);
+    ck(nframes >= 52 && nframes <= 54 && !seqerr && !hdrerr && snr > 22, m);
+    double fs[] = { 300, 1200, 1500, 1900, 2300, 2800, 3000 };
+    for (int i = 0; i < 7; i++) { double s, a = play_tone(fs[i], 1000, 1, &s); if (fs[i] >= 1200 && fs[i] <= 2300 && fabs(20 * log10(a / ref)) > 0.6) fails++, printf("FAIL level\n"); printf("     %4.0f Hz: %+6.2f dB  SNR %5.1f dB\n", fs[i], 20 * log10(a / ref), s); }
     {   /* frames for the app's Swift test */
-        FILE *ff = fopen("/tmp/k10_adpcm_frames.bin", "wb"), *fr = fopen("/tmp/k10_adpcm_ref.raw", "wb");
+        FILE *ff = fopen("/tmp/k10_linear_frames.bin", "wb"), *fr = fopen("/tmp/k10_linear_ref.raw", "wb");
         dump_f = ff; dump_r = fr; double s2; play_tone(1234, 1500, 0.5, &s2); dump_f = dump_r = NULL; fclose(ff); fclose(fr);
-        printf("     wrote %d frames to /tmp/k10_adpcm_frames.bin (+ reference samples)\n", nframes);
+        printf("     wrote %d frames to /tmp/k10_linear_frames.bin (+ reference samples)\n", nframes);
     }
 
+    {   /* loud and quiet, full scale, and what is quieter than one step */
+        double s; play_tone(1900, 2040, 1, &s); snprintf(m, sizeof m, "full scale: SNR %.1f dB", s); ck(s > 22, m);
+        play_tone(1900, 60, 1, &s); snprintf(m, sizeof m, "30 dB quieter: SNR %.1f dB", s); ck(s > 20, m);
+        play_tone(1900, 0, 1, &s); int top = 0; for (int i = nout / 2; i < nout; i++) top = abs(outbuf[i]) > top ? abs(outbuf[i]) : top; ck(top <= 8, "silence stays silent");
+    }
+    {   /* the signal in the flags byte, 7 bits */
+        const int16_t in[] = { -60, -127, -128, -130, -165 }; const int want[] = { 60, 127, 127, 127, 127 }; bool ok = true;
+        for (int i = 0; i < 5; i++) { gK10VfoRssi[0] = in[i]; K10_AUDIO_Set(true); capture_start(); for (int t = 0; t < 100; t++) { au_irqs++; K10_AUDIO_Service10ms(); } gF = 1000; gA = 500; feed(sine, 2000); ok &= last_flags >> 1 == want[i]; K10_AUDIO_Set(false); capture_stop(); }
+        ck(ok, "weaker than -127 dBm: sent as -127, not as a strong signal"); gK10VfoRssi[0] = 0; nout = nframes = 0;
+    }
     printf("an app runs (Sat): audio to the phone goes on\n");
     {
         in_app = true; gRxVfo = NULL;
@@ -192,7 +198,7 @@ int main(void)
                     if ((int)(t_ms / 10) - (int)(last / 10) >= 3 && sHead != sTail) { K10_BLE_SendAudio(sFrame[sTail % AU_SLOTS], K10_AUDIO_PAYLOAD); sTail = AU_NEXT(sTail); last = t_ms; sent++; }
                 }
             }
-            if (p == 6 || p == 13) { char q[120]; snprintf(q, sizeof q, "  a key poll every %d ms, 50 ms of drawing each second: %d frames in 20 s, %d dropped", p, sent, (uint16_t)(sDropped - before)); ck(sDropped == before && sent > 490, q); }
+            if (p == 6 || p == 13) { char q[120]; snprintf(q, sizeof q, "  a key poll every %d ms, 50 ms of drawing each second: %d frames in 20 s, %d dropped", p, sent, (uint16_t)(sDropped - before)); ck(sDropped == before && sent > 525, q); }
             nout = 0;
         }
         ck(!seqerr && !hdrerr, "  the frames follow each other and decode");
@@ -209,6 +215,9 @@ int main(void)
     memset(flash, 0xFF, sizeof flash);
     K10_APRS_Init();
     ck(K10_APRS_LogCount() == 0, "empty log after init");
+    for (uint32_t i = 0; i < 240 * 256; i++) flash[0xE1000 + i] = (uint8_t)(i * 37 >> 3);
+    { const uint32_t q = 0x7FFFFFF8u / 240u * 240u + 5u; memcpy(flash + 0xE1000 + 5 * 256, &q, 4); }
+    K10_APRS_Init(); ck(K10_APRS_LogCount() == 0, "what another firmware left there is no record, whatever its number"); memset(flash + 0xE1000, 0xFF, 240 * 256); K10_APRS_Init();
     txn = 0;
     addr(txf, "APK10P", 0, false); addr(txf + 7, "Q0TEST", 9, false); addr(txf + 14, "WIDE1", 1, true);
     txn = 21; txf[txn++] = 0x03; txf[txn++] = 0xF0;

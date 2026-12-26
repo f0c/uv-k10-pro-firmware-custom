@@ -481,9 +481,11 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             break;
 
 #ifdef ENABLE_FEAT_F4HWN
+#ifndef ENABLE_K10
         case MENU_SET_PWR:
             *pMax = ARRAY_SIZE(gSubMenu_SET_PWR) - 1;
             break;
+#endif
         case MENU_SET_PTT:
             //*pMin = 0;
             *pMax = ARRAY_SIZE(gSubMenu_SET_PTT) - 1;
@@ -603,10 +605,8 @@ void MENU_AcceptSetting(void)
         case MENU_TXP:
 #ifdef ENABLE_K10
             if (gSubMenuSelection == 0)
-                gTxVfo->OUTPUT_POWER = OUTPUT_POWER_USER;
-            else if (gSubMenuSelection == 1)
                 gTxVfo->OUTPUT_POWER = OUTPUT_POWER_LOW1;
-            else if (gSubMenuSelection == 2)
+            else if (gSubMenuSelection == 1)
                 gTxVfo->OUTPUT_POWER = OUTPUT_POWER_MID;
             else
                 gTxVfo->OUTPUT_POWER = OUTPUT_POWER_HIGH;
@@ -949,6 +949,7 @@ void MENU_AcceptSetting(void)
                 return;
         #endif
 
+#ifndef ENABLE_K10
         case MENU_BATCAL:
         {                                                                   // voltages are averages between discharge curves of 1600 and 2200 mAh
             // gBatteryCalibration[0] = (520ul * gSubMenuSelection) / 760;  // 5.20V empty, blinking above this value, reduced functionality below
@@ -960,6 +961,7 @@ void MENU_AcceptSetting(void)
             SETTINGS_SaveBatteryCalibration(gBatteryCalibration);
             return;
         }
+#endif
 
         case MENU_F1SHRT:
         case MENU_F1LONG:
@@ -991,10 +993,12 @@ void MENU_AcceptSetting(void)
             break;
 
 #ifdef ENABLE_FEAT_F4HWN
+#ifndef ENABLE_K10
         case MENU_SET_PWR:
             gSetting_set_pwr = gSubMenuSelection;
             gRequestSaveChannel = 1;
             break;
+#endif
         case MENU_SET_PTT:
             gSetting_set_ptt = gSubMenuSelection;
             gSetting_set_ptt_session = gSetting_set_ptt; // Special for action
@@ -1094,14 +1098,12 @@ void MENU_ShowCurrentSetting(void)
 
         case MENU_TXP:
 #ifdef ENABLE_K10
-            if (gTxVfo->OUTPUT_POWER == OUTPUT_POWER_USER)
-                gSubMenuSelection = 0;
-            else if (gTxVfo->OUTPUT_POWER == OUTPUT_POWER_HIGH)
-                gSubMenuSelection = 3;
-            else if (gTxVfo->OUTPUT_POWER == OUTPUT_POWER_MID)
+            if (gTxVfo->OUTPUT_POWER == OUTPUT_POWER_HIGH)
                 gSubMenuSelection = 2;
-            else
+            else if (gTxVfo->OUTPUT_POWER == OUTPUT_POWER_MID)
                 gSubMenuSelection = 1;
+            else
+                gSubMenuSelection = 0;
 #else
             gSubMenuSelection = gTxVfo->OUTPUT_POWER;
 #endif
@@ -1368,9 +1370,11 @@ void MENU_ShowCurrentSetting(void)
                 break;
         #endif
 
+#ifndef ENABLE_K10
         case MENU_BATCAL:
             gSubMenuSelection = gBatteryCalibration[3];
             break;
+#endif
 
         case MENU_F1SHRT:
         case MENU_F1LONG:
@@ -1403,9 +1407,11 @@ void MENU_ShowCurrentSetting(void)
         }
 
 #ifdef ENABLE_FEAT_F4HWN
+#ifndef ENABLE_K10
         case MENU_SET_PWR:
             gSubMenuSelection = gSetting_set_pwr;
             break;
+#endif
         case MENU_SET_PTT:
             gSubMenuSelection = gSetting_set_ptt_session;
             break;
@@ -2214,9 +2220,11 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
         Direction = -Direction;
     }
 
+#ifndef ENABLE_K10
     // BatCal edits an ADC divisor: a larger one shows a lower voltage.
     if (UI_MENU_GetCurrentMenuId() == MENU_BATCAL && gIsInSubMenu)
         Direction = -Direction;
+#endif
 
     if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && gIsInSubMenu && edit_index >= 0)
     {   // change the character

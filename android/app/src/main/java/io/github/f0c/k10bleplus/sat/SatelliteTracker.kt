@@ -131,6 +131,7 @@ class SatelliteTracker(
 
     fun setTarget(sat: AmateurSatellite) {
         if (_capture.value?.phase == CapturePhase.ACTIVE || target == sat) return
+        if (_tracking.value && target != null && target?.noradId != sat.noradId) return     // another one is tracked: only its page is looked at
         target = sat
         lastTuneRxHz = 0L
         lastTuneTxHz = 0L
@@ -138,21 +139,123 @@ class SatelliteTracker(
         _notice.value = null
     }
 
-    fun setTracking(on: Boolean, activePass: SatellitePass? = null) {
+    fun isTracking(sat: AmateurSatellite): Boolean = _tracking.value && target?.noradId == sat.noradId
+
+    fun setTracking(on: Boolean, sat: AmateurSatellite, pass: SatellitePass) {
         if (_capture.value?.phase == CapturePhase.ACTIVE) return
-        _tracking.value = on
+        trackEndMs = 0L
+        if (!on) {
+            if (_tracking.value) leave(cancel = false)
+            return
+        }
+        target = sat
+        trackedPass = pass
+        _tracking.value = true
+        forgetTune()
+        tune(noAck = false)
+        sendPage(pass, sat)
+    }
+
+    private var trackedPass: SatellitePass? = null
+    private fun forgetTune() {
         lastTuneRxHz = 0L
         lastTuneTxHz = 0L
         lastTuneAtMs = 0L
-        if (on) {
+    }
+
+    private var armedPass: SatellitePass? = null
+
+    /** Connected again: the radio may not have the pass it is to open Sat for. */
+    fun linkUp() {
+        forgetTune()
+        if (_capture.value?.phase == CapturePhase.ARMED) armedPass?.let { sendPage(it, _capture.value?.sat) }
+    }
+
+    /**
+     * "Tune now". Usually one tuning; from a minute before AOS to LOS the radio also gets the pass (it opens
+     * Sat then) and tracking goes on: with Sat open, a single tuning would leave the frequency where it is.
+     */
+    fun tuneNow(sat: AmateurSatellite, pass: SatellitePass) {
+        val live = _capture.value?.phase == CapturePhase.ACTIVE
+        if (live && target?.noradId != sat.noradId) return
+        if (!live && target != sat) {
+            if (_tracking.value && target?.noradId != sat.noradId) {
+                _tracking.value = false
+                trackEndMs = 0L
+            }
+            target = sat
+            forgetTune()
+        }
+        val now = System.currentTimeMillis()
+        if (now < pass.aosMs - 60_000L || now >= pass.losMs) { tune(noAck = false); return }
+        if (live) {
             tune(noAck = false)
-            if (activePass != null) sendPage(activePass)
+            sendPage(pass, sat)
+        } else {
+            setTracking(true, sat, pass)
+            trackEndMs = pass.losMs + 30_000L
         }
     }
 
-    fun sendPage(pass: SatellitePass) {
+    private var trackEndMs = 0L
+
+    /**
+     * Stop tracking, close Sat on the radio, and give the radio its own channel and squelch back. A pass armed for
+     * later stays. cancel (the button): the one that is being received, or is about to be, is given up too.
+     */
+    fun leave(cancel: Boolean = true) {
+        trackEndMs = 0L
+        val c = _capture.value
+        if (c?.phase == CapturePhase.ACTIVE && !cancel) return
+        _tracking.value = false
+        forgetTune()
+        _notice.value = null
+        needsRestore = true
+        if (c != null && System.currentTimeMillis() >= c.aosMs - 60_000L) {
+            if (cancel) disarm()            // else it goes on from here, and restores at its end
+            return
+        }
+        release()
+    }
+
+    private var needsRelease = false
+    private var needsClear = false
+    private var releasing = false
+
+    /** Take the pass back (Sat 2.2 closes then) and read the settings again when they were changed; later when not connected. */
+    private fun release(clear: Boolean = true) {
+        if (clear) needsClear = true
+        needsRelease = true
+        if (!isConnected() || releasing) return
+        val clearNow = needsClear
+        val reload = needsRestore
+        needsRelease = false
+        needsClear = false
+        needsRestore = false
+        releasing = true
+        if (clearNow) onSendSatPage(K10Protocol.makeSatPage(flags = 0x80, aosMs = 0L, losMs = 0L, down10Hz = 0L, up10Hz = 0L, name = "", points = emptyList()))
+        scope.launch {
+            try {
+                if (reload) onReloadConfig()
+            } catch (_: Exception) {
+                needsRestore = true
+                needsRelease = true
+            }
+            releasing = false
+            forgetTune()
+            if (!clearNow || (armedPass == null && !_tracking.value)) return@launch
+            delay(2500L)                    // Sat looks once a second: a page right behind it would hide that the pass was taken back
+            val c = _capture.value
+            val armed = armedPass
+            if (c != null && armed != null) sendPage(armed, c.sat)
+            else if (_tracking.value) trackedPass?.let { sendPage(it) }
+        }
+    }
+
+    /** The transponder that is chosen: pass.satellite is only the first one of that satellite. */
+    fun sendPage(pass: SatellitePass, chosen: AmateurSatellite? = target) {
         if (!isConnected()) return
-        val sat = pass.satellite
+        val sat = chosen?.takeIf { it.noradId == pass.satellite.noradId } ?: pass.satellite
         val (lat, lon) = getObserver()
         val span = (pass.losMs - pass.aosMs).toDouble()
         val pts = ArrayList<K10Protocol.SatTrackPoint>(24)
@@ -215,7 +318,8 @@ class SatelliteTracker(
             beforePrefs = getAudioPrefs()
         }
         _capture.value = Capture(sat, pass.aosMs, pass.losMs, pass.maxElevationDeg, CapturePhase.ARMED)
-        sendPage(pass)
+        armedPass = pass
+        sendPage(pass, sat)
         applyAudioPrefs(true, true, if (sat.isSstv) true else beforePrefs.third)
         tick()
     }
@@ -225,22 +329,10 @@ class SatelliteTracker(
         _capture.value = null
         setAudioSatellite(null, 0L)
         applyAudioPrefs(beforePrefs.first, beforePrefs.second, beforePrefs.third)
-        if (c.phase == CapturePhase.ACTIVE) {
-            _tracking.value = false
-            restore()
-        }
-    }
-
-    private fun restore() {
-        if (!needsRestore || !isConnected()) return
-        needsRestore = false
-        scope.launch {
-            try {
-                onReloadConfig()
-            } catch (_: Exception) {
-                needsRestore = true
-            }
-        }
+        armedPass = null
+        trackEndMs = 0L
+        if (c.phase == CapturePhase.ACTIVE) _tracking.value = false
+        release()
     }
 
     fun tick() {
@@ -259,9 +351,8 @@ class SatelliteTracker(
                 lastTuneAtMs = 0L
             }
         }
-        if (needsRestore && _capture.value?.phase != CapturePhase.ACTIVE) {
-            restore()
-        }
+        if (needsRelease && !_tracking.value && isConnected()) release(clear = false)
+        if (trackEndMs != 0L && now >= trackEndMs) leave(cancel = false)
         if (now - passesAtMs > 1_800_000L) {
             passesAtMs = now
             onRecomputePasses()
@@ -281,7 +372,9 @@ class SatelliteTracker(
         val rxHz = (la.dopplerDownlinkMHz(sat.downlinkMHz) * 1_000_000.0).roundToLong()
         val txHz = if (sat.isReceiveOnly) 0L else (la.dopplerUplinkMHz(sat.uplinkMHz) * 1_000_000.0).roundToLong()
         val stepHz = if (sat.isReceiveOnly) 500L else 250L
-        if (lastTuneRxHz == 0L || abs(rxHz - lastTuneRxHz) >= stepHz || abs(txHz - lastTuneTxHz) >= stepHz) {
+        // Sat tunes by itself when it opens, without the tone: a transponder with one is set again every 20 s
+        val tone = sat.toneHz != null && !sat.isReceiveOnly && now - lastTuneAtMs >= 20_000L
+        if (tone || lastTuneRxHz == 0L || abs(rxHz - lastTuneRxHz) >= stepHz || abs(txHz - lastTuneTxHz) >= stepHz) {
             tune(noAck = lastTuneRxHz != 0L)
         }
     }

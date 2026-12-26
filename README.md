@@ -11,17 +11,19 @@ uv-k1-k5v3-firmware-custom（v7.0）移植而来，保持上游的做法：电�
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Version 1.3.6.** Apps built for the upstream F4HWN firmware (v7.0 and
+> **Version 1.3.7** lets the phone app save shortwave stations while SW Radio is open and sends better audio,
+> which needs BLE Asst Plus 1.3 or later, or the Android app of this release.
+> Since 1.3.6: apps built for the upstream F4HWN firmware (v7.0 and
 > earlier) run again. SSTV reception during a satellite pass no longer stops
 > half-way; the radio never transmits in the air band. Apps of 1.3.3 to 1.3.5
 > keep working; update older ones of ours with the firmware.
 > Back up the external flash (calibration at 0x020000) before flashing, and
 > keep the stock firmware at hand. Use it at your own risk.
 >
-> **1.3.6 版。** 上游 F4HWN（v7.0 及更早）的小程序又可以直接用了；收卫星过境的 SSTV 不再中途断掉；航空波段始终禁止发射。
+> **1.3.7 版** 修复了 SW Radio 打开时手机短波收藏写不进电台的问题。传给手机的音频质量更好，需要 BLE Asst Plus 1.3 以上或本版的安卓客户端。1.3.6 起：上游 F4HWN（v7.0 及更早）的小程序又可以直接用了；收卫星过境的 SSTV 不再中途断掉；航空波段始终禁止发射。
 > 1.3.3–1.3.5 的小程序可直接使用，我们更早的小程序请与固件一并更新。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
 
-## User Manual / 使用说明 (v1.3.6)
+## User Manual / 使用说明 (v1.3.7)
 
 Interactive multilingual user manual (简体中文 / English / 繁體中文 / 日本語)
 with UV-K10 Pro LCD screen illustrations, complete keybindings, flashing &
@@ -148,7 +150,7 @@ them over USB.
   BK1080 (main antenna) is the upstream FM app.
 - **BLE**: the radio's own BLE module (transparent UART, service 0xFF12 /
   FFF2 / FFF3) carries the K10 protocol, including receive audio for the
-  phone (8 kHz IMA ADPCM, 25 frames/s).
+  phone (6.6 kHz, 5 bits a sample, 27 frames/s; App/app/k10_audio.h).
 - **Multiboot** as upstream 7.0 (hold MENU at power-on), on a K10 external-flash
   map that leaves the stock data untouched.
 

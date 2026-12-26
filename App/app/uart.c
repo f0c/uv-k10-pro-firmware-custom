@@ -1074,8 +1074,12 @@ static void k10_sat_pass(const uint8_t *b, uint16_t len)
 }
 
 /* 0x07D2: settings and channels from flash, without a restart */
+bool gK10ReloadDue;
 void UART_K10_Reload(void)
 {
+    gK10ReloadDue = gCurrentFunction == FUNCTION_TRANSMIT;      /* it would cut the transmission off */
+    if (gK10ReloadDue)
+        return;
     PY25Q16_InvalidateCache();
     gSquelchLevelOriginal = 10;     /* the level is the stored one again */
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
@@ -1169,7 +1173,17 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
         const bool high = addr >= 0x300000u && addr <= PY25Q16_TOTAL_SIZE && n <= PY25Q16_TOTAL_SIZE - addr;
         if (rd32(b + 12) != *k10_ts(Port) || !(low || high) || n + 12u > rd16(b + 2))
             return true;
-        PY25Q16_WriteBufferPhys(addr, b + 16, n);
+        if (APP_OverlayRunning()) {
+            /* the phone's shortwave stations, with SW Radio open: its code is in the sector
+             * cache, so directly. They come whole and in order: the first write erases */
+            if (addr < K10_SI_CH_ADDR || addr + n > K10_SI_CH_ADDR + 0x1000u)
+                return true;
+            if (addr == K10_SI_CH_ADDR)
+                PY25Q16_SectorErasePhysical(addr);
+            PY25Q16_WriteBufferPhysical(addr, b + 16, n);
+        } else {
+            PY25Q16_WriteBufferPhys(addr, b + 16, n);
+        }
         memcpy(r + 4, b + 4, 4);
         k10_reply(Port, 0x02C6, r, 4);
         return true;
@@ -1832,12 +1846,12 @@ void UART_HandleCommand(uint32_t Port)
             }
             break;
         }
-        case 0x07E0: // K10 receive audio to the phone (app/k10_audio.c): u8 0 off / 1 on / other ask -> 0x07E1
+        case 0x07E0: // K10 receive audio to the phone (app/k10_audio.c): u8 0 off / 3 on / other ask -> 0x07E1
         {
             const uint8_t op = pUART_Command->Header.Size ? pUART_Command->Data[0] : 0xFF;
             struct __attribute__((packed)) {
                 Header_t Header;
-                uint8_t  Status;        /* 0 ok, 2 no phone linked */
+                uint8_t  Status;        /* 0 ok, 2 no phone linked, 3 the app is too old: op 1 is the format up to 1.3.6 */
                 uint8_t  Audio[8];      /* on, capturing, seq, waiting, dropped u16, sent u16 */
                 uint8_t  Hooked;        /* the module runs the 15 ms hook */
                 uint8_t  Duplex;        /* 1: a command does not hold the audio up */
@@ -1856,21 +1870,23 @@ void UART_HandleCommand(uint32_t Port)
                 SendReply(Port, &R, sizeof(R));
                 break;
             }
-            if (op <= 1)
-                Reply.Status = K10_AUDIO_Set(op == 1);
+            if (op == 1)
+                Reply.Status = 3;
+            else if (op == 0 || op == 3)
+                Reply.Status = K10_AUDIO_Set(op == 3);
             K10_AUDIO_Status(Reply.Audio);
             Reply.Hooked = K10_BLE_Hooked();
             SendReply(Port, &Reply, sizeof(Reply));
             break;
         }
 #ifdef ENABLE_K10_BLE_DEBUG
-        case 0x07E8: // K10 BLE link diagnostics -> 0x07E9: BLE commands handled u16, last ID u16, K10_BLE_Diag 32 B
+        case 0x07E8: // K10 BLE link diagnostics -> 0x07EA: BLE commands handled u16, last ID u16, K10_BLE_Diag 32 B
         {
             struct __attribute__((packed)) {
                 Header_t Header;
                 uint16_t Count, LastId;
                 uint8_t  Diag[32];
-            } Reply = { { 0x07E9, 36 }, gBleCmdCount, gBleLastId, { 0 } };
+            } Reply = { { 0x07EA, 36 }, gBleCmdCount, gBleLastId, { 0 } };
             K10_BLE_Diag(Reply.Diag);
             SendReply(Port, &Reply, sizeof(Reply));
             break;
@@ -2120,6 +2136,7 @@ void UART_K10_AppCommands(void)
         APP_PhoneTuned();
         UART_HandleCommand(UART_PORT_BLE);
         break;
+    case 0x02C5:    /* write flash: its stations */
     case 0x07D6:    /* the Si4732: SW Radio only */
         if (APP_PhoneWelcome() == APP_PHONE_SW)
             UART_HandleCommand(UART_PORT_BLE);

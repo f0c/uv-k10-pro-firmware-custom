@@ -157,4 +157,5 @@
     <string name="sat_watch_armed">已待命：%1$s（%2$s 后）</string>
     <string name="sat_watch_recording">正在值守录制：%1$s</string>
     <string name="sat_push_page">推送过境图到电台</string>
+    <string name="sat_leave">退出卫星，恢复电台信道</string>
 </resources>

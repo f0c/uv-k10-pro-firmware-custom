@@ -20,7 +20,7 @@ class Sat(sc.Emu):
         self.start, self.clock, self.txs = start, clock, tx_state
         self.tunes, self.path, self.tx, self.up, self.sound = [], [], None, [], False
         self.phone, self.byphone, self.vfo = list(phone), False, (145_000_000, 145_000_000)     # (s, page | (rx, tx))
-        self.satpage = store(page)
+        self.satpage, self.af, self.afs = store(page), 0, 0
         shots = [(n, t * 1000.) for n, t in shots] or [("end", seconds * 1000.)]
         super().__init__(os.path.join(HERE, ".."), os.path.join(ROOT, "build/K10/f4hwn.k10.elf"),
                          dict(shots=shots, rssi=lambda *a: -95, keys=[(t * 1000., sc.KEYS[k], d * 1000.) for t, k, d in keys]))
@@ -32,7 +32,7 @@ class Sat(sc.Emu):
             label, t = self.shots.pop(0); self.taken.append((label, t, [r[:] for r in self.lcd.rows()]))
         while self.phone and self.T >= self.phone[0][0] * 1000:
             x = self.phone.pop(0)[1]
-            if isinstance(x, bytes): self.satpage = store(x)
+            if x is None or isinstance(x, bytes): self.satpage = store(x)
             else: self.vfo, self.byphone = x, True
         if self.T >= self.t_end: self.u.emu_stop()
     def utc(self): return self.start + int(self.T / 1000) if self.clock else 0
@@ -52,6 +52,8 @@ class Sat(sc.Emu):
         elif n == "tx_state": self.ret(self.txs)
         elif n == "tx_set_params": self.tx = self.T; self.up.append([self.utc(), self.vfo[1], self.sound]); self.tick(20)
         elif n == "tx_end": self.up.append([self.utc(), "end", round(self.T - self.tx)]); self.tx = None
+        elif n == "bk_read" and self.r(0) == 0x47: self.ret(0x6042 | self.af << 8)
+        elif n == "set_af": self.af = self.r(0) & 15; self.afs += 1
         elif n == "bk_read" and self.r(0) == 0x0C: self.ret(2 if self.open else 0)
         elif n == "bk_write" and self.r(0) == 0x39:
             super().on_stub(u, addr, size, data); self.up.append([self.utc(), self.tuned() * 10, self.tx is not None])
@@ -86,6 +88,7 @@ ph = [(1 + k, v(101 + k)) for k in range(0, 20, 3)]
 e = Sat(rx_only, T0 + 100, 24, phone=ph, keys=[(9, "PTT", 6)], shots=[("phone", 6)]).run().shot()
 s = [x for x in e.up if x[1] != "end"]
 check(e.byphone and e.sound and len(s) >= 6 and all(abs(x[1] - v(x[0] - T0)[1]) < 120 for x in s), "the phone tunes, another transponder: heard, PTT on its uplink, Doppler while talking")
+e = Sat(demo, T0 + 100, 12).run(); check(e.afs == 1 and e.af == 1 and e.sound, "the audio path is set once, not every second")
 e = Sat(demo, T0 + 100, 10, phone=[(1, (145_800_000, 145_800_000))], keys=[(4, "PTT", 1)]).run(); check(not e.up and e.sound, "a receive-only one chosen on the phone: PTT refused")
 e = Sat(demo, T0 + 100, 8, keys=[(3, "3", .3)], shots=[("mute", 5)]).run().shot(); check(not e.sound and e.tunes[-1][5], "3 mutes the speaker, the phone goes on receiving")
 e = Sat(rx_only, T0 + 100, 6, keys=[(3, "PTT", 1)], shots=[("locked", 4)]).run().shot(); check(not e.up and e.sound, "receive only: PTT refused, audio goes on")
@@ -96,4 +99,5 @@ e = Sat(None, T0 + 100, 10, phone=[(4, demo)], shots=[("none", 3)]).run().shot()
 e = Sat(demo[:1] + b"\3" + demo[2:], T0, 5).run(); check(not e.tunes and not e.sound, "a page without its points is not taken")
 e = Sat(demo, T0, 5, shots=[("clock", 3)], clock=False).run().shot(); check(not e.tunes, "no clock: nothing tuned")
 e = Sat(demo, T0 + 100, 5, keys=[(3, "EXIT", 1)]).run(); check(e.returned and not e.sound, "EXIT leaves, audio off")
+e = Sat(demo, T0 + 100, 10, phone=[(4, None)]).run(); check(e.returned and not e.sound and e.T < 7000, "the pass taken back on the phone: Sat closes")
 sys.exit(bad > 0)

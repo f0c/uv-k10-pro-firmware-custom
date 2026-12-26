@@ -455,8 +455,7 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
     gSetting_live_DTMF_decoder = !!(Data[7] & (1u << 1));
     gSetting_battery_text      = (((Data[7] >> 2) & 3u) <= 2) ? (Data[7] >> 2) & 3 : 2;
 #ifdef ENABLE_K10
-    if (gSetting_battery_text > 1)
-        gSetting_battery_text = 1;      /* K10: voltage only, as stock */
+    gSetting_battery_text = 1;          /* K10: always the voltage, no menu entry */
 #endif
     #ifdef ENABLE_AUDIO_BAR
         gSetting_mic_bar       = !!(Data[7] & (1u << 4));
@@ -537,9 +536,7 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 #else
         const bool set_ptt_scn_sav_valid = !set_ptt_scn_sav_erased && set_ptt_scn_sav < 4;
 #endif
-#ifdef ENABLE_K10
-        gSetting_set_pwr = (((Data[7] & 0xF0) >> 4) < 3) ? ((Data[7] & 0xF0) >> 4) : 0;
-#else
+#ifndef ENABLE_K10
         gSetting_set_pwr = (((Data[7] & 0xF0) >> 4) < 7) ? ((Data[7] & 0xF0) >> 4) : 0;
 #endif
         gSetting_set_ptt = set_ptt_scn_sav_valid ? (set_ptt_scn_sav & 0x01) : 0;
@@ -624,11 +621,10 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
  *   0x200A8..0x20167  : TX power .. misc, same format as K5 0x1ED0..0x1F8F
  *                       (K10 address = K5 offset + 0x20000 - 0x28)
  * F4HWN reads/writes a K5-format 512 B block at 0x10000, which BankMap puts at
- * 0xD0000. Build that mirror once from the stock data; the stock calibration
- * itself is never written. */
+ * 0xD0000. Build that mirror from the stock data, and again when those have changed:
+ * a calibration put back from a backup, or what another firmware left here. The stock
+ * calibration itself is never written. */
 #define K10_CAL_STOCK      0x020000u
-#define K10_CAL_MAGIC_ADDR 0x010200u   /* in the mirror sector, after the 512 B */
-static const uint8_t K10_CAL_MAGIC[8] = { 'K','1','0','C','A','L', 0x01, 0x00 };
 
 uint8_t SETTINGS_K10_SquelchValue(const uint8_t rec[12], unsigned i, unsigned level)
 {
@@ -642,8 +638,13 @@ static void SETTINGS_K10_InitCalibration(void)
 {
     uint8_t buf[64];
 
-    PY25Q16_ReadBuffer(K10_CAL_MAGIC_ADDR, buf, sizeof(K10_CAL_MAGIC));
-    if (memcmp(buf, K10_CAL_MAGIC, sizeof(K10_CAL_MAGIC)) == 0)
+    uint32_t at = 0xD0u;
+    do {
+        PY25Q16_ReadBuffer(K10_CAL_STOCK + at - 0x28u, buf, 16);
+        PY25Q16_ReadBuffer(0x010000u + at, buf + 16, 16);
+        at += 16u;
+    } while (at < 0x190u && memcmp(buf, buf + 16, 16) == 0);
+    if (memcmp(buf, buf + 16, 16) == 0)
         return;
 
     /* 0x000/0x060: UHF/VHF squelch tables, 6 x 16 B, index = level (from the
@@ -673,8 +674,6 @@ static void SETTINGS_K10_InitCalibration(void)
         PY25Q16_ReadBuffer(K10_CAL_STOCK + off - 0x28u, buf, n);
         PY25Q16_WriteBuffer(0x010000u + off, buf, n, false);
     }
-
-    PY25Q16_WriteBuffer(K10_CAL_MAGIC_ADDR, K10_CAL_MAGIC, sizeof(K10_CAL_MAGIC), false);
 }
 #endif
 
@@ -704,6 +703,13 @@ void SETTINGS_LoadCalibration(void)
 
     // 0x1F40
     PY25Q16_ReadBuffer(0x010000 + 0x140, gBatteryCalibration, 12);
+#ifdef ENABLE_K10
+    /* 5.5 / 6.9 / 7.3 / 7.6 / 8.0 V on this ADC, when the factory's values are lost */
+    static const uint16_t typical[5] = { 1500, 2240, 2373, 2468, 2602 };
+    if (gBatteryCalibration[1] < 1500 || gBatteryCalibration[1] >= gBatteryCalibration[2] || gBatteryCalibration[2] >= gBatteryCalibration[3] ||
+        gBatteryCalibration[3] >= gBatteryCalibration[4] || gBatteryCalibration[4] > 3500)
+        memcpy(gBatteryCalibration, typical, sizeof(typical));
+#else
     if (gBatteryCalibration[0] >= 5000)
     {
         gBatteryCalibration[0] = 1900;
@@ -717,6 +723,7 @@ void SETTINGS_LoadCalibration(void)
     // calibration is never overwritten.
     if (gBatteryCalibration[3] < 1500 || gBatteryCalibration[3] > 3500)
         gBatteryCalibration[3] = 2000;
+#endif
     gBatteryCalibration[5] = 2300;
 
     #ifdef ENABLE_VOX
@@ -1378,7 +1385,11 @@ void SETTINGS_SaveSettings(void)
     set_ptt_scn_sav |= (gSetting_set_sav & 0x03) << 2;
 #endif
 
+#ifdef ENABLE_K10
+    State[7] = set_ptt_scn_sav;         /* bits 4-7 were SetPwr: 0 = LOW */
+#else
     State[7] = ((gSetting_set_pwr << 4) | set_ptt_scn_sav);
+#endif
 
     PY25Q16_WriteBuffer(0x00A158, SecBuf, 8, false);
 #endif

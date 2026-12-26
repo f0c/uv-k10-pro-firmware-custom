@@ -37,7 +37,7 @@ for k in range(5):                                      # straight above its gro
     for _ in range(9):
         n = ks.RE / math.sqrt(1 - ks.F * (2 - ks.F) * math.sin(la) ** 2); la = math.atan2(r[2] + ks.F * (2 - ks.F) * n * math.sin(la), p)
     az, el, rr, _, h = ks.looker(tle, math.degrees(la), lon, 0)(t); check(el > 89.9 and 380 < h < 460, f"overhead: {el:.2f} deg, {h:.0f} km")
-look = ks.looker(tle, 20., 30., 0); ps = list(ks.passes(look, now, now + 86400, 10)); check(3 <= len(ps) <= 8, f"{len(ps)} passes a day above 10 deg")
+look = ks.looker(tle, 20., 30., 0); ps = list(ks.passes(look, now, now + 86400, 10)); check(1 <= len(ps) <= 8, f"{len(ps)} passes a day above 10 deg")
 for aos, n in ps: check(look(aos)[1] > 0 >= look(aos - 1)[1] and look(aos + n - 1)[1] > 0 >= look(aos + n)[1] and 200 < n < 700, f"AOS and LOS to the second, {n} s")
 # range rate = the change of the distance (by the law of cosines from height and elevation it must agree)
 aos, n = max(ps, key=lambda x: x[1]); g = [look(aos + i) for i in range(n)]

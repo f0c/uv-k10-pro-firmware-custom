@@ -94,12 +94,12 @@ _Static_assert(ARRAY_SIZE(gSetFntLabels) == FONT_VARIANT_COUNT,
 
 const char gSubMenu_TXP[][6] FW_ASSET =
 {
-    "USER",
 #ifdef ENABLE_K10
     "LOW",
     "MID",
     "HIGH"
 #else
+    "USER",
     "LOW 1",
     "LOW 2",
     "LOW 3",
@@ -251,14 +251,14 @@ const char gSubMenu_RX_TX[][6] FW_ASSET =
     "TX/RX"
 };
 
+#ifndef ENABLE_K10
 const char gSubMenu_BAT_TXT[][8] FW_ASSET =
 {
     "NONE",
     "VOLTAGE",
-#ifndef ENABLE_K10
     "PERCENT"
-#endif
 };
+#endif
 
 #ifndef ENABLE_K10
 const char gSubMenu_BATTYP[][11] FW_ASSET =
@@ -295,13 +295,9 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
+#ifndef ENABLE_K10
     const char gSubMenu_SET_PWR[][6] FW_ASSET =
     {
-#ifdef ENABLE_K10
-        "LOW",
-        "MID",
-        "HIGH"
-#else
         "< 20m",
         "125m",
         "250m",
@@ -309,8 +305,8 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
         "1",
         "2",
         "5"
-#endif
     };
+#endif
 
     const char gSubMenu_SET_PTT[][8] FW_ASSET =
     {
@@ -501,7 +497,11 @@ const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
 // references (sinon build KO, ex. preset Custom). Les autres MENU_SET_* sont
 // sous ENABLE_FEAT_F4HWN, garanti par la dependance CMake (App/CMakeLists.txt).
 static const uint8_t CatChannels[] = {
-    MENU_STEP, MENU_TXP, MENU_SET_PWR, MENU_R_DCS, MENU_R_CTCS, MENU_T_DCS,
+    MENU_STEP, MENU_TXP,
+#ifndef ENABLE_K10
+    MENU_SET_PWR,
+#endif
+    MENU_R_DCS, MENU_R_CTCS, MENU_T_DCS,
     MENU_T_CTCS, MENU_SFT_D, MENU_OFFSET, MENU_W_N,
 #ifdef ENABLE_FEAT_F4HWN_NARROWER
     MENU_SET_NFM,
@@ -530,7 +530,10 @@ static const uint8_t CatKeys[]    = {
     MENU_SET_PTT, MENU_1_CALL,
 };
 static const uint8_t CatPower[]   = {
-    MENU_SAVE, MENU_BAT_TXT,
+    MENU_SAVE,
+#ifndef ENABLE_K10
+    MENU_BAT_TXT,
+#endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     MENU_SET_OFF,
 #endif
@@ -563,7 +566,7 @@ static const uint8_t CatRadio[]   = { MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGE
 static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
 #ifdef ENABLE_K10
 static const uint8_t CatK10[]     = { MENU_K10_GPS, MENU_K10_BLE, MENU_K10_CLOCK, MENU_K10_TZ };
-static const uint8_t CatService[] = { MENU_F_LOCK, MENU_BATCAL, MENU_RESET };
+static const uint8_t CatService[] = { MENU_F_LOCK, MENU_RESET };
 #else
 static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
 #endif
@@ -1048,13 +1051,12 @@ void UI_DisplayMenu(void)
         }
 
         case MENU_TXP:
-#ifdef ENABLE_FEAT_F4HWN
+#if defined(ENABLE_FEAT_F4HWN) && !defined(ENABLE_K10)
         case MENU_SET_PWR:
 #endif
         {
-#ifdef ENABLE_K10   /* USER / LOW / MID / HIGH, no watts table */
-            if (m == MENU_SET_PWR) MENU_SET_CHOICES(gSubMenu_SET_PWR);
-            else                   MENU_SET_CHOICES(gSubMenu_TXP);
+#ifdef ENABLE_K10   /* LOW / MID / HIGH, no watts table */
+            MENU_SET_CHOICES(gSubMenu_TXP);
             goto copy_menu_choice;
 #else
             int32_t power = gSubMenuSelection;
@@ -1441,9 +1443,11 @@ void UI_DisplayMenu(void)
             MENU_SET_CHOICES(gSubMenu_PTT_ID);
             goto copy_menu_choice;
 
+#ifndef ENABLE_K10
         case MENU_BAT_TXT:
             MENU_SET_CHOICES(gSubMenu_BAT_TXT);
             goto copy_menu_choice;
+#endif
 
 #ifdef ENABLE_DTMF_CALLING
         case MENU_D_LIST:
@@ -1626,12 +1630,14 @@ void UI_DisplayMenu(void)
                 break;
         #endif
 
+#ifndef ENABLE_K10
         case MENU_BATCAL:
         {
             const uint16_t vol = (uint32_t)gBatteryVoltageAverage * gBatteryCalibration[3] / gSubMenuSelection;
             sprintf(String, "%u.%02uV\n%u", vol / 100, vol % 100, gSubMenuSelection);
             break;
         }
+#endif
 
 #ifndef ENABLE_K10
         case MENU_BATTYP:

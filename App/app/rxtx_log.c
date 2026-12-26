@@ -1418,9 +1418,7 @@ void UI_DisplayRxTxLog(void)
         if (gLogDetailMode == RXTX_LOG_DETAIL_SMETER) {
             if (isTx) {
 #ifdef ENABLE_K10
-                if (entry.sMeter == OUTPUT_POWER_USER)
-                    strcpy(detail, "USER");
-                else if (entry.sMeter == OUTPUT_POWER_HIGH)
+                if (entry.sMeter == OUTPUT_POWER_HIGH)
                     strcpy(detail, "HIGH");
                 else if (entry.sMeter == OUTPUT_POWER_MID)
                     strcpy(detail, "MID");

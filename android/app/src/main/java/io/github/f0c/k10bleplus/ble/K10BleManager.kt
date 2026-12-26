@@ -128,7 +128,8 @@ class K10BleManager(private val context: Context) {
 
     var onAprsFrameReceived: ((ByteArray) -> Unit)? = null
     var onAudioFrame: ((ByteArray, Long) -> Unit)? = null
-    var onAdpcmFrame: ((ByteArray, Long) -> Unit)? = null
+    /** The frame's id (IND_ADPCM / IND_LINEAR), its body, when it came. */
+    var onRadioAudioFrame: ((Int, ByteArray, Long) -> Unit)? = null
     var onAudioStatus: ((ByteArray) -> Unit)? = null
     var onConnectedReady: (() -> Unit)? = null
     var onDisconnected: (() -> Unit)? = null
@@ -505,10 +506,10 @@ class K10BleManager(private val context: Context) {
                 K10Protocol.IND_AUDIO_STATUS -> {
                     onAudioStatus?.invoke(f.body)
                 }
-                K10Protocol.IND_ADPCM -> {
+                K10Protocol.IND_ADPCM, K10Protocol.IND_LINEAR -> {
                     if (audioOn) {
                         lastAudioFrameUptimeMs = nowMs
-                        onAdpcmFrame?.invoke(f.body, nowMs)
+                        onRadioAudioFrame?.invoke(f.cmd, f.body, nowMs)
                     }
                 }
                 else -> {
@@ -722,18 +723,29 @@ class K10BleManager(private val context: Context) {
         }
     }
 
+    /**
+     * Receive audio on. Firmware 1.3.7 has its own command for it (op 3, IND_LINEAR frames); older
+     * firmware takes that for a question and answers "off": then as before (op 1, IND_ADPCM frames).
+     */
+    suspend fun startAudio(): K10AudioReply {
+        val rep = audio(3)
+        return if (rep.status == 0 && !rep.on) audio(1) else rep
+    }
+
+    /** 0x07E0: 0 off, 3 / 1 on (startAudio), anything else only asks. */
     suspend fun audio(op: Int): K10AudioReply {
-        if (op == 1) audioOn = true
+        val start = op == 1 || op == 3
+        if (start) audioOn = true
         try {
             val rep = sendCommand(K10Protocol.makeAudioCommand(op), K10Protocol.REP_AUDIO, 3000L)
             val parsed = K10AudioReply.decode(rep.body) ?: throw IllegalStateException("Invalid 0x07E1 reply")
-            if (op <= 1) {
-                audioOn = (op == 1 && parsed.status == 0)
-                log("Audio ${if (op == 1) "ON" else "OFF"}, status=${parsed.status}, hooked=${parsed.hooked}")
+            if (start || op == 0) {
+                audioOn = start && parsed.status == 0 && parsed.on
+                log("Audio ${if (start) "ON" else "OFF"} (op $op), status=${parsed.status}, hooked=${parsed.hooked}")
             }
             return parsed
         } catch (e: Exception) {
-            if (op == 1) audioOn = false
+            if (start) audioOn = false
             throw e
         }
     }

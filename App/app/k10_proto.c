@@ -7,6 +7,7 @@
 #include "app/k10_audio.h"
 #include "app/k10_clock.h"
 #include "app/k10_proto.h"
+#include "app/uart.h"
 #include "app/chFrScanner.h"
 #include "apps/app_overlay.h"
 #include "driver/bk4819.h"
@@ -87,8 +88,8 @@ static uint8_t k10_match_ctcss(uint16_t tenths_hz)
     return best;
 }
 
-/* 500 ms steps left before the squelch the phone opened for a pass goes back to the
- * user's level: it only counts while the phone is away. 0 = not opened by a phone. */
+/* 500 ms steps left before the radio goes back to the user's settings after the phone
+ * opened the squelch for a pass: it only counts while the phone is away. 0 = not opened by a phone. */
 static uint8_t gPassLeft;
 #define PASS_AWAY 120u                          /* 1 min */
 
@@ -203,7 +204,7 @@ uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
             gEeprom.RX_VFO = vfo;
             gRxVfo = v;
         }
-        RADIO_SetupRegisters(false);
+        RADIO_SetupRegisters(FUNCTION_IsRx());      /* a reception going on starts again, or its speaker stays off */
     } else if (vfo == gEeprom.RX_VFO) {
         /* In-band: the chip takes the frequency on a rising edge of the VCO
          * calibration bit; the receive chain stays on, no gap (K1 r57, docs/44) */
@@ -267,11 +268,14 @@ static bool open_app(uint8_t shortcut)      /* false: not now */
     gUpdateDisplay = true;
     return true;
 }
-void K10_PROTO_SatPass(uint32_t aos, uint32_t los) { gSatAos = aos; gSatLos = los; }
+static uint8_t gSatOff;                     /* 500 ms steps with the phone there but its audio off */
+void K10_PROTO_SatPass(uint32_t aos, uint32_t los) { gSatAos = aos; gSatLos = los; gSatOff = 0; }
 static void sat_due(void)
 {
     const uint32_t now = K10_Clock_Utc();
-    if (now >= gSatLos) {
+    if (K10_AUDIO_IsOn() || !K10_BLE_Linked())
+        gSatOff = 0;
+    if (now >= gSatLos || ++gSatOff > 60u) {     /* over, or taken back on the phone */
         gSatLos = 0;
         return;
     }
@@ -285,6 +289,8 @@ static void sat_due(void)
 
 void K10_PROTO_Tick500ms(void)
 {
+    if (gK10ReloadDue)
+        UART_K10_Reload();
     if (gSatLos)
         sat_due();
     if (gSiOpen && !FUNCTION_IsRx() && open_app(APP_SHORTCUT_SWRADIO))
@@ -294,12 +300,8 @@ void K10_PROTO_Tick500ms(void)
             gPassLeft = 0;
         } else if (K10_BLE_Linked()) {
             gPassLeft = PASS_AWAY;
-        } else if (gCurrentFunction != FUNCTION_TRANSMIT && --gPassLeft == 0) {
-            gEeprom.SQUELCH_LEVEL = gSquelchLevelOriginal;      /* it went away in the middle: no endless noise */
-            gSquelchLevelOriginal = 10;
-            RADIO_ConfigureSquelchAndOutputPower(&gEeprom.VfoInfo[0]);
-            RADIO_ConfigureSquelchAndOutputPower(&gEeprom.VfoInfo[1]);
-            RADIO_SetupRegisters(true);
+        } else if (--gPassLeft == 0) {
+            UART_K10_Reload();                      /* it went away in the middle: no endless noise on the satellite */
         }
     }
     if (!gCalTx)
@@ -380,6 +382,14 @@ void K10_PROTO_Wake(void)
         FUNCTION_Select(FUNCTION_FOREGROUND);
 }
 
+/* It does not start: the audio to the VFO again, which a mode before may have taken */
+static bool si_failed(void)
+{
+    gSiOn = true;
+    K10_PROTO_SiStop();
+    return false;
+}
+
 uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk)
 {
     if (!SI4732_Detect())
@@ -398,8 +408,7 @@ uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk)
         if (gSiOn)
             SI4732_PowerDown();
         if (!SI4732_PowerUp(1, K10_PROTO_SiRefclk())) {
-            gSiOn = false;
-            gSiPowerGroup = 0xFFu;
+            si_failed();
             return 1;
         }
         gSiOn = true;
@@ -568,17 +577,8 @@ static bool si_remote_powerup(uint8_t mode)
         SI4732_PowerDown();
 
     const uint8_t pu[3] = { 0x01u, (mode == 0u) ? 0x10u : (grp == 2u ? 0x31u : 0x11u), 0x05u };
-    if (!SI4732_Io(pu, 3u, NULL, 0u, 800u)) {
-        gSiOn = false;
-        gSiPowerGroup = 0xFFu;
-        return false;
-    }
-    if (grp == 2u && !SI4732_LoadSsbPatch()) {
-        SI4732_PowerDown();
-        gSiOn = false;
-        gSiPowerGroup = 0xFFu;
-        return false;
-    }
+    if (!SI4732_Io(pu, 3u, NULL, 0u, 800u) || (grp == 2u && !SI4732_LoadSsbPatch()))
+        return si_failed();
     gSiOn = true;
     gSiPowerGroup = grp;
     SI4732_SetProperty(0x4000u, gSiVol);

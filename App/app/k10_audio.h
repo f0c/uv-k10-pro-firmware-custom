@@ -2,26 +2,28 @@
 #define APP_K10_AUDIO_H
 /* Receive audio: PB1 sampled at 13.2 kHz while squelch is open, for the APRS
  * decoder on the standby screen (k10_aprs.c) and for the phone through the
- * stock BLE module (UVK10 BLE Plus): resampled to 8 kHz, 4 bit IMA ADPCM,
- * one AB CD frame of 177 B (id 0x07E6) per 320 samples = 40 ms.
+ * stock BLE module (K10 BLE Plus from 1.3, the Android app): resampled to 6.6 kHz,
+ * 5 bits a sample, one AB CD frame of 177 B (id 0x07E9) per 248 samples = 37.6 ms.
  * Needs the module hooked for a 15 ms connection interval (K10_BLE_Inject):
  * the stock module sends about one notification per 31.5 ms then.
  *
- * Frame payload (after the AB CD length): id 0x07E6 u16, size 165 u16,
- *   seq u8      +1 per 40 ms of audio produced, also for frames dropped here
+ * Frame payload (after the AB CD length): id 0x07E9 u16, size 165 u16,
+ *   seq u8      +1 per 37.6 ms of audio produced, also for frames dropped here
  *   flags u8    bit 0 = first frame after a gap (squelch opened); bits 1..7 = the
  *               signal, once a second, so the phone need not ask (a command while
- *               audio runs can wedge the stock module): VFO -dBm, Si4732 RSSI dBuV
- *               in even frames and SNR dB in odd ones, 0 = unknown
- *   pred i16    IMA ADPCM predictor before the first sample
- *   index u8    IMA ADPCM step index 0..88
- *   160 B       320 samples, low nibble first */
+ *               audio runs can wedge the stock module): VFO -dBm (127 = that or less),
+ *               Si4732 RSSI dBuV in even frames and SNR dB in odd ones, 0 = unknown
+ *   scale u8 x 8  one for each block of 31 samples: (peak >> 8) + 1
+ *   155 B       248 codes of 5 bits, the first in the lowest bits:
+ *               sample = (code - 16) * 16 * scale + 8 * scale
+ * Up to 1.3.6 it was 8 kHz, 4 bit IMA ADPCM, id 0x07E6, started with op 1. */
 #include <stdbool.h>
 #include <stdint.h>
 
-#define K10_AUDIO_ID       0x07E6u
-#define K10_AUDIO_SAMPLES  320u
-#define K10_AUDIO_PAYLOAD  (4u + 5u + K10_AUDIO_SAMPLES / 2u)   /* 169 */
+#define K10_AUDIO_ID       0x07E9u
+#define K10_AUDIO_BLOCK    31u
+#define K10_AUDIO_SAMPLES  (8u * K10_AUDIO_BLOCK)                           /* 248 */
+#define K10_AUDIO_PAYLOAD  (4u + 2u + 8u + K10_AUDIO_SAMPLES * 5u / 8u)     /* 169 */
 
 uint8_t  K10_AUDIO_Set(bool on);            /* 0 = done, 2 = no phone linked */
 bool     K10_AUDIO_IsOn(void);              /* the phone asked for it */

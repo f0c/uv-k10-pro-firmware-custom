@@ -157,4 +157,5 @@
     <string name="sat_watch_armed">Armado: %1$s (%2$s)</string>
     <string name="sat_watch_recording">Grabando: %1$s</string>
     <string name="sat_push_page">Enviar a pantalla de radio</string>
+    <string name="sat_leave">Salir del satélite y volver al canal</string>
 </resources>

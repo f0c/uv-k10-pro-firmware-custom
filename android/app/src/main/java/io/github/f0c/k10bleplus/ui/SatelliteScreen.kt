@@ -380,7 +380,7 @@ private fun SatellitePassDetailScreen(vm: RadioViewModel, pass: SatellitePass, o
                 navigationIcon = {
                     IconButton(onClick = {
                         if (capture?.phase != SatelliteTracker.CapturePhase.ACTIVE) {
-                            vm.tracker.setTracking(false)
+                            vm.tracker.setTracking(false, selectedSat, pass)
                         }
                         onBack()
                     }) {
@@ -519,26 +519,33 @@ private fun SatellitePassDetailScreen(vm: RadioViewModel, pass: SatellitePass, o
                             )
                         }
                         Switch(
-                            checked = tracking,
-                            onCheckedChange = { vm.tracker.setTracking(it, pass) },
+                            checked = tracking && vm.tracker.isTracking(selectedSat),
+                            onCheckedChange = { vm.tracker.setTracking(it, selectedSat, pass) },
                             enabled = bleState.isConnected && capture?.phase != SatelliteTracker.CapturePhase.ACTIVE
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { vm.tracker.tune(noAck = false) },
+                            onClick = { vm.tracker.tuneNow(selectedSat, pass) },
                             enabled = bleState.isConnected && look != null,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(stringResource(R.string.sat_tune_now), maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = { vm.tracker.sendPage(pass) },
+                            onClick = { vm.tracker.sendPage(pass, selectedSat) },
                             enabled = bleState.isConnected,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(stringResource(R.string.sat_push_page), maxLines = 1)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { vm.tracker.leave() },
+                        enabled = bleState.isConnected,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.sat_leave), maxLines = 1)
                     }
                 }
             }

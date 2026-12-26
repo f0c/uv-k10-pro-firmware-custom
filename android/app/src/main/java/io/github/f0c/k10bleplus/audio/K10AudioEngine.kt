@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.os.SystemClock
+import io.github.f0c.k10bleplus.protocol.K10Protocol
 import io.github.f0c.k10bleplus.protocol.readS16LE
 import io.github.f0c.k10bleplus.protocol.readU16LE
 import io.github.f0c.k10bleplus.protocol.readU32LE
@@ -27,9 +28,12 @@ import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class K10AudioStatus(
@@ -82,8 +86,62 @@ sealed class AudioStreamState {
     data class Failed(val message: String) : AudioStreamState()
 }
 
+/** 6600.7 -> 8000.8 Hz, 40 / 33 exactly: 32 taps a phase (Kaiser, 3.3 kHz), one call after the other without a seam. */
+class Upsampler {
+    private var tail = ShortArray(TAPS - 1)
+    private var pos = 0                     // of the next output, in 1/40 of an input sample
+
+    fun reset() {
+        tail = ShortArray(TAPS - 1)
+        pos = 0
+    }
+
+    fun run(x: ShortArray): ShortArray {
+        val s = tail + x
+        val end = x.size * 40
+        val out = ShortArray(if (pos < end) (end - pos + 32) / 33 else 0)
+        for (m in out.indices) {
+            val h = BANK[pos % 40]
+            val newest = pos / 40 + TAPS - 1
+            var v = 0f
+            for (t in 0 until TAPS) v += h[t] * s[newest - t]
+            out[m] = v.roundToInt().coerceIn(-32768, 32767).toShort()
+            pos += 33
+        }
+        pos -= end
+        tail = s.copyOfRange(s.size - TAPS + 1, s.size)
+        return out
+    }
+
+    companion object {
+        private const val TAPS = 32
+        private val BANK: Array<FloatArray> = run {
+            fun i0(x: Double): Double {
+                var sum = 1.0
+                var term = 1.0
+                for (k in 1 until 30) {
+                    term *= (x / 2 / k) * (x / 2 / k)
+                    sum += term
+                }
+                return sum
+            }
+            val mid = (40 * TAPS - 1) / 2.0
+            val h = DoubleArray(40 * TAPS) { i ->
+                val t = (i - mid) / 40
+                val r = (i - mid) / mid
+                sin(PI * t) / (PI * t) * i0(6 * sqrt(1 - r * r))         // t is never 0: an even number of taps
+            }
+            Array(40) { p ->
+                val sum = (0 until TAPS).sumOf { h[p + 40 * it] }
+                FloatArray(TAPS) { (h[p + 40 * it] / sum).toFloat() }
+            }
+        }
+    }
+}
+
 /**
- * Decodes BLE ADPCM (0x07E6, 320 samples @ 8000.8 Hz) and legacy 12-bit frames,
+ * Decodes the radio's audio frames (0x07E9, 248 samples of 5 bit @ 6600.7 Hz, from firmware 1.3.7;
+ * 0x07E6, 320 samples of IMA ADPCM @ 8000.8 Hz, before it) and legacy 12-bit frames. All of it goes on at 8000.8 Hz:
  * plays live via AudioTrack, records squelch-gated WAV files, and runs live + offline SSTV decoding.
  */
 class K10AudioEngine(private val context: Context) {
@@ -169,6 +227,8 @@ class K10AudioEngine(private val context: Context) {
     private var playbackTickerJob: Job? = null
 
     private var lastSeq: Int? = null
+    private var lastCmd = 0
+    private val upsampler = Upsampler()
     private var wavWriter: WavWriter? = null
     private var recStartMs: Long = 0L
     private var recLastAudioUptimeMs: Long = 0L
@@ -301,23 +361,29 @@ class K10AudioEngine(private val context: Context) {
     }
 
     @Synchronized
-    fun onAdpcmFrame(body: ByteArray, arrivedAtMs: Long) {
-        val decoded = decodeAdpcm(body) ?: return
-        val (seq, gap, samples) = decoded
+    fun onRadioFrame(cmd: Int, body: ByteArray, arrivedAtMs: Long) {
+        val linear = cmd == K10Protocol.IND_LINEAR
+        val (seq, gap, coded) = (if (linear) decodeLinear(body) else decodeAdpcm(body)) ?: return
+        if (cmd != lastCmd) { lastCmd = cmd; lastSeq = null }        // another firmware: its own count
+        val frameMs = if (linear) LINEAR_FRAME_MS else FRAME_MS
         var missedSamples = 0
         if (lastSeq == null) {
-            clockMs = (arrivedAtMs - FRAME_MS).toDouble()
+            clockMs = (arrivedAtMs - frameMs).toDouble()
+            upsampler.reset()
         } else if (gap) {                   // the squelch was closed or the radio left frames out
-            missedSamples = silenceUpTo(arrivedAtMs - FRAME_MS)
+            missedSamples = silenceUpTo(arrivedAtMs - frameMs)
+            upsampler.reset()
         } else {
             val miss = (seq - lastSeq!! - 1) and 0xFF
             if (miss in 1..24) {
                 _framesLost.value += miss
-                missedSamples = miss * ADPCM_SAMPLES
+                missedSamples = if (linear) upsampler.run(ShortArray(miss * LINEAR_SAMPLES)).size else miss * ADPCM_SAMPLES
             } else if (miss > 24) {
-                missedSamples = silenceUpTo(arrivedAtMs - FRAME_MS)
+                missedSamples = silenceUpTo(arrivedAtMs - frameMs)
+                upsampler.reset()
             }
         }
+        val samples = if (linear) upsampler.run(coded) else coded
         lastSeq = seq
         _framesReceived.value += 1
         clockMs += (missedSamples + samples.size) * 1000.0 / SAMPLE_RATE
@@ -711,6 +777,8 @@ class K10AudioEngine(private val context: Context) {
         const val WAV_RATE = 8001
         const val ADPCM_SAMPLES = 320
         const val FRAME_MS = 40L
+        const val LINEAR_SAMPLES = 248
+        const val LINEAR_FRAME_MS = 38L
 
         fun toBitmap(img: SstvImage): Bitmap? {
             val w = img.mode.width
@@ -776,6 +844,26 @@ class K10AudioEngine(private val context: Context) {
             val seq = b[0].toInt() and 0xFF
             val gap = ((b[1].toInt() and 0xFF) and 1) != 0
             return Triple(seq, gap, out)
+        }
+
+        /** 0x07E9: seq, flags, 8 scales, then 5 bits a sample, the first in the lowest bits; a scale for each 31. */
+        fun decodeLinear(b: ByteArray): Triple<Int, Boolean, ShortArray>? {
+            if (b.size < 10 + LINEAR_SAMPLES * 5 / 8) return null
+            val out = ShortArray(LINEAR_SAMPLES)
+            var acc = 0
+            var bits = 0
+            var at = 10
+            for (i in 0 until LINEAR_SAMPLES) {
+                if (bits < 5) {
+                    acc = acc or ((b[at++].toInt() and 0xFF) shl bits)
+                    bits += 8
+                }
+                val scale = b[2 + i / 31].toInt() and 0xFF
+                out[i] = ((((acc and 31) - 16) * 16 + 8) * scale).coerceIn(-32768, 32767).toShort()
+                acc = acc ushr 5
+                bits -= 5
+            }
+            return Triple(b[0].toInt() and 0xFF, (b[1].toInt() and 1) != 0, out)
         }
 
         fun decodeLegacy12Bit(d: ByteArray): ShortArray? {

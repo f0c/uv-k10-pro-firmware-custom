@@ -73,9 +73,13 @@ enum class K10TxPower(val label: String, val shortLabel: String, val firmwareCod
     LOW("Low", "L", 1),
     MEDIUM("Mid", "M", 6),
     HIGH("High", "H", 7),
+    /** The SetPwr level of firmware up to 1.3.6, LOW from 1.3.7: still read, no longer offered. */
     USER("User", "U", 0);
 
     companion object {
+        /** What the channel editor offers: USER only while the channel has it. */
+        fun choices(current: K10TxPower): List<K10TxPower> = entries.filter { it != USER || current == USER }
+
         fun fromFirmwareCode(code: Int): K10TxPower = when (code and 7) {
             0 -> USER
             6 -> MEDIUM
