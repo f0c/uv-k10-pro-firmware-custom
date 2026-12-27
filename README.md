@@ -12,7 +12,8 @@ APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
 > **Version 1.3.7** lets the phone app save shortwave stations while SW Radio is open and sends better audio,
-> which needs BLE Asst Plus 1.3 or later, or the Android app of this release.
+> which needs **BLE Asst Plus 1.3 or later, or the Android app of this release: older phone apps get no audio**.
+> Update the phone app first, then the firmware, then Sat to 2.2.
 > Since 1.3.6: apps built for the upstream F4HWN firmware (v7.0 and
 > earlier) run again. SSTV reception during a satellite pass no longer stops
 > half-way; the radio never transmits in the air band. Apps of 1.3.3 to 1.3.5
@@ -20,7 +21,7 @@ APRS 等可选功能是外置 flash 里的小程序。
 > Back up the external flash (calibration at 0x020000) before flashing, and
 > keep the stock firmware at hand. Use it at your own risk.
 >
-> **1.3.7 版** 修复了 SW Radio 打开时手机短波收藏写不进电台的问题。传给手机的音频质量更好，需要 BLE Asst Plus 1.3 以上或本版的安卓客户端。1.3.6 起：上游 F4HWN（v7.0 及更早）的小程序又可以直接用了；收卫星过境的 SSTV 不再中途断掉；航空波段始终禁止发射。
+> **1.3.7 版** 修复了 SW Radio 打开时手机短波收藏写不进电台的问题。传给手机的音频质量更好，需要 **BLE Asst Plus 1.3 以上或本版的安卓客户端，旧版手机 App 没有音频**。请先更新手机 App，再刷固件，然后把 Sat 更新到 2.2。1.3.6 起：上游 F4HWN（v7.0 及更早）的小程序又可以直接用了；收卫星过境的 SSTV 不再中途断掉；航空波段始终禁止发射。
 > 1.3.3–1.3.5 的小程序可直接使用，我们更早的小程序请与固件一并更新。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
 
 ## User Manual / 使用说明 (v1.3.7)
