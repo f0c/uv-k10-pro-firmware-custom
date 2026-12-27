@@ -204,7 +204,7 @@ fun SatelliteScreen(vm: RadioViewModel) {
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(passes.take(60), key = { it.id }) { pass ->
+                    items(passes, key = { it.id }) { pass ->
                         val modes = satellites.filter { it.noradId == pass.satellite.noradId }
                             .map { if (it.isSstv) "SSTV" else if (it.mode.contains("APRS", true)) "APRS" else "FM" }
                             .distinct().joinToString(" · ")

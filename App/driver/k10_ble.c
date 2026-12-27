@@ -219,7 +219,7 @@ uint16_t K10_BLE_Crc8408(const uint8_t *p, uint16_t n)
 /* Replies are held until the link has been quiet for 30 ms: the module drops
  * MCU bytes that arrive while it is still handling the phone's write (the
  * echo / handshake answers went missing, spontaneous frames got through). */
-static uint8_t  gPend[288];             /* a flash read (142 B) and an APRS frame (138 B) */
+static uint8_t  gPend[320];             /* a flash read (142 B) and an APRS frame (170 B) */
 static uint16_t gPendLen;
 static uint8_t  gRxQuiet10ms = 255;
 static uint8_t  gGapTicks = 7, gQuietTicks = 8;   /* tunable: 'G<n>' / 'Q<n>' test lines. Quiet 80 ms: iPhone

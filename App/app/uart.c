@@ -1118,12 +1118,14 @@ void UART_K10_ForwardAprs(const uint8_t *f, uint16_t n)
 {
     if (!K10_BLE_IsEnabled() || !K10_BLE_Linked())
         return;
-    static uint8_t r[4 + 4 + 128] __attribute__((aligned(4)));
-    if (n > 128) n = 128;
+    /* up to 128 bytes the reply has the stock length. Longer ones as they are, as far as they fit
+     * one notification with the frame around them (182 B) */
+    static uint8_t r[4 + 4 + 160] __attribute__((aligned(4)));
+    if (n > 160u) n = 160u;
     memset(r, 0, sizeof(r));
     r[4] = (uint8_t)n; r[5] = (uint8_t)(n >> 8);
     memcpy(r + 8, f, n);
-    k10_reply(UART_PORT_BLE, 0x02E1, r, 0x84);
+    k10_reply(UART_PORT_BLE, 0x02E1, r, n > 128u ? (uint16_t)(n + 4u) : 0x84u);
 }
 
 static bool K10_StockCommand(uint32_t Port, uint8_t *b)
@@ -1920,7 +1922,7 @@ void UART_HandleCommand(uint32_t Port)
                 Header_t Header;
                 uint8_t  Status;
                 uint8_t  Reserved;
-            } Reply = { { pass ? 0x07D5 : 0x07D3, 2 }, 0u, 0u };
+            } Reply = { { pass ? 0x07D5 : 0x07D3, 2 }, 0u, pass };   /* 0x07D5: 1 = Sat takes the CTCSS from the pass */
             SendReply(Port, &Reply, sizeof(Reply));
             break;
         }

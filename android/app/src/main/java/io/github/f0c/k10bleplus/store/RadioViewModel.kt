@@ -240,7 +240,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         onRecomputePasses = {
             recomputePasses()
             refreshTlesIfOld()
-        }
+        },
+        audioFlows = { ble.hasRecentAudioTraffic },
+        satTakesTone = { ble.satTakesTone }
     )
 
     init {
@@ -399,13 +401,19 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         // the start of the audio can leave the stock BLE module deaf to the phone.
         waitForQuietLink()
         readBatteryCalibration()
+        waitForQuietLink()
         // Initial read of settings & telemetry (this firmware has no APRS config command: APRS is in the apps)
         readRadioSettingsInternal(silent = true)
         refreshTelemetryOnce(includeVfo = true)
     }
 
     private suspend fun waitForQuietLink() {
-        while (ble.state.value.isConnected && ble.hasRecentAudioTraffic) delay(500L)
+        // right after connecting the audio has not started yet: 3 s of silence, and not in the middle of a pass
+        var quiet = 0
+        while (ble.state.value.isConnected && quiet < 6) {
+            quiet = if (ble.hasRecentAudioTraffic || tracker.hush) 0 else quiet + 1
+            delay(500L)
+        }
     }
 
     /** ADC reading of this radio at 7.60 V, from the factory calibration. */
@@ -621,12 +629,37 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // A long run of commands: not while audio comes. The stock BLE module takes no more of them when the two
+    // meet, and only a new connection helps. Nor during a pass: that would interrupt it.
+    private var audioHeld = false
+
+    private suspend fun beginTransfer(): Boolean {
+        if (tracker.hush) {
+            _statusBanner.value = "A satellite is being received: read or write the radio after the pass"
+            return false
+        }
+        _isBusy.value = true
+        if (!audioHeld && audio.wanted.value && ble.state.value.isConnected) {
+            audioHeld = true
+            try { ble.audio(0) } catch (_: Exception) {}
+            audio.setStreamState(AudioStreamState.Waiting)
+        }
+        return true
+    }
+
+    private fun endTransfer() {
+        _isBusy.value = false
+        if (!audioHeld) return
+        audioHeld = false
+        if (audio.wanted.value) viewModelScope.launch { startAudioStreamNow() }
+    }
+
     // MARK: - Channels Read / Write / CSV / BIN
 
     fun readChannels() {
         if (!ble.state.value.isConnected || _isBusy.value) return
         viewModelScope.launch {
-            _isBusy.value = true
+            if (!beginTransfer()) return@launch
             _progress.value = 0f
             _statusBanner.value = "Reading channels..."
             try {
@@ -651,7 +684,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 _statusBanner.value = "Read channels failed: ${e.message}"
                 appendLog("Read channels error: ${e.message}")
             } finally {
-                _isBusy.value = false
+                endTransfer()
             }
         }
     }
@@ -659,7 +692,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     fun writeAllChannels() {
         if (!ble.state.value.isConnected || _isBusy.value || _channels.value.isEmpty()) return
         viewModelScope.launch {
-            _isBusy.value = true
+            if (!beginTransfer()) return@launch
             _progress.value = 0f
             _statusBanner.value = "Writing channels..."
             try {
@@ -703,7 +736,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 _statusBanner.value = "Write channels failed: ${e.message}"
                 appendLog("Write channels error: ${e.message}")
             } finally {
-                _isBusy.value = false
+                endTransfer()
             }
         }
     }
@@ -758,7 +791,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun readRadioSettingsInternal(silent: Boolean) {
         if (!silent) {
-            _isBusy.value = true
+            if (!beginTransfer()) return
             _progress.value = 0f
             _statusBanner.value = "Reading radio settings..."
         }
@@ -778,14 +811,14 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) {
             if (!silent) _statusBanner.value = "Read settings failed: ${e.message}"
         } finally {
-            if (!silent) _isBusy.value = false
+            if (!silent) endTransfer()
         }
     }
 
     fun writeRadioSettings() {
         if (!ble.state.value.isConnected || _isBusy.value) return
         viewModelScope.launch {
-            _isBusy.value = true
+            if (!beginTransfer()) return@launch
             _progress.value = 0f
             _statusBanner.value = "Writing radio settings..."
             try {
@@ -801,7 +834,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 _statusBanner.value = "Write settings failed: ${e.message}"
             } finally {
-                _isBusy.value = false
+                endTransfer()
             }
         }
     }
@@ -809,7 +842,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     fun backupCalibrationSector() {
         if (!ble.state.value.isConnected || _isBusy.value) return
         viewModelScope.launch {
-            _isBusy.value = true
+            if (!beginTransfer()) return@launch
             _progress.value = 0f
             _statusBanner.value = "Backing up calibration (0x020000)..."
             try {
@@ -825,7 +858,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 _statusBanner.value = "Calibration backup failed: ${e.message}"
             } finally {
-                _isBusy.value = false
+                endTransfer()
             }
         }
     }
@@ -841,7 +874,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     fun syncRadioAprsLog() {
         if (!ble.state.value.isConnected || _isBusy.value) return
         viewModelScope.launch {
-            _isBusy.value = true
+            if (!beginTransfer()) return@launch
             _progress.value = 0f
             _statusBanner.value = "Syncing radio APRS log (0x0E1000)..."
             try {
@@ -887,7 +920,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 _statusBanner.value = "APRS log sync failed: ${e.message}"
                 appendLog("APRS log sync error: ${e.message}")
             } finally {
-                _isBusy.value = false
+                endTransfer()
             }
         }
     }

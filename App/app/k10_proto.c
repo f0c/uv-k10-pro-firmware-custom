@@ -20,6 +20,7 @@
 #include "audio.h"
 #include "driver/py25q16.h"
 #include "driver/si4732.h"
+#include "driver/system.h"
 #include "driver/st7565.h"
 #include "external/printf/printf.h"
 #include "ui/helper.h"
@@ -415,6 +416,8 @@ uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk)
         gSiPowerGroup = 1u;
         gSiMode = 1u;
         gSiSpeakerMuted = false;
+        SI4732_Tune(hz / 10u + 1000u);          /* si_settle() */
+        SYSTEM_DelayMs(500);
         si_start_audio();
     } else if (refclk) {
         SI4732_SetProperty(0x0201, K10_PROTO_SiRefclk());
@@ -597,6 +600,17 @@ static bool si_remote_powerup(uint8_t mode)
     return true;
 }
 
+static bool si_remote_tune(void);
+/* The crystal needs 500 ms after a power-up. A tune before that leaves the receiver
+ * deaf until it goes to another frequency: so there first, and wait. */
+static void si_settle(void)
+{
+    gSiFreqHz += 10000u;
+    si_remote_tune();
+    gSiFreqHz -= 10000u;
+    SYSTEM_DelayMs(500);
+}
+
 static bool si_remote_tune(void)
 {
     uint8_t c[6] = { 0x40u, 0x01u, 0u, 0u, 0u, 0u };
@@ -707,6 +721,8 @@ void K10_PROTO_SiRemote(const uint8_t *req, uint16_t reqLen, K10_SiStatus_t *out
                     if (needPowerUp || prevMode != mode || prevAgc != gSiAgcAtten)
                         si_apply_agc();
 
+                    if (needPowerUp)
+                        si_settle();
                     if (needRetune) {
                         gSiTuned = si_remote_tune();
                         if (!gSiTuned)

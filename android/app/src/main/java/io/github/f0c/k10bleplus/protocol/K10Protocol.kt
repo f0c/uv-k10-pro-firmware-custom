@@ -280,14 +280,14 @@ object K10Protocol {
         down10Hz: Long,
         up10Hz: Long,
         name: String,
-        points: List<SatTrackPoint>
+        points: List<SatTrackPoint>,
+        toneTenths: Int = 0         // CTCSS of the uplink, 0.1 Hz (Sat 2.3)
     ): ByteArray {
         val pts = points.take(24)
         val body = ByteArrayOutputStream(28 + pts.size * 4)
         body.write(flags and 0xFF)
         body.write(pts.size and 0xFF)
-        body.write(0)
-        body.write(0)
+        body.writeU16LE(toneTenths)
         body.writeU32LE(max(0L, aosMs / 1000L))
         body.writeU32LE(max(0L, losMs / 1000L))
         body.writeU32LE(down10Hz)

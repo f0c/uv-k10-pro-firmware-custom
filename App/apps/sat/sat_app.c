@@ -1,9 +1,10 @@
 /* Sat - working a satellite pass (UV-K10 Pro). The pass comes from the phone app's
  * satellite page (../sat_pass.h): times, frequencies, 24 points of the track. From
  * 30 s before AOS to 30 s after LOS, as the phone records, the receiver is heard on the downlink, squelch open, here
- * and on the phone, and PTT talks on the uplink. The phone tunes: exact Doppler, the
- * transponder chosen on it, CTCSS. Without it the Doppler comes from the distances and
- * the radio's clock. Without an uplink PTT is locked, as it is outside a pass.
+ * and on the phone, and PTT talks on the uplink. The Doppler comes
+ * from the distances and the radio's clock: nothing has to come over Bluetooth during the
+ * pass (the stock module stops taking commands when they meet the audio). A phone app that
+ * tunes all the same (K10 BLE Plus up to 1.3.0) is left to it. Without an uplink PTT is locked, as it is outside a pass.
  *
  * The screen is the K1 APRS firmware's: a sky plot, north up and east to the
  * right, the horizon, 30 and 60 degrees; the track, thinned out where it is past,
@@ -29,7 +30,7 @@
 
 typedef struct {                       /* sat_pass.h */
     uint32_t magic;
-    uint8_t  flags, n; uint16_t r;
+    uint8_t  flags, n; uint16_t r;     /* r: CTCSS */
     uint32_t aos, los, down, up;       /* 10 Hz */
     char     name[8];
     struct { int8_t e, n; uint16_t km; } p[SAT_PASS_POINTS];
@@ -123,7 +124,7 @@ static void tune(void) {
     g.tune = g.utc;
     const uint32_t d = g.p.down + (act ? (uint32_t)-doppler(g.p.down, g.v) : 0u), u = g.p.up ? g.p.up + (act ? (uint32_t)doppler(g.p.up, g.v) : 0u) : d;
     if (!g.tuned || d != g.down) {
-        const app_k10_tune_t k = { d * 10u, u * 10u, 0u, 0u, act };
+        const app_k10_tune_t k = { d * 10u, u * 10u, g.p.r, 0u, act };
         g.tuned = A->k10_tune(&k);
         g.down = d;
     }

@@ -135,7 +135,7 @@ void K10_Clock_SetUtc(uint32_t t)
 
 void K10_Clock_FromHost(uint32_t t)
 {
-    if (t >= EPOCH_MIN && t < 0xF0000000u)
+    if (t >= EPOCH_MIN && t < 2524608000u)     /* to 2050: some tools send any number as their session */
         K10_Clock_SetUtc(t);
 }
 

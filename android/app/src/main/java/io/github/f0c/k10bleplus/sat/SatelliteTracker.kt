@@ -39,7 +39,9 @@ class SatelliteTracker(
     private val onLiveTune: (rxMHz: Double, txMHz: Double?, txToneHz: Double?, noAck: Boolean, squelch: Int?) -> Unit,
     private val onSendSatPage: (ByteArray) -> Unit,
     private val onReloadConfig: suspend () -> Unit,
-    private val onRecomputePasses: () -> Unit
+    private val onRecomputePasses: () -> Unit,
+    private val audioFlows: () -> Boolean,         // audio frames came in the last 2 s
+    private val satTakesTone: () -> Boolean
 ) {
     enum class CapturePhase { ARMED, ACTIVE }
 
@@ -137,6 +139,8 @@ class SatelliteTracker(
         lastTuneTxHz = 0L
         lastTuneAtMs = 0L
         _notice.value = null
+        // another transponder of the tracked one: the radio goes on with the new pass table
+        if (_tracking.value) trackedPass?.takeIf { it.satellite.noradId == sat.noradId }?.let { sendPage(it, sat) }
     }
 
     fun isTracking(sat: AmateurSatellite): Boolean = _tracking.value && target?.noradId == sat.noradId
@@ -152,8 +156,8 @@ class SatelliteTracker(
         trackedPass = pass
         _tracking.value = true
         forgetTune()
-        tune(noAck = false)
         sendPage(pass, sat)
+        if (!radioTunes(sat, System.currentTimeMillis())) tune(noAck = false)
     }
 
     private var trackedPass: SatellitePass? = null
@@ -167,6 +171,7 @@ class SatelliteTracker(
 
     /** Connected again: the radio may not have the pass it is to open Sat for. */
     fun linkUp() {
+        linkAtMs = System.currentTimeMillis()
         forgetTune()
         if (_capture.value?.phase == CapturePhase.ARMED) armedPass?.let { sendPage(it, _capture.value?.sat) }
     }
@@ -189,13 +194,37 @@ class SatelliteTracker(
         val now = System.currentTimeMillis()
         if (now < pass.aosMs - 60_000L || now >= pass.losMs) { tune(noAck = false); return }
         if (live) {
-            tune(noAck = false)
             sendPage(pass, sat)
+            if (!radioTunes(sat, now)) tune(noAck = false)
         } else {
             setTracking(true, sat, pass)
             trackEndMs = pass.losMs + 30_000L
         }
     }
+
+    // Who tunes. The stock BLE module stops taking the phone's commands when they meet the audio, and only a new
+    // connection helps. So during a pass the phone sends the pass table once and Sat, on the radio, works out the
+    // Doppler by itself. While Sat is open the squelch is too: audio keeps coming, and as long as it does the phone
+    // sends nothing. No audio (Sat not installed, older firmware, the radio left in a menu): the phone tunes.
+    private class Page(val satId: String, val aosMs: Long, val losMs: Long, val atMs: Long)
+    private var page: Page? = null
+    private var linkAtMs = 0L
+    private var phoneTunes = false
+
+    private fun radioTunes(sat: AmateurSatellite, now: Long): Boolean {
+        val p = page ?: return false
+        if (p.satId != sat.id || phoneTunes || !getAudioPrefs().first) return false
+        if (now < p.aosMs - 60_000L || now >= p.losMs + 30_000L) return false
+        if (sat.toneHz != null && !sat.isReceiveOnly && !satTakesTone()) return false
+        if (audioFlows()) return true
+        if (now - maxOf(p.atMs, p.aosMs - 30_000L, linkAtMs) < PATIENCE_MS) return true
+        phoneTunes = true
+        return false
+    }
+
+    /** The radio tunes itself through a pass: other commands (reading the settings after connecting) wait too. */
+    val hush: Boolean
+        get() = _tracking.value && target?.let { radioTunes(it, System.currentTimeMillis()) } == true
 
     private var trackEndMs = 0L
 
@@ -281,8 +310,11 @@ class SatelliteTracker(
             down10Hz = (sat.downlinkMHz * 100_000.0).roundToLong(),
             up10Hz = if (sat.isReceiveOnly) 0L else (sat.uplinkMHz * 100_000.0).roundToLong(),
             name = sat.shortName,
-            points = pts
+            points = pts,
+            toneTenths = if (sat.isReceiveOnly) 0 else ((sat.toneHz ?: 0.0) * 10.0).roundToInt()
         )
+        page = Page(sat.id, pass.aosMs, pass.losMs, System.currentTimeMillis())
+        phoneTunes = false
         onSendSatPage(frame)
     }
 
@@ -346,6 +378,7 @@ class SatelliteTracker(
                 target = c.sat
                 setAudioSatellite(c.sat.shortName, (c.sat.downlinkMHz * 100_000.0).roundToLong())
                 _tracking.value = true
+                trackedPass = armedPass
                 lastTuneRxHz = 0L
                 lastTuneTxHz = 0L
                 lastTuneAtMs = 0L
@@ -368,6 +401,10 @@ class SatelliteTracker(
         val (lat, lon) = getObserver()
         val la = SatelliteEngine.lookAngle(sat, now, lat, lon) ?: return
         if (la.elevationDeg <= -3.0) return
+        if (radioTunes(sat, now)) {
+            _notice.value = RADIO_TUNES
+            return
+        }
 
         val rxHz = (la.dopplerDownlinkMHz(sat.downlinkMHz) * 1_000_000.0).roundToLong()
         val txHz = if (sat.isReceiveOnly) 0L else (la.dopplerUplinkMHz(sat.uplinkMHz) * 1_000_000.0).roundToLong()
@@ -377,6 +414,11 @@ class SatelliteTracker(
         if (tone || lastTuneRxHz == 0L || abs(rxHz - lastTuneRxHz) >= stepHz || abs(txHz - lastTuneTxHz) >= stepHz) {
             tune(noAck = lastTuneRxHz != 0L)
         }
+    }
+
+    private companion object {
+        const val PATIENCE_MS = 8_000L          // Sat opens, and its audio starts
+        const val RADIO_TUNES = "The radio tunes by itself from the pass table"
     }
 
     fun close() {

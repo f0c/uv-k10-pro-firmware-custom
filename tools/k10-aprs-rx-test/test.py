@@ -43,4 +43,22 @@ with tempfile.TemporaryDirectory() as t:
     src = sys.argv[1] if len(sys.argv) > 1 else ROOT + "/App/app/k10_aprs_rx.c"
     p = subprocess.run(["cc", "-std=gnu11", "-w", "-DENABLE_K10", "-DAPP_LENT=", "-fsanitize=address,undefined", "-I", t, "-I", ROOT + "/App", t + "/t.c", src, "-lm", "-o", t + "/t"], capture_output=True, text=True)
     if p.returncode: sys.exit(p.stderr[:3000])
-    sys.exit(subprocess.run([t + "/t"]).returncode)
+    _main = subprocess.run([t + "/t"]).returncode
+# ---- to the phone: 0x02E1 with the whole frame (App/app/uart.c), the stock length up to 128 bytes
+import os, re, subprocess, tempfile
+_R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."); _u = open(os.path.join(_R, "App/app/uart.c")).read()
+_f = re.search(r"void UART_K10_ForwardAprs\(.*?\n\}\n", _u, re.S)[0]; _d = re.search(r"#define APRS_FWD_MAX.*\nstatic uint8_t sReply.*", _u)
+_c = """#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <stdio.h>
+#define UART_PORT_BLE 2
+static bool K10_BLE_IsEnabled(void) { return true; } static bool K10_BLE_Linked(void) { return true; } static uint8_t got[400]; static int len;
+static void k10_reply(uint32_t p, uint16_t id, uint8_t *r, uint16_t n) { memcpy(got, r, n + 4u); len = id == 0x02E1 ? n : -1; }
+""" + (_d[0] if _d else "") + "\n" + _f + """
+int main(void) { uint8_t *f = (uint8_t[232]){ 0 }; for (int i = 0; i < 232; i++) f[i] = (uint8_t)(i * 7 + 1); int bad = 0;
+  for (int n = 16; n <= 232; n++) { UART_K10_ForwardAprs(f, (uint16_t)n); int w = n > 160 ? 160 : n; bad += len != (n > 128 ? w + 4 : 0x84) || (got[4] | got[5] << 8) != w || memcmp(got + 8, f, w) || len + 4 + 8 > 182; for (int i = w; i < 128; i++) bad += got[8 + i] != 0; }
+  printf("%s frames to the phone: whole up to 160 bytes, as before up to 128, one notification\\n", bad ? "FAIL" : "ok  "); return bad != 0; }"""
+with tempfile.TemporaryDirectory() as _t:
+    open(_t + "/f.c", "w").write(_c); subprocess.run(["cc", "-std=gnu11", "-w", "-fsanitize=address,undefined", _t + "/f.c", "-o", _t + "/f"], check=True, env={k: v for k, v in os.environ.items() if k not in ("CC", "LIBRARY_PATH")}); _bad = subprocess.run([_t + "/f"]).returncode
+sys.exit(_bad or _main)

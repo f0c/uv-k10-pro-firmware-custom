@@ -97,6 +97,7 @@ e = Sat(demo, T0 + 100, 8, keys=[(3, "1", .3)], sql=False).run(); check(e.path[0
 e = Sat(demo, T0 + 590, 50).run(); check(e.tunes[-1][1] == 437_800_000 and not e.sound and not e.tunes[-1][5] and e.tunes[-1][0] >= T0 + 629, "30 s after LOS: silent, nothing to the phone")
 e = Sat(None, T0 + 100, 10, phone=[(4, demo)], shots=[("none", 3)]).run().shot(); check(e.tunes and e.sound and T0 + 104 <= e.tunes[0][0] <= T0 + 106, "Sat open without a pass, then the phone sends one: shown and heard within 2 s")
 e = Sat(demo[:1] + b"\3" + demo[2:], T0, 5).run(); check(not e.tunes and not e.sound, "a page without its points is not taken")
+e = Sat(demo[:2] + struct.pack("<H", 670) + demo[4:], T0 + 100, 6).run(); f = Sat(demo, T0 + 100, 6).run(); check(e.tunes and all(t[3] == 670 for t in e.tunes) and all(t[3] == 0 for t in f.tunes), "the CTCSS of the uplink comes with the pass")
 e = Sat(demo, T0, 5, shots=[("clock", 3)], clock=False).run().shot(); check(not e.tunes, "no clock: nothing tuned")
 e = Sat(demo, T0 + 100, 5, keys=[(3, "EXIT", 1)]).run(); check(e.returned and not e.sound, "EXIT leaves, audio off")
 e = Sat(demo, T0 + 100, 10, phone=[(4, None)]).run(); check(e.returned and not e.sound and e.T < 7000, "the pass taken back on the phone: Sat closes")

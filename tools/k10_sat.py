@@ -100,7 +100,7 @@ class Radio:
         raise TimeoutError(f"no reply 0x{resp_id:04x} to 0x{msg_id:04x}")
 
     def hello(self) -> str:
-        self.ts = int(time.time() * 1000) & 0xFFFFFFFF
+        self.ts = int(time.time())       # also sets the clock of the UV-K10 Pro
         data = self.command(MSG_DEV_INFO, struct.pack("<I", self.ts), MSG_DEV_INFO_RESP, 5.0)
         return data[:16].split(b"\x00")[0].decode("ascii", "replace")
 

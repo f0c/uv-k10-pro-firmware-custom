@@ -368,9 +368,10 @@ data class K10StockSettings(
         out[0x007] = micGain.coerceIn(0, 8).toByte()
 
         out[0x009] = channelDisplayMode.coerceIn(0, 3).toByte()
-        out[0x00A] = (if (crossBand) 1 else 0).toByte()
+        // 1 = A, 2 = B: which one stays while it is on
+        out[0x00A] = (if (!crossBand) 0 else if (out[0x00A].toInt() == 2) 2 else 1).toByte()
         out[0x00B] = batterySave.coerceIn(0, 5).toByte()
-        out[0x00C] = (if (dualWatch) 1 else 0).toByte()
+        out[0x00C] = (if (!dualWatch) 0 else if (out[0x00C].toInt() == 2) 2 else 1).toByte()
         out[0x00D] = backlightSec.coerceIn(0, 61).toByte()
         out[0x00E] = (((out[0x00E].toInt() and 0xFF) and 0xFC) or (if (tailEliminate) 1 else 0) or (if (narrowFm) 2 else 0)).toByte()
 

@@ -715,9 +715,14 @@ class K10BleManager(private val context: Context) {
         log("Hot-reloaded radio settings & channels (0x07D2)")
     }
 
+    /** Sat on the radio takes the CTCSS from the pass (firmware 1.3.8, 2.0); older ones need it with a tuning. */
+    @Volatile var satTakesTone = false
+        private set
+
     suspend fun sendSatPage(frame: ByteArray) {
         try {
-            sendCommand(frame, K10Protocol.REP_SAT_PAGE, 2500L)
+            val rep = sendCommand(frame, K10Protocol.REP_SAT_PAGE, 2500L)
+            satTakesTone = rep.body.size > 1 && (rep.body[1].toInt() and 1) != 0
         } catch (_: Exception) {
             // Older firmware without M60 satellite page silently ignores 0x07D4
         }
