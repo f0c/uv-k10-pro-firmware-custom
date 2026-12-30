@@ -3,7 +3,7 @@ name: Release
 # Push a tag v<K10_BLE_VERSION> (App/version.h) to publish:
 #  - a GitHub release with the firmware, all K10 apps (zip), Android companion APK, and manifest-v2.json
 #  - GitHub Pages (Settings -> Pages -> Source: GitHub Actions) with the firmware/apps/manifest
-#    read by the web flasher https://f0c.github.io/uv-k10-pro-flasher-v2/; the last 1.x stays there for the older one
+#    read by the web flasher https://f0c.github.io/uv-k10-pro-flasher/; the last 1.x stays there, it can be chosen too
 # Run it by hand with a tag to republish that release's own files with the
 # current manifest script and App/apps/descriptions.json (optionally rebuilding the Android APK).
 on:
@@ -146,7 +146,7 @@ jobs:
         notes="release-notes/v$v.md"
         if [ ! -f "$notes" ]; then
           notes=$(mktemp)
-          echo "Firmware k10pro.v$v.bin, all overlay apps (APP_TARGET=k10), and the Android companion app (k10bleplus-android.v$v.apk) built for UV-K10 Pro. Install firmware & apps from the web flasher: https://f0c.github.io/uv-k10-pro-flasher-v2/" > "$notes"
+          echo "Firmware k10pro.v$v.bin, all overlay apps (APP_TARGET=k10), and the Android companion app (k10bleplus-android.v$v.apk) built for UV-K10 Pro. Install firmware & apps from the web flasher: https://f0c.github.io/uv-k10-pro-flasher/" > "$notes"
         fi
         if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
           gh release upload "$GITHUB_REF_NAME" \

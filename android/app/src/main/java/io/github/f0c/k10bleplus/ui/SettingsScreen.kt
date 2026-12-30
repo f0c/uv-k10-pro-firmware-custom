@@ -396,7 +396,7 @@ private fun ToggleRow(title: String, checked: Boolean, onCheckedChange: (Boolean
 private fun FirmwareGuideScreen(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
-    val flasherUrl = "https://f0c.github.io/uv-k10-pro-flasher-v2/"
+    val flasherUrl = "https://f0c.github.io/uv-k10-pro-flasher/"
     val steps = listOf(
         stringResource(R.string.fw_step_1),
         stringResource(R.string.fw_step_2),

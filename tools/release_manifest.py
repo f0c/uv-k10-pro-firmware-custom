@@ -9,11 +9,11 @@ writes
     site/v<version>/k10pro.v<version>.bin
     site/v<version>/apps/<Name>.app
 
-The web flasher for 2.0 (https://f0c.github.io/uv-k10-pro-flasher-v2/) reads manifest-v2.json
+The web flasher (https://f0c.github.io/uv-k10-pro-flasher/) reads manifest-v2.json
 from this repository's GitHub Pages (same host, so no CORS) and installs the
 firmware through the bootloader and the apps through the overlay-app commands.
 Paths in the manifest are relative to it. manifest.json (schema 1) stays what the last 1.x release
-wrote: the older flasher page reads it, and its apps do not run on 2.0. The release workflow has to
+wrote: its page for 1.x reads it, and those apps do not run on 2.0. The release workflow has to
 keep that file and the v1.x directory it names on the Pages site.
 
 Every app is built here with APP_TARGET=k10; "origin" tells the K10 ones
@@ -97,8 +97,8 @@ def main():
     }
     with open(os.path.join(a.out, "index.html"), "w") as f:
         f.write('<!DOCTYPE html><meta charset="utf-8"><title>UV-K10 Pro firmware</title>'
-                '<meta http-equiv="refresh" content="0; url=https://f0c.github.io/uv-k10-pro-flasher-v2/">'
-                f'<p>K10 Pro BLE {tag}: <a href="https://f0c.github.io/uv-k10-pro-flasher-v2/">web flasher</a>, '
+                '<meta http-equiv="refresh" content="0; url=https://f0c.github.io/uv-k10-pro-flasher/">'
+                f'<p>K10 Pro BLE {tag}: <a href="https://f0c.github.io/uv-k10-pro-flasher/">web flasher</a>, '
                 f'<a href="docs/">user manual</a>, <a href="manifest-v2.json">manifest-v2.json</a></p>\n')
     docs_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs")
     if os.path.isdir(docs_src):

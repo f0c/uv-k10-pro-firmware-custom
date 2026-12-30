@@ -1,6 +1,6 @@
 #!/bin/sh
 # Puts the last 1.x release on the Pages site next to 2.x: manifest.json and the v1.x directory it
-# names are what the flasher for 1.x (https://f0c.github.io/uv-k10-pro-flasher/) installs from. A Pages
+# names are what the web flasher (https://f0c.github.io/uv-k10-pro-flasher/, version 1.3.8 on top) installs from. A Pages
 # deployment replaces the whole site, so every one has to bring them.
 #     tools/release_keep_1x.sh SITE      needs gh with GH_TOKEN
 set -eu

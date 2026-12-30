@@ -14,13 +14,13 @@ APRS 等可选功能是外置 flash 里的小程序。
 > **Version 2.0.0. Back up the whole external flash first, and install all the apps again:** they are
 > stored in a new way, and those of 1.x are not started. Channels, settings and calibration stay
 > where they are. Then check your callsign in the menu `MyCall`.
-> Install it with the [web flasher for 2.0](https://f0c.github.io/uv-k10-pro-flasher-v2/); steps, and the older page for 1.x: [below](#flash-it--刷机).
+> Install it with the [web flasher](https://f0c.github.io/uv-k10-pro-flasher/): [steps, and going back to 1.x](#flash-it--刷机).
 > What is new, and what has not been tried on a radio yet: [release notes](release-notes/v2.0.0.md).
 > Keep the stock firmware at hand. Use it at your own risk.
 >
 > **2.0.0 版。请先备份整片外置 Flash，装完后所有小程序要重装一遍**：小程序换了存放方式，1.x 的不会启动。
 > 信道、设置和校准都保留在原处。装完请在菜单 `MyCall` 里核对呼号。
-> 用 [2.0 刷机网页](https://f0c.github.io/uv-k10-pro-flasher-v2/)安装，步骤和 1.x 的历史网页见[下文](#flash-it--刷机)；新内容和还没上机试过的部分见[更新说明](release-notes/v2.0.0.md)。
+> 用[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)安装，[步骤和退回 1.x 的方法](#flash-it--刷机)；新内容和还没上机试过的部分见[更新说明](release-notes/v2.0.0.md)。
 > 请保留原厂固件。风险自负。
 
 ## User Manual / 使用说明
@@ -115,14 +115,16 @@ Bluetooth companion app built for this custom firmware: stream receive audio to 
 
 ## Flash it / 刷机
 
-In Chrome, Edge or Opera on a computer, over USB. Each page installs one generation of the firmware; their
-apps do not mix.
-用电脑上的 Chrome、Edge 或 Opera，经 USB 安装。每个网页对应一代固件，两代的小程序不能混用。
+**Web flasher / 刷机网页: [https://f0c.github.io/uv-k10-pro-flasher/](https://f0c.github.io/uv-k10-pro-flasher/)**
 
-| Firmware / 固件 | Web flasher / 刷机网页 | |
-|---|---|---|
-| **2.0 (current / 当前)** | **[uv-k10-pro-flasher-v2](https://f0c.github.io/uv-k10-pro-flasher-v2/)** | the latest 2.x and its apps / 最新 2.x 固件和小程序 |
-| 1.x (older / 历史版本) | [uv-k10-pro-flasher](https://f0c.github.io/uv-k10-pro-flasher/) | stays with 1.3.8, the last 1.x / 停在 1.x 最后一版 1.3.8 |
+In Chrome, Edge or Opera on a computer, over USB. **Choose the version on top of the page**: the whole page then works
+for that one, and writes nothing to a radio that runs the other.
+用电脑上的 Chrome、Edge 或 Opera，经 USB 安装。**在页面顶部选版本**，整页就按那一代固件工作；电台装的是另一代时不会写入。
+
+| Version / 版本 | |
+|---|---|
+| **2.0 (current / 当前)** | the latest 2.x and its apps / 最新 2.x 固件和小程序 |
+| 1.3.8 (older / 历史版本) | the last 1.x and its apps, to stay there or go back / 1.x 最后一版和它的小程序，可留用或退回 |
 
 **To 2.0 / 安装 2.0**
 
@@ -133,8 +135,8 @@ apps do not mix.
 3. Switch it off and on. Tab **Apps**: tick what you want, **Download & install selected**. All apps of 1.x have to be replaced.
    关机再正常开机，在**小程序**页勾选并安装。1.x 的小程序要全部换成 2.0 版。
 
-**Back to 1.x / 退回 1.x**: flash 1.3.8 with the page for 1.x, then install the apps there again (or restore the full backup
-made before). / 用 1.x 的网页刷回 1.3.8，再在那里重装小程序（或恢复升级前的整片备份）。
+**Back to 1.x / 退回 1.x**: choose 1.3.8 on top, flash it, then install its apps on the same page (or restore the full
+backup made before). / 顶部选 1.3.8 并刷入，再在同一页装它的小程序（或恢复升级前的整片备份）。
 
 ## Releases / 发布
 
@@ -298,7 +300,7 @@ and APRS calls, and the receive audio is on PB1.
 The K10 bootloader is entered by holding PTT while switching the radio on. It
 speaks the K5 bootloader protocol with command IDs offset by -0x258 and a
 CRC-16 0x8408 checksum, so the UV-K1 / UV-K5 flashers (UV Studio, k5prog,
-the web flashers) do not work with it. Use a K10-aware flasher such as the [web flasher](https://f0c.github.io/uv-k10-pro-flasher-v2/).
+the web flashers) do not work with it. Use a K10-aware flasher such as the [web flasher](https://f0c.github.io/uv-k10-pro-flasher/).
 
 The radio's power switch is a soft switch: the firmware itself resets into the
 bootloader. If the radio no longer enters it, remove the battery and USB for
