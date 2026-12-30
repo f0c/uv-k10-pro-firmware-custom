@@ -36,15 +36,27 @@ typedef enum
 } SCAN_SaveState_t;
 
 
+/* UV-K10 Pro: the screen is the overlay app Freq Scan (App/apps/freqscan). What
+ * is left here is the tone it found for the menu. */
+#if defined(ENABLE_K10) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+    #define SCANNER_IS_APP
+    #include "apps/app_api.h"       /* APP_SCAN_* */
+#endif
+
 extern DCS_CodeType_t    gScanCssResultType;
 extern uint8_t           gScanCssResultCode;
+extern bool              gScanUseCssResult;
+
+#ifdef SCANNER_IS_APP
+static inline void SCANNER_Stop(void) {}
+static inline bool SCANNER_IsScanning(void) { return false; }
+#else
 extern bool              gScanSingleFrequency;
 extern SCAN_SaveState_t  gScannerSaveState;
 extern uint16_t          gScanChannel;
 extern uint32_t          gScanFrequency;
 extern SCAN_CssState_t   gScanCssState;
 extern uint8_t           gScanProgressIndicator;
-extern bool              gScanUseCssResult;
 
 void SCANNER_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld);
 void SCANNER_Start(bool singleFreq);
@@ -52,6 +64,7 @@ void SCANNER_Stop(void);
 void SCANNER_TimeSlice10ms(void);
 void SCANNER_TimeSlice500ms(void);
 bool SCANNER_IsScanning(void);
+#endif
 
 #endif
 

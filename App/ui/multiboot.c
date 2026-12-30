@@ -27,6 +27,12 @@
 #include "driver/system.h"
 #include "ui/helper.h"
 #include "ui/multiboot.h"
+#ifdef ENABLE_K10
+#include "functions.h"
+#include "helper/battery.h"
+#include "misc.h"
+#include "scheduler.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
 #include "k5viewer.h"
 #endif
@@ -287,7 +293,7 @@ static void mb_render_slots(uint8_t selected,
         UI_PrintStringSmallNormal(name, MB_NAME_TEXT_X, 0, fbLine);
         if (version_len)
             GUI_DisplaySmallest(version, version_x,
-                                (uint8_t)(fbLine * 8u + 1u), false, true);
+                                (uint8_t)(fbLine * 8u + 2u), false, true);
 
         /* Selected row: fixed rounded inverse capsule around the name only. */
         if (slot == selected)
@@ -515,8 +521,19 @@ uint8_t MB_BootResolveState(void)
      * identity, so we don't even need the slot header. */
     if (ms == MB_MARK_VALID)
     {
-        if (MB_InternalMatchesState(&mark))
+        if (MB_InternalMatchesState(&mark)) {
+#ifdef ENABLE_K10
+            /* a host began to write slot 0 and did not finish: Main is backed up
+             * again, before the boot menu can put another firmware in its place */
+            const uint8_t st = mark.firmware_slot == MB_SLOT_BACKUP ? MB_SlotInfo(MB_SLOT_BACKUP, NULL) : MB_OK;
+            if (st == MB_ERR_MAGIC || st == MB_ERR_NOT_COMMITTED) {
+                mb_backup_prepare();
+                BACKLIGHT_TurnOn();
+                (void)MB_BackupInternalToSlot0(mb_backup_progress);
+            }
+#endif
             return mb_remember_boot_state(mark.firmware_slot, mark.config_bank);
+        }
 
         /* Marker read fine but internal no longer carries its identity -> the
          * firmware was replaced outside multiboot (a plain Flash-Firmware). Adopt
@@ -575,3 +592,69 @@ uint8_t MB_BootResolveState(void)
 
     return mb_remember_boot_state(mb_adopt_internal_as_main(), MB_SLOT_BACKUP);
 }
+
+#ifdef ENABLE_K10
+static uint8_t  sHostRun;                   /* slot + 1 */
+static uint32_t sHostAt;                    /* asked for then, 10 ms */
+
+uint8_t MB_HostCommand(uint8_t slot, uint8_t op)
+{
+    if (op == MB_HOST_ASK)
+        return MB_SlotInfo(slot, NULL);
+    if (gCurrentFunction == FUNCTION_TRANSMIT || sHostRun)
+        return MB_ERR_BUSY;
+    if (gBatteryDisplayLevel < 3u && !gChargingWithTypeC)
+        return MB_ERR_POWER;
+    const bool main = MB_GetRunningSlot() == MB_SLOT_BACKUP;
+    if (op == MB_HOST_RUN) {
+        mb_slot_header_t h;
+        uint32_t v[2];
+        const uint8_t err = MB_ValidateSlot(slot, &h, NULL);
+        if (err != MB_OK)
+            return err;
+        /* Main would have no copy left to come back to */
+        if (slot != MB_SLOT_BACKUP && main && MB_SlotInfo(MB_SLOT_BACKUP, NULL) != MB_OK)
+            return MB_ERR_BUSY;
+        PY25Q16_ReadBufferPhysical(MB_SLOT_BASE(slot) + MB_SLOT_IMG_OFFSET, v, sizeof(v));
+        if (v[0] - 0x20000400u > 0x3C00u || (v[0] & 3u) || !(v[1] & 1u) || v[1] - MB_INT_APP_BASE >= h.image_size)
+            return MB_ERR_MISMATCH;         /* a stack in the 16 KB there are, a start in the image */
+        sHostRun = (uint8_t)(slot + 1u);
+        sHostAt  = SCHEDULER_GetTick10ms();
+        return MB_OK;
+    }
+    if (!main || slot != MB_SLOT_BACKUP)
+        return MB_ERR_SLOT;
+    MB_HostMain(op == MB_HOST_OPEN);
+    if (op == MB_HOST_OPEN)
+        return MB_OK;
+    return op == MB_HOST_BACKUP ? MB_BackupInternalToSlot0(NULL) : MB_ERR_SIZE;
+}
+
+void MB_HostTick500ms(void)
+{
+    static uint8_t idle;
+    if (gSerialConfigCountDown_500ms)
+        idle = 0;
+    else if (++idle >= 60u) {               /* the host went away with slot 0 open */
+        idle = 0;
+        MB_HostMain(false);
+    }
+    if (!sHostRun)
+        return;
+    const uint32_t age = SCHEDULER_GetTick10ms() - sHostAt;
+    if (age < 50u && gCurrentFunction != FUNCTION_TRANSMIT)
+        return;                             /* the answer leaves first */
+    const uint8_t slot = (uint8_t)(sHostRun - 1u);
+    sHostRun = 0;
+    /* used meanwhile (transmitting, or an app was opened): not behind the user's back */
+    if (age > 500u || gCurrentFunction == FUNCTION_TRANSMIT)
+        return;
+    /* Slot 0 as a flashed firmware: without a marker for it the next start finds
+     * another firmware than the marker says and takes it as Main, settings kept. */
+    if (slot != MB_SLOT_BACKUP && MB_SetActiveSlot(slot) != MB_OK)
+        return;
+    BACKLIGHT_TurnOn();
+    mb_prepare_progress(slot);
+    (void)MB_RestoreSlot(slot, gFrameBuffer[6]);    /* ends in a restart */
+}
+#endif

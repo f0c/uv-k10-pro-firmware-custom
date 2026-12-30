@@ -11,7 +11,7 @@ import androidx.appcompat.app.AppCompatActivity
 import io.github.f0c.k10bleplus.store.RadioViewModel
 import io.github.f0c.k10bleplus.ui.MainScreen
 import io.github.f0c.k10bleplus.ui.theme.K10BlePlusTheme
-import org.osmdroid.config.Configuration
+import io.github.f0c.k10bleplus.ui.MapTiles
 
 class MainActivity : AppCompatActivity() {
     private val viewModel: RadioViewModel by viewModels()
@@ -27,7 +27,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        Configuration.getInstance().userAgentValue = packageName
+        MapTiles.start(this)
         requestRequiredPermissions()
 
         setContent {
@@ -46,6 +46,7 @@ class MainActivity : AppCompatActivity() {
             perms.add(Manifest.permission.BLUETOOTH_SCAN)
             perms.add(Manifest.permission.BLUETOOTH_CONNECT)
         }
+        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
         permissionLauncher.launch(perms.toTypedArray())
     }
 }

@@ -72,11 +72,16 @@
  *   0x182000  bank 3, 0x192000 bank 4 config (64 KiB each)
  *   0x1A2000  not used (the app slots of 1.1.x and earlier)
  * The part is 4 MiB; the stock firmware only uses the low 2 MiB:
- *   0x200000  overlay apps, 64 x 8 KiB, up to 0x27FFFF
- *   0x280000  not used
- *   0x300000  Sat TX picture, 0x320000 satellite pass tables (apps/sat_*.h)
+ *   0x200000  app pool, pages 0..255 (apps/app_overlay.h)
+ *   0x300000  Sat TX picture, 0x320000 the satellite pass (apps/sat_*.h)
+ *   0x322000  the phone's APRS frame that waits to be sent (app/k10_aprs.c)
  *   0x330000  Si4732 saved channels (4 KiB, magic "SIC1")
- *   0x331000  not used to 0x3FFFFF */
+ *   0x331000  waypoints, 0x332000 the track, 56 KiB (app/k10_track.c)
+ *   0x340000  firmware assets, 5 zones of 16 KiB
+ *   0x354000  app pool, pages 427..256, to 0x3FFFFF */
+#define MB_K10_FIXED_BASE   0x00300000u
+#define MB_K10_FIXED_END    0x00354000u
+#define MB_K10_HOST_END     0x00332000u   /* the phone writes the blocks below this (0x02C5) */
 #define MB_SLOT_BASE(s)     ((s) == 0u ? 0x00030000u : 0x00102000u + ((uint32_t)(s) - 1u) * MB_SLOT_STRIDE)
 #else
 #define MB_SLOT_BASE(s)     (MB_SLOT0_EXT_BASE + (uint32_t)(s) * MB_SLOT_STRIDE)
@@ -116,7 +121,9 @@ enum {
     MB_ERR_AUTH,         /* write refused: timestamp mismatch */
     MB_ERR_RAM_LOAD,     /* restore stub RAM copy mismatch    */
     MB_ERR_PROTECTED,    /* write overlaps protected data     */
-    MB_ERR_MISMATCH      /* assets built for another firmware */
+    MB_ERR_MISMATCH,     /* assets built for another firmware */
+    MB_ERR_BUSY,         /* transmitting, an app runs, or Main is needed (0x072A) */
+    MB_ERR_POWER         /* battery too low to replace the firmware */
 };
 
 /* CRC-32 (zlib) over a resident memory buffer.  Multiboot and overlay apps
@@ -124,9 +131,14 @@ enum {
  * bitwise CRC loops in the MCU flash. */
 uint32_t MB_Crc32Bytes(const uint8_t *data, uint32_t len);
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || \
+    defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 /* CRC-32 (zlib) over a physical external-flash range. */
 uint8_t MB_ExternalFlashCrc32(uint32_t address, uint32_t length, uint32_t *out_crc);
+/* The same, continued: *crc is the CRC of the bytes before the range (0 for
+ * none) on entry, that of the bytes up to its end on return, unchanged on an
+ * error, like zlib.crc32(data, crc). */
+uint8_t MB_ExternalFlashCrc32Continue(uint32_t address, uint32_t length, uint32_t *crc);
 #endif
 
 /* Multi-slot API used by the boot selector. Validation always covers the full
@@ -152,6 +164,12 @@ uint8_t MB_RestoreSlot(uint8_t slot, uint8_t *progress_line);
  * Use MB_ValidateSlot afterwards to confirm the full image CRC.
  */
 uint8_t MB_SlotInfo(uint8_t slot, mb_slot_header_t *out_header);
+#ifdef ENABLE_K10
+/* Slot 0 for the host, until it is found whole (MB_ValidateSlot), the next backup, 30 s without
+ * the host or a restart. Only while Main itself
+ * runs: under another slot's firmware slot 0 is the only copy of Main. */
+void MB_HostMain(bool open);
+#endif
 uint8_t MB_SlotErase(uint8_t slot);
 uint8_t MB_SlotWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32_t len);
 
@@ -169,7 +187,13 @@ uint8_t MB_SlotWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32_
  *                     MB_ERR_MISMATCH. out_header (may be NULL) gets the
  *                     header as read.
  */
+#ifdef ENABLE_K10
+#define MB_ASSET_REGION_BASE    0x00340000u     /* 5 zones, up to 0x353FFF           */
+#define MB_ASSET_REGION_END     0x00354000u
+#else
 #define MB_ASSET_REGION_BASE    0x001CA000u     /* 5 zones, just below Sonic 4K     */
+#define MB_ASSET_REGION_END     0x001DE000u
+#endif
 #define MB_ASSET_SLOT_SIZE      0x00004000u     /* 16 KiB: pack header + payload    */
 #define MB_ASSET_HEADER_SIZE    32u             /* sizeof(fw_assets_header_t)       */
 
@@ -197,6 +221,7 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 /*   0x000000  bank 0 config  (channels/settings)      ] per-bank             */
 /*   0x010000  calibration (512 B)                     ] shared               */
 /*   0x011000  boot logo (4 KiB)                       ] shared               */
+/*   0x017000  AirCopy transaction workspace (4 KiB)   ] shared, preserved    */
 /*   0x018000  RX/TX log (32 KiB)                      ] shared               */
 /*   0x020000  slot 0 firmware  (BACKUP, 128 KiB)      ] firmware-managed     */
 /*   0x040000  slot 1 firmware  (128 KiB)              ]                      */
@@ -209,7 +234,10 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 /*   0x0F0000  bank 4 config  (64 KiB)                 ]                      */
 /*   0x100000  multiboot state A (4 KiB marker)        ] shared               */
 /*   0x101000  multiboot state B (4 KiB marker)        ] redundant            */
-/*   0x102000  overlay apps + expansion reserve (100 slots max)               */
+/*   0x102000  app pool, low region: pages 0-127 of 4 KiB (app_overlay.h)     */
+/*   0x182000  free (24 KiB)                                                  */
+/*   0x188000  APRS RX log (8 KiB, app/aprs.c)                                */
+/*   0x18A000  app pool, high region: pages 128-191, numbered downward        */
 /*   0x1CA000  firmware assets, 16 KiB per firmware slot (5 x 16 KiB)         */
 /*   0x1DE000  Sonic 4K interoperability reserve through 0x1FFFFF (136 KiB)    */
 /*                                                                            */
@@ -225,6 +253,8 @@ uint8_t MB_AssetWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32
 #endif
 #define MB_STATE_A_BASE         0x00100000u     /* redundant marker sector A        */
 #define MB_STATE_B_BASE         0x00101000u     /* redundant marker sector B        */
+/* Cache-safe 4 KiB transaction workspace for overlay service applications. */
+#define MB_APP_PATCH_SCRATCH_BASE 0x00017000u
 
 /* Active-state marker: two alternating external-flash sectors, never banked,
  * outside the EEPROM logical map. A new record is verified in the inactive
@@ -288,12 +318,18 @@ uint8_t MB_SetActiveBank(uint8_t bank);
  * External flash only, never brick-critical. */
 uint8_t MB_BankErase(uint8_t bank);
 
+/* Copy a whole config bank onto another (CpyCfg): erase the destination, copy
+ * it page by page (erased pages are skipped), then compare both CRC-32s.
+ * External flash only, never brick-critical; the caller refuses the active
+ * bank as destination and saves pending settings first. progress may be NULL. */
+typedef void (*mb_progress_fn)(uint32_t done, uint32_t total);
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+uint8_t MB_BankCopy(uint8_t src, uint8_t dst, mb_progress_fn progress);
+#endif
+
 /* -------------------------------------------------------------------------- */
 /* Slot 0 self-backup (base firmware).                                        */
 /* -------------------------------------------------------------------------- */
-
-/* Progress callback for the (slow) slot-0 self-backup; may be NULL. */
-typedef void (*mb_progress_fn)(uint32_t done, uint32_t total);
 
 /* Does the running internal firmware carry the DECLARED identity of `slot`
  * (CRC32 over image_size == the slot header's image_crc32)? This checks the

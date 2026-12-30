@@ -4,14 +4,15 @@
  * and records the direction. */
 #include <string.h>
 #include "app/k10_aprs.h"
+#include "app/k10_rflog.h"
+#include "app/k10_track.h"
 #include "app/k10_audio.h"
-#include "app/k10_proto.h"
-#include "apps/app_overlay.h"
 #include "app/k10_aprs_rx.h"
 #include "app/k10_clock.h"
 #include "app/k10_gps.h"
 #include "app/uart.h"
 #include "apps/app_api.h"
+#include "apps/aprs_profile.h"
 #include "driver/backlight.h"
 #include "driver/py25q16.h"
 #include "driver/st7565.h"
@@ -19,6 +20,18 @@
 #include "external/printf/printf.h"
 #include "functions.h"
 #include "misc.h"
+#include "app/k10_proto.h"
+#include "app/app.h"
+#include "app/chFrScanner.h"
+#include "app/scanner.h"
+#include "apps/app_overlay.h"
+#include "driver/bk4819.h"
+#include "driver/bk1080.h"
+#include "driver/gpio.h"
+#include "frequencies.h"
+#include "radio.h"
+#include "scheduler.h"
+#include "settings.h"
 #include "ui/helper.h"
 #include "ui/inputbox.h"
 #include "ui/ui.h"
@@ -46,8 +59,13 @@ _Static_assert(sizeof(log_rec_t) == LOG_SLOT, "log record must fill a 256 B slot
 static log_rec_t gRec;      /* the one record buffer: log, last stations, screens */
 static uint32_t gLogSeq;    /* seq of the newest record */
 static uint16_t gLogCount;
-static bool     gOneshot;
+static uint8_t  gLevel[8];  /* -dBm of the frames received since power-on, by seq: not in the record */
+static uint32_t gHeard;     /* frames received since power-on */
 static uint16_t gPop;       /* 10 ms ticks the popup stays, 0 = none */
+static uint32_t gPopSeq;    /* the record it shows: our ACK is logged after it */
+static const char *gPopMsg; /* or this line instead */
+static bool     gUnseen;
+static uint8_t  gPopPage, gPopPages;    /* the page shown: the text, the rest of it, then path and time */
 
 static uint8_t addr_text(const uint8_t *a, char *o)
 {
@@ -111,6 +129,7 @@ void K10_APRS_Log(char dir, const uint8_t *f, uint16_t n)
             gLogCount = LOG_SLOTS - 4096u / LOG_SLOT;
     }
     PY25Q16_WriteBufferPhysical(LOG_BASE + (uint32_t)slot * LOG_SLOT, &r, sizeof(r));
+    gLevel[r.seq % sizeof(gLevel)] = 0;
     gLogSeq = r.seq;
     if (gLogCount < LOG_SLOTS) gLogCount++;
     #undef r
@@ -188,6 +207,8 @@ static bool parse_mice(const uint8_t *dst, const char *info, uint16_t n, int32_t
     uint32_t v = 0;
     uint8_t hi = 0;                         /* P..Y: north, longitude + 100, west */
     if (n < 4) return false;
+    for (uint8_t i = 1; i < 4; i++)
+        if ((uint8_t)(info[i] - 28) > 99u) return false;
     for (uint8_t i = 0; i < 6; i++) {
         uint8_t c = dst[i] >> 1;
         hi = (uint8_t)(hi << 1 | (c >= 'P'));
@@ -198,6 +219,7 @@ static bool parse_mice(const uint8_t *dst, const char *info, uint16_t n, int32_t
         v = v * 10u + c - '0';
     }
     const int32_t la = udeg(v / 10000u, v % 10000u);
+    if (v % 10000u >= 6000u || la > 90000000) return false;
     int deg = (uint8_t)info[1] - 28;
     if (hi & 2u) deg += 100;
     if (deg >= 180 && deg <= 189) deg -= 80;
@@ -250,7 +272,7 @@ static uint32_t isqrt(uint32_t v)
     return r;
 }
 
-static int32_t cos_q15(int32_t lat_ude)
+int32_t K10_APRS_CosQ15(int32_t lat_ude)
 {
     if (lat_ude < 0) lat_ude = -lat_ude;
     const int32_t hi = (lat_ude / 1000) * 572;
@@ -267,7 +289,7 @@ static void dist_bear(int32_t la1, int32_t lo1, int32_t la2, int32_t lo2, uint32
     int32_t dlo = lo2 - lo1;
     if (dlo > 180000000) dlo -= 360000000;
     if (dlo < -180000000) dlo += 360000000;
-    const int32_t c = cos_q15((la1 + la2) / 2);
+    const int32_t c = K10_APRS_CosQ15((la1 + la2) / 2);
     const int32_t q = dlo / 100, aq = q < 0 ? -q : q;
     const int32_t lo = (aq & 0x7FFF) * c;
     const int32_t dx = q < 0 ? -((aq >> 15) * c + ((lo + 0x7FFF) >> 15)) : (aq >> 15) * c + (lo >> 15);
@@ -337,39 +359,431 @@ bool K10_APRS_LastRow(uint8_t k, char *call, char *dist)
     return true;
 }
 
-/* ---------------------------------------------------------------------- RX */
-void K10_APRS_Service10ms(void)
+/* ------------------------------------- automatic ACK, background beacon, jobs */
+/* After upstream's resident APRS (app/aprs.c), on this port's receiver and log. The app
+ * APRS builds and sends every frame: itself while it is open (TAKE_ACK), else as a silent
+ * service started from here with one job.
+ * ACK (menu AprsAk): a message for this station with an identifier is answered
+ * "ackNNNNN", once in 30 s for the same one, dropped after 30 s without a clear channel.
+ * Only on a simplex channel: the answer goes where the message was heard.
+ * Beacon (menu AprsBn): at the interval set on the APRS TX screen.
+ * Phone (menu AprsPh): a frame it gave (0x02DD), kept in flash, dropped after 30 s too. */
+#define ACK_REPEAT 3000u                /* 10 ms */
+#define ACK_EXPIRE 3000u
+#define ACK_CLEAR  30u
+#define ACK_SLOT   10u
+#define JOB_RETRY  500u
+static struct {
+    bool     ack, beacon;               /* waiting to be sent */
+    uint8_t  phone, phone_len;          /* the phone's frame: PH_*, its length */
+    uint32_t phone_end, polled;         /* until when; when the open app APRS last asked for one */
+    uint8_t  job;                       /* APP_APRS_TX_JOB_*: the silent service runs, 0 = no */
+    bool     taken, sent;
+    uint32_t due, expires, heard;       /* heard: when the last message came, 0 = none */
+    uint8_t  to[7], id_len, id[5];      /* its sender's address, its identifier */
+    uint8_t  acked;                     /* the newest frame is "ackNN" for us: NN, else 0 */
+    uint8_t  minutes;                   /* the beacon's interval as last seen, 0 = off */
+    uint32_t beaconDue, look, last;
+} gTx;
+
+enum { PH_NONE, PH_WAIT, PH_SENT, PH_DROPPED, PH_TAKEN };
+static uint32_t tx_now(void) { return SCHEDULER_GetTick10ms(); }
+
+/* "CALL-SS" into an address field, without its end bit */
+static void addr_put(uint8_t *o, const char *s)
 {
-    if (gPop && --gPop == 0)
-        gUpdateDisplay = true;
+    uint8_t ssid = 0;
+    for (uint8_t i = 0; i < 6; i++)
+        *o++ = (uint8_t)((*s && *s != '-' ? *s++ : ' ') << 1);
+    if (*s == '-')
+        while (*++s >= '0' && *s <= '9')
+            ssid = (uint8_t)(ssid * 10u + (uint8_t)(*s - '0'));
+    *o = (uint8_t)(0x60u | (ssid & 15u) << 1);
+}
+
+/* a message for this station? */
+static void message_look(const uint8_t *f, uint16_t n)
+{
+    uint16_t p = info_at(f, n);
+    uint8_t to[7], route, k;
+    char own[12];
+    gTx.acked = 0;
+    memcpy(to, f + 7, sizeof(to));
+    if (p < n && f[p] == '}') {         /* from the Internet: "}SENDER>PATH:" before the message */
+        char call[10];
+        for (k = 0, p++; p < n && f[p] != '>'; p++)
+            if (k < 9) call[k++] = (char)f[p];
+        call[k] = 0;
+        addr_put(to, call);
+        while (p < n && f[p] != ':') p++;
+        p++;
+    }
+    if (p + 13u > n || f[p] != ':' || f[p + 10] != ':' || !APP_AprsStation(own, &route))
+        return;
+    uint8_t a[7];
+    addr_put(a, own);
+    a[6] |= (uint8_t)((route & 15u) << 1);
+    for (k = addr_text(a, own); k < 9; k++)
+        own[k] = ' ';
+    if (memcmp(f + p + 1, own, 9) != 0)
+        return;
+    p += 11;
+    if (p + 5u <= n && !memcmp(f + p, "ack", 3)) {
+        const uint8_t t = (uint8_t)(f[p + 3] - '0'), u = (uint8_t)(f[p + 4] - '0');
+        if (t < 10u && u < 10u)
+            gTx.acked = (uint8_t)(t * 10u + u);
+    }
+    if (!(SETTINGS_FetchAprsOptions() & APRS_OPT_ACK) ||
+        gRxVfo->pRX->Frequency != gTxVfo->pTX->Frequency)
+        return;
+    uint8_t id[5];                      /* after the last '{', up to 5 characters or a '}' */
+    uint16_t at = 0;
+    for (; p < n; p++)
+        if (f[p] == '{') at = p + 1u;
+    if (!at)
+        return;                         /* no answer wanted, or an ack itself */
+    for (k = 0; k < 5 && at < n && f[at] > ' ' && f[at] < 0x7F && f[at] != '}'; at++)
+        id[k++] = f[at];
+    const uint32_t now = tx_now();
+    to[6] &= 0x1Eu;                     /* the SSID alone: the other bits change on the way */
+    if (!k || (gTx.heard && now - gTx.heard < ACK_REPEAT && k == gTx.id_len &&
+               !memcmp(id, gTx.id, k) && !memcmp(to, gTx.to, sizeof(to))))
+        return;
+    memcpy(gTx.to, to, sizeof(to));
+    memcpy(gTx.id, id, k);
+    gTx.id_len  = k;
+    gTx.heard   = now | 1u;
+    gTx.expires = now + ACK_EXPIRE;
+    gTx.due     = now + ACK_CLEAR;
+    gTx.ack     = true;
+}
+
+/* too late, or the app that took it is gone without a word */
+static void phone_clock(uint32_t now)
+{
+    if ((gTx.phone == PH_WAIT || gTx.phone == PH_TAKEN) && (int32_t)(now - gTx.phone_end) >= 0)
+        gTx.phone = PH_DROPPED;
+}
+
+/* Channel access as upstream: clear for 300 ms, then one chance in four per 100 ms. */
+static bool channel_clear(void)
+{
+    const uint32_t now = tx_now();
+    if (gTx.ack && (int32_t)(now - gTx.expires) >= 0)
+        gTx.ack = false;
+    phone_clock(now);
+    if (!gTx.ack && !gTx.beacon && gTx.phone != PH_WAIT)
+        return false;
+    if ((BK4819_ReadRegister(BK4819_REG_0C) & 2u) || ARX_Busy()) {      /* squelch open */
+        gTx.due = now + ACK_CLEAR;
+        return false;
+    }
+    if ((int32_t)(now - gTx.due) < 0)
+        return false;
+    if ((BK4819_ReadRegister(BK4819_REG_67) ^ now) & 3u) {
+        gTx.due = now + ACK_SLOT;
+        return false;
+    }
+    return true;
+}
+
+static bool tx_allowed(void)
+{
+    return gBatteryDisplayLevel != 0 && gBatteryDisplayLevel <= 6 && !gPttIsPressed && !GPIO_IsPttPressed() &&
+           gTxVfo->Modulation == MODULATION_FM &&
+           !TX_refused(gTxVfo->pTX->Frequency, gTxVfo->TX_LOCK);
+}
+
+static int32_t job_fill(app_aprs_tx_job_t *o, uint8_t kind)
+{
+    memset(o, 0, sizeof(*o));
+    o->kind = kind;
+    if (kind == APP_APRS_TX_JOB_ACK) {
+        o->id_len = gTx.id_len;
+        memcpy(o->source, gTx.to, sizeof(o->source));
+        memcpy(o->id, gTx.id, sizeof(o->id));
+    } else if (kind == APP_APRS_TX_JOB_PHONE) {
+        o->id_len = gTx.phone_len;
+        gTx.phone = PH_TAKEN;
+        gTx.phone_end = tx_now() + JOB_RETRY;
+    }
+    return (int32_t)sizeof(*o);
+}
+
+static bool job_run(uint8_t kind)
+{
+    gTx.job   = kind;
+    gTx.taken = gTx.sent = false;
+    const bool ok = APP_RunNamedService(APRS_APP_NAME) == APP_OK && gTx.sent;
+    gTx.job   = 0;
+    gTx.last  = tx_now();
+    if (kind == APP_APRS_TX_JOB_BEACON)
+        K10_TRACK_Beaconed();
+    if (kind == APP_APRS_TX_JOB_PHONE && gTx.phone != PH_SENT)
+        gTx.phone = PH_DROPPED;
+    gUpdateStatus  = true;
+    gUpdateDisplay = true;
+    return ok;
+}
+
+/* side-key action "APRS": one beacon, now; the screen says for 2 s what became of it */
+bool K10_APRS_Beacon(void)
+{
+    char own[8];
+    uint8_t route;
+    bool ok = false;
+    if (gScanStateDir != SCAN_OFF || K10_PROTO_CalTxActive())
+        gPopMsg = "STOP THE SCAN";
+    else if (!APP_OverlayShortcutInstalled(APP_SHORTCUT_APRS))
+        gPopMsg = "INSTALL APP APRS";
+    else if (!APP_AprsStation(own, &route))
+        gPopMsg = "SET MyCall (MENU)";
+    else if (!tx_allowed())
+        gPopMsg = "NO TX HERE";
+    else {
+        K10_PROTO_Wake();
+        ok = job_run(APP_APRS_TX_JOB_BEACON);
+        gPopMsg = ok ? "BEACON SENT" : "NOT SENT";
+    }
+    gPop = 200;
+    gPopPage = 0;
+    gUpdateDisplay = true;
+    return ok;
+}
+
+uint8_t K10_APRS_Phone(const uint8_t *f, uint16_t n, uint8_t *state)
+{
+    char own[12];
+    uint8_t a[7], route, r = K10_PHONE_OK;
+    phone_clock(tx_now());
+    if (!n)
+        ;
+    else if (gTx.phone == PH_WAIT || gTx.phone == PH_TAKEN)
+        r = K10_PHONE_BUSY;
+    else if (!(SETTINGS_FetchAprsOptions() & APRS_OPT_PHONE))
+        r = K10_PHONE_OFF;
+    else if (n > APP_K10_APRS_OUT_MAX || n < 17u || info_at(f, n) >= n)
+        r = K10_PHONE_FRAME;
+    else if (APP_OverlayRunning() ? !gTx.polled || tx_now() - gTx.polled > 200u : !APP_OverlayShortcutInstalled(APP_SHORTCUT_APRS))
+        r = APP_OverlayRunning() ? K10_PHONE_IN_APP : K10_PHONE_NO_APP;
+    else if (!APP_AprsStation(own, &route) || (addr_put(a, own), memcmp(a, f + 7, 6) != 0))
+        r = K10_PHONE_CALL;
+    else if (!tx_allowed())
+        r = K10_PHONE_NO_TX;
+    else {
+        /* past the sector cache, an app may run in it */
+        PY25Q16_SectorErasePhysical(APP_K10_APRS_OUT);
+        PY25Q16_WriteBufferPhysical(APP_K10_APRS_OUT, f, n);
+        gTx.phone     = PH_WAIT;
+        gTx.phone_len = (uint8_t)n;
+        gTx.phone_end = tx_now() + ACK_EXPIRE;
+        gTx.due       = tx_now() + ACK_CLEAR;
+    }
+    *state = gTx.phone == PH_TAKEN ? PH_WAIT : gTx.phone;
+    return r;
+}
+
+static void beacon_clock(uint32_t now)
+{
+    const bool back = now - gTx.last > 200u;        /* an app ran, or the first time: the interval anew */
+    gTx.last = now;
+    if (!back && (int32_t)(now - gTx.look) < 0)
+        return;
+    gTx.look = now + 500u;
+    const uint8_t m = SETTINGS_FetchAprsOptions() & APRS_OPT_BEACON ? APP_AprsInterval() : 0u;
+    if (back || m != gTx.minutes) {
+        gTx.minutes   = m;
+        gTx.beaconDue = now + m * 6000u;
+        gTx.beacon    = false;
+    }
+    if (m == APRS_SMART ? K10_TRACK_BeaconDue() : m && (int32_t)(now - gTx.beaconDue) >= 0) {
+        gTx.beaconDue = now + m * 6000u;
+        gTx.beacon    = true;
+        gTx.due       = now + ACK_CLEAR;
+    }
+}
+
+void K10_APRS_AckPoll(void)
+{
+    beacon_clock(tx_now());
+    if (!gTx.ack && !gTx.beacon && gTx.phone != PH_WAIT)
+        return;
+    if (gCurrentFunction == FUNCTION_POWER_SAVE) {      /* the chip sleeps: its squelch says nothing */
+        K10_PROTO_Wake();
+        gTx.due = tx_now() + ACK_CLEAR;
+        return;
+    }
+    if (!channel_clear())
+        return;
+    const bool split = gRxVfo->pRX->Frequency != gTxVfo->pTX->Frequency;    /* dual watch: on the other channel now */
+    if (gScreenToDisplay != DISPLAY_MAIN || SerialConfigInProgress() || gScanStateDir != SCAN_OFF ||
+        gInputBoxIndex || gWasFKeyPressed || K10_PROTO_CalTxActive() ||
+        gCurrentFunction != FUNCTION_FOREGROUND || !tx_allowed() || (gTx.ack && split)) {
+        gTx.due = tx_now() + ACK_CLEAR;
+        return;
+    }
+    const bool ack = gTx.ack, phone = !ack && gTx.phone == PH_WAIT;
+    const bool ok = job_run(ack ? APP_APRS_TX_JOB_ACK : phone ? APP_APRS_TX_JOB_PHONE : APP_APRS_TX_JOB_BEACON);
+    if (phone)
+        ;                               /* job_run says what became of it */
+    else if (ack)
+        gTx.ack = false;                /* also if the app is not installed, or MyCall is no callsign */
+    else
+        gTx.beacon = false;             /* else at the next interval */
+    if (!ok)
+        gTx.due = tx_now() + JOB_RETRY;
+}
+
+/* ---------------------------------------------------------------------- RX */
+/* a frame received, without FCS: here or in an app */
+static void rx_frame(const uint8_t *f, uint16_t n)
+{
+    const int16_t dbm = BK4819_GetRSSI_dBm();
+    UART_K10_ForwardAprs(f, n);             /* stock 0x02E1 to the phone */
+    K10_APRS_Log('R', f, n);
+    gLevel[gLogSeq % sizeof(gLevel)] = dbm < 0 ? (uint8_t)-dbm : 0u;
+    gHeard++;
+    message_look(f, n);
+    int32_t la, lo;
+    if (decode_pos(f, n, &la, &lo)) {
+        char c[12];
+        addr_text(f + 7, c);
+        last_take(c, la, lo);
+    }
+}
+
+static bool rx_take(void)
+{
     const uint16_t n = ARX_Pending();       /* bytes with the 2 FCS bytes */
     if (!n)
-        return;
+        return false;
     uint8_t f[ARX_MAX];
     const uint16_t copy_n = n <= ARX_MAX ? n : ARX_MAX;
     memcpy(f, ARX_Frame(), copy_n);
     ARX_Release();                          /* free RX slot before BLE/Flash I/O */
-    if (copy_n >= 18u) {
-        const uint16_t len = (uint16_t)(copy_n - 2u);
-        UART_K10_ForwardAprs(f, len);       /* stock 0x02E1 to the phone */
-        K10_APRS_Log('R', f, len);
-        int32_t la, lo;
-        if (decode_pos(f, len, &la, &lo)) {
-            char c[12];
-            addr_text(f + 7, c);
-            last_take(c, la, lo);
-        }
-        gUpdateDisplay = true;              /* the main-screen lines */
-        if (gScreenToDisplay == DISPLAY_MAIN && !K10_Clock_EditActive() && !gInputBoxIndex && !gWasFKeyPressed) {
-            gPop = 600;                     /* 6 s, from the newest frame */
-            BACKLIGHT_TurnOn();
-        }
+    if (copy_n < 18u)
+        return false;
+    rx_frame(f, (uint16_t)(copy_n - 2u));
+    return true;
+}
+
+void K10_APRS_Service10ms(void)
+{
+    if (gPop && --gPop == 0)
+        gUpdateDisplay = true;
+    if (!rx_take())
+        return;
+    gUpdateDisplay = true;                  /* the main-screen lines */
+    gUnseen = true;
+    gUpdateStatus = true;
+    if (gPop && gPopPage)
+        return;                             /* the one before is being read */
+    gPopSeq = gLogSeq;
+    if (gScreenToDisplay == DISPLAY_MAIN && !gInputBoxIndex && !gWasFKeyPressed) {
+        gPop = 600;                         /* 6 s, from the newest frame */
+        gPopMsg = NULL;
+        gPopPage = 0;
+        BACKLIGHT_TurnOn();
     }
 }
 
-/* ------------------------------------------------------ the app's services */
-void K10_APRS_SetOneshot(bool on) { gOneshot = on; }
+/* ------------------------------------------- the service aprs_ctl of the app APRS */
+/* The app's log is the received part of ours: record `back` of it (0 the newest) into
+ * *out, or with out NULL the number of them. */
+static int32_t rx_log(uint16_t back, app_aprs_frame_t *out)
+{
+    int32_t k = 0;
+    if (out)
+        out->len = 0;
+    for (uint16_t i = 0; i < gLogCount && i <= gLogSeq; i++) {
+        struct { uint32_t seq, utc; char call[12]; uint8_t dir; } h;
+        const uint32_t seq = gLogSeq - i;
+        PY25Q16_ReadBuffer(LOG_BASE + (seq % LOG_SLOTS) * LOG_SLOT, &h, sizeof(h));
+        if (h.seq != seq)
+            break;
+        if (h.dir == 'T')
+            continue;
+        if (!out || k++ < back) {
+            k += !out;
+            continue;
+        }
+        uint16_t n;
+        if (!log_get(i, &gRec, &n))
+            break;
+        if (!gTx.job)                       /* read on the screen, not to send */
+            gUnseen = false;
+        uint16_t crc = 0xFFFFu;
+        memcpy(out->buf, gRec.frame, n);
+        for (uint16_t b = 0; b < n; b++) {
+            crc ^= out->buf[b];
+            for (uint8_t j = 0; j < 8u; j++)
+                crc = (uint16_t)(crc & 1u ? crc >> 1 ^ 0x8408u : crc >> 1);
+        }
+        crc = (uint16_t)~crc;
+        out->buf[n]      = (uint8_t)crc;
+        out->buf[n + 1u] = (uint8_t)(crc >> 8);
+        out->len  = (uint16_t)(n + 2u);
+        out->rssi = i < sizeof(gLevel) ? (int16_t)-gLevel[seq % sizeof(gLevel)] : 0;    /* 0: not known */
+        return out->len;
+    }
+    return out ? APP_APRS_ERROR : k;
+}
 
+int32_t K10_APRS_Ctl(uint8_t op, uint32_t arg, void *out)
+{
+    switch (op) {
+    case APP_APRS_POLL:
+        if (arg & APP_APRS_POLL_RESET_RX)
+            K10_AUDIO_Decode(false);
+        K10_AUDIO_Decode(true);
+        rx_take();
+        return (int32_t)gHeard;
+    case APP_APRS_BUSY:
+        return ARX_Busy();
+    case APP_APRS_COUNT:
+        return rx_log(0, NULL);
+    case APP_APRS_READ:
+        return arg < LOG_SLOTS && out ? rx_log((uint16_t)arg, out) : APP_APRS_ERROR;
+    case APP_APRS_CLEAR:
+        for (uint32_t a = LOG_BASE; a < LOG_BASE + LOG_SLOTS * LOG_SLOT; a += 4096u)
+            PY25Q16_SectorErasePhysical(a);
+        gLogSeq   = 0;
+        gLogCount = 0;
+        gUnseen   = false;
+        gLast.n   = 0;
+        gTx.acked = 0;
+        return 0;
+    case APP_APRS_TX_JOB:
+        if (!gTx.job || gTx.taken || !out)
+            return APP_APRS_ERROR;
+        gTx.taken = true;
+        return job_fill(out, gTx.job);
+    case APP_APRS_TX_GUARD:
+        return gTx.job && gTx.taken && tx_allowed();
+    case APP_APRS_TX_DONE:
+        if (!gTx.job || !gTx.taken)
+            return APP_APRS_ERROR;
+        gTx.sent = arg != 0u;
+        return 0;
+    case APP_APRS_RX_STOP:
+        K10_AUDIO_Decode(false);
+        return 0;
+    case APP_APRS_ACK_ID:
+        return gTx.acked;
+    case APP_APRS_TAKE_ACK:
+        gTx.polled = tx_now();
+        if ((!gTx.ack && gTx.phone != PH_WAIT) || gTx.job || !out || !tx_allowed() || !channel_clear())
+            return APP_APRS_ERROR;
+        if (gTx.ack) {
+            gTx.ack = false;
+            return job_fill(out, APP_APRS_TX_JOB_ACK);
+        }
+        return gTx.phone == PH_WAIT ? job_fill(out, APP_APRS_TX_JOB_PHONE) : APP_APRS_ERROR;
+    }
+    return APP_APRS_ERROR;
+}
+
+/* ------------------------------------------------------ the app's services */
 int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
 {
     switch (op) {
@@ -384,30 +798,36 @@ int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
     }
     case APP_K10_APRS_LOG_TX:               /* a frame the app sent, without FCS */
         K10_APRS_Log('T', (const uint8_t *)p, n);
+        if (gTx.phone == PH_TAKEN)
+            gTx.phone = PH_SENT;
+        else if (gTx.job != APP_APRS_TX_JOB_ACK)
+            K10_TRACK_Beaconed();
         return 1;
-    case APP_K10_APRS_ONESHOT: {
-        const bool o = gOneshot;
-        gOneshot = false;
-        return o;
-    }
     case APP_K10_SI: {
-        K10_SiStatus_t st;
-        const bool first = APP_PhoneWelcome() != APP_PHONE_SW;
         APP_PhoneSw();
-        if (n || first)
-            K10_AUDIO_App(!n || ((const uint8_t *)p)[0] != 3u);     /* 3: the app searches, muted */
-        if (n > 1u && ((const uint8_t *)p)[0] == 1u)
+        K10_AUDIO_App(!(n & APP_K10_SI_QUIET));
+        if (n & APP_K10_SI_TUNED)
             K10_AUDIO_Hold(true);
-        K10_PROTO_SiRemote((const uint8_t *)p, n, &st);
-        memcpy(p, &st, sizeof(st));
+        return K10_PROTO_SiService(p, n);
+    }
+#ifdef ENABLE_FMRADIO
+    case APP_K10_FM: {
+        if (n <= 63u)
+            BK1080_WriteRegister(BK1080_REG_05_SYSTEM_CONFIGURATION2,
+                                 (uint16_t)((BK1080_ReadRegister(BK1080_REG_05_SYSTEM_CONFIGURATION2) & 0xFFF0u) | n >> 2));
+        ((uint8_t *)p)[0] = (uint8_t)BK1080_REG_10_GET_RSSI(BK1080_ReadRegister(BK1080_REG_10));
+        ((uint8_t *)p)[1] = (uint8_t)BK1080_REG_07_GET_SNR(BK1080_ReadRegister(BK1080_REG_07));
         return 1;
     }
+#endif
     case APP_K10_APRS_LOG_COUNT:
         return gLogCount;
     case APP_K10_TIME: {                    /* p = uint32_t: UTC Unix seconds and the zone */
         uint32_t *o = (uint32_t *)p;
-        o[0] = K10_Clock_Utc();
-        if (n >= 8u) o[1] = K10_Clock_Local() - o[0];
+        if (n == APP_K10_TIME_SET)
+            K10_Clock_FromHost(o[0]);
+        o[0] = K10_Clock_Valid() ? K10_Clock_Utc() : 0u;    /* never set: it counts from power-on */
+        if (n >= 8u) o[1] = K10_Clock_ToLocal(0);
         return o[0] != 0;
     }
     case APP_K10_APRS_LOG_GET: {            /* n = index, 0 = newest */
@@ -415,6 +835,7 @@ int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
         uint16_t len;
         if (!log_get(n, &gRec, &len))
             return 0;
+        gUnseen = false;
         memset(o, 0, sizeof(*o));
         if (gRec.utc)
             K10_Clock_ShortText(o->when, gRec.utc);
@@ -427,9 +848,25 @@ int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
     case APP_K10_APRS_LOG_RX:               /* a frame the app decoded, without FCS */
         if (n < 16u)
             return 0;
-        UART_K10_ForwardAprs((const uint8_t *)p, n);
-        K10_APRS_Log('R', (const uint8_t *)p, n);
+        rx_frame((const uint8_t *)p, n);
         return 1;
+    case APP_K10_GNSS:
+        if (n) {
+            gSetting_k10_gps     = !gSetting_k10_gps;
+            gRequestSaveSettings = true;    /* no flash write under an app */
+        }
+        return gSetting_k10_gps;
+    case APP_K10_SCAN_RESULT:
+        gScanCssResultType = (DCS_CodeType_t)(n >> 8);
+        gScanCssResultCode = (uint8_t)n;
+        gScanUseCssResult  = true;
+        return 1;
+    case APP_K10_RFLOG:
+        return K10_RFLOG_App(n);
+    case APP_K10_TRACK:
+        return K10_TRACK_App(p, n);
+    case APP_K10_SAVE_CH:
+        return APP_StagedChannel(n);
     }
     return 0;
 }
@@ -437,19 +874,81 @@ int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
 /* ------------------------------------------------------------------ popup */
 uint8_t *K10_APRS_Scratch(void) { return (uint8_t *)&gRec; }
 
+bool K10_APRS_Unseen(void) { return gUnseen; }
 bool K10_APRS_PopupOn(void) { return gPop && gScreenToDisplay == DISPLAY_MAIN; }
 
 void K10_APRS_PopupClose(void)
 {
+    if (gPop && !gPopMsg && !gPopPage)      /* on a later page: seen when it was turned to */
+        gUnseen = false;
+    gUpdateStatus = true;
     gPop = 0;
+    gPopPage = 0;
     gUpdateDisplay = true;
 }
 
-/* source, distance, position, then the info field as text (Mic-E: its text) */
+void K10_APRS_PopupTurn(int8_t d)
+{
+    if (gPopMsg) {
+        K10_APRS_PopupClose();
+        return;
+    }
+    if (!gPopPage)
+        gUnseen = false;
+    gUpdateStatus = true;
+    const uint8_t p = (uint8_t)(gPopPage + d);
+    if (p < gPopPages)                      /* -1: 255 */
+        gPopPage = p;
+    gPop = 1500;
+    gUpdateDisplay = true;
+}
+
+/* the last page: path, time and signal */
+static void popup_path(const uint8_t *f)
+{
+    char s[24];
+    uint8_t k = 0, line = 2;
+    for (uint8_t a = 0;; a = a ? (uint8_t)(a + 7u) : 14u) {        /* the destination, then the digipeaters */
+        char c[13];
+        uint8_t n = 1;
+        c[0] = a ? ',' : '>';
+        n += addr_text(f + a, c + 1);
+        if (a && (f[a + 6u] & 0x80u))
+            c[n++] = '*';                   /* went through this one */
+        c[n] = 0;
+        if (k + n > 21u) {
+            UI_PrintStringSmallNormal(s, 0, 0, line++);
+            k = 0;
+        }
+        strcpy(s + k, c);
+        k += n;
+        if (f[a ? a + 6u : 13u] & 1u || line > 4u)
+            break;
+    }
+    UI_PrintStringSmallNormal(s, 0, 0, line);
+    if (gRec.utc) {
+        K10_Clock_ShortText(s, gRec.utc);
+        UI_PrintStringSmallNormal(s, 0, 0, 6);
+    }
+    const uint8_t dbm = gLogSeq - gPopSeq < sizeof(gLevel) ? gLevel[gPopSeq % sizeof(gLevel)] : 0u;
+    if (dbm) {
+        sprintf(s, "-%udBm", dbm);
+        UI_PrintStringSmallNormal(s, (uint8_t)(128u - 6u * strlen(s)), 0, 6);
+    }
+}
+
+/* source, distance, position, then the info field as text (Mic-E: its text), 105 characters a page */
 bool K10_APRS_PopupDraw(void)
 {
     uint16_t n;
-    if (!gPop || !log_get(0, &gRec, &n))
+    if (gPop && gPopMsg) {
+        UI_DisplayClear();
+        UI_PrintStringSmallBold("APRS", 0, 127, 2);
+        UI_PrintStringSmallNormal(gPopMsg, 0, 127, 4);
+        ST7565_BlitFullScreen();
+        return true;
+    }
+    if (!gPop || !log_get((uint16_t)(gLogSeq - gPopSeq), &gRec, &n))
         return false;
     char s[34];
     int32_t la, lo;
@@ -466,6 +965,14 @@ bool K10_APRS_PopupDraw(void)
         if (gRec.frame[p] == '`' || gRec.frame[p] == '\'')
             p += 9;
     }
+    gPopPages = (uint8_t)(2u + (n > p ? (n - p - 1u) / 105u : 0u));
+    sprintf(s, "%u/%u", gPopPage + 1u, gPopPages);
+    GUI_DisplaySmallest(s, 116, 9, false, true);
+    if (gPopPage + 1u == gPopPages) {
+        popup_path(gRec.frame);
+        n = 0;
+    }
+    p += gPopPage * 105u;
     for (uint8_t line = 2; line < 7 && p < n; line++) {
         uint8_t k = 0;
         for (; k < 21 && p < n; p++) {

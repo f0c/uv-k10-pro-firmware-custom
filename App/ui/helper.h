@@ -34,6 +34,7 @@ typedef enum {
     UI_TEXT_TRIPLE_WATCH,
     UI_TEXT_QUAD_WATCH,
     UI_TEXT_UNLOCK_KEYBOARD,
+#if !defined(ENABLE_K10) || !defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     UI_TEXT_SCANNER_SAVE_PROMPT,
     UI_TEXT_SCANNER_SAVE_PREFIX,
     UI_TEXT_SCANNER_SEARCH_FREQ,
@@ -43,6 +44,7 @@ typedef enum {
     UI_TEXT_SCANNER_FREQ_UNKNOWN,
     UI_TEXT_SCANNER_TONE_UNKNOWN,
     UI_TEXT_SCANNER_TONE_NONE,
+#endif
     UI_TEXT_APP_TITLE,
     UI_TEXT_APP_ERROR,
     UI_TEXT_PRESS_ANY_KEY,
@@ -58,6 +60,9 @@ typedef enum {
     UI_TEXT_COUNT
 } UI_Text_t;
 
+#ifdef ENABLE_K10
+const char *UI_NthString(const char *s, uint8_t n);  /* strings one after the other, each with its NUL */
+#endif
 void UI_LoadText(char *buffer, uint32_t size, UI_Text_t text);
 
 void UI_GenerateChannelStringEx(char *pString, const bool bShowPrefix, const uint16_t ChannelNumber);

@@ -104,19 +104,10 @@ void K10_BLE_SetEnabled(bool on)
         /* The ring starts at 0 again: an app that reads it on its own goes on
          * from its old place, over what must not be old commands. */
         memset(BLE_DMA_Buffer, 0, sizeof(BLE_DMA_Buffer));
-        LL_DMA_InitTypeDef d;
-        LL_DMA_StructInit(&d);
-        d.Direction = LL_DMA_DIRECTION_PERIPH_TO_MEMORY;
-        d.Mode = LL_DMA_MODE_CIRCULAR;
-        d.PeriphOrM2MSrcAddress = LL_USART_DMA_GetRegAddr(USART3);
-        d.PeriphOrM2MSrcIncMode = LL_DMA_PERIPH_NOINCREMENT;
-        d.PeriphOrM2MSrcDataSize = LL_DMA_PDATAALIGN_BYTE;
-        d.MemoryOrM2MDstAddress = (uint32_t)BLE_DMA_Buffer;
-        d.MemoryOrM2MDstDataSize = LL_DMA_MDATAALIGN_BYTE;
-        d.MemoryOrM2MDstIncMode = LL_DMA_MEMORY_INCREMENT;
-        d.NbData = sizeof(BLE_DMA_Buffer);
-        d.Priority = LL_DMA_PRIORITY_MEDIUM;
-        LL_DMA_Init(DMA1, BLE_DMA, &d);
+        DMA1_Channel6->CCR = DMA_CCR_MINC | DMA_CCR_CIRC | DMA_CCR_PL_0;    /* bytes, USART3 to memory */
+        LL_DMA_SetPeriphAddress(DMA1, BLE_DMA, LL_USART_DMA_GetRegAddr(USART3));
+        LL_DMA_SetMemoryAddress(DMA1, BLE_DMA, (uint32_t)BLE_DMA_Buffer);
+        LL_DMA_SetDataLength(DMA1, BLE_DMA, sizeof(BLE_DMA_Buffer));
         LL_SYSCFG_SetDMARemap(DMA1, BLE_DMA, LL_SYSCFG_DMA_MAP_USART3_RD);
 
         LL_APB1_GRP1_ForceReset(LL_APB1_GRP1_PERIPH_USART3);
@@ -164,7 +155,9 @@ uint16_t K10_BLE_RxPos(void)
 
 /* audio frames go out by the TXE interrupt (15 ms each at 115200); anything
  * sent the blocking way waits for that to finish */
-static uint8_t           sTx[4u + K10_AUDIO_PAYLOAD + 4u];
+#define PEND_MAX 182u                       /* the longest frame, AB CD and all: one notification */
+static uint8_t           sTx[4u + PEND_MAX + 4u] __attribute__((aligned(4)));
+_Static_assert(4u + K10_AUDIO_PAYLOAD + 4u <= PEND_MAX, "coded audio");
 
 void USART3_IRQHandler(void)
 {
@@ -236,6 +229,7 @@ static uint8_t  gGapTicks = 7, gQuietTicks = 8;   /* tunable: 'G<n>' / 'Q<n>' te
 static uint8_t  sAfterReply;
 
 static void frame_now(const void *payload, uint16_t n);
+static void tx_start(uint16_t n);
 
 void K10_BLE_SendFrame(const void *payload, uint16_t n)
 {
@@ -257,41 +251,50 @@ void K10_BLE_SendFrame(const void *payload, uint16_t n)
     gPendLen += n;
 }
 
-static void pend_flush(void)
-{   /* one frame per call: the caller paces them */
-    if (gPendLen < 2u)
-        return;
-    const uint16_t n = (uint16_t)(gPend[0] | (gPend[1] << 8));
-    if (2u + n > gPendLen) {
-        gPendLen = 0;
-        return;
-    }
-    frame_now(gPend + 2, n);
-    gTxGap10ms = 0;
-    sAfterReply = 1;
-    gPendLen = (uint16_t)(gPendLen - 2u - n);
-    memmove(gPend, gPend + 2 + n, gPendLen);
+/* AB CD and the CRC around the n bytes at f + 4: the size then */
+static uint8_t envelope(uint8_t *f, uint16_t n)
+{
+    const uint16_t c = K10_BLE_Crc8408(f + 4, n);
+    f[0] = 0xAB; f[1] = 0xCD; f[2] = (uint8_t)n; f[3] = 0;
+    f[n + 4u] = (uint8_t)c; f[n + 5u] = (uint8_t)(c >> 8); f[n + 6u] = 0xDC; f[n + 7u] = 0xBA;
+    return (uint8_t)(n + 8u);
 }
 
-static void tx_start(uint16_t n);
+/* the first waiting answer, ready to send: its size */
+static uint8_t pend_take(uint8_t *f)
+{
+    const uint16_t n = (uint16_t)(gPend[0] | (gPend[1] << 8));
+    if (n + 8u > PEND_MAX || 2u + n > gPendLen) {
+        gPendLen = 0;
+        return 0;
+    }
+    memcpy(f + 4, gPend + 2, n);
+    gPendLen = (uint16_t)(gPendLen - 2u - n);
+    memmove(gPend, gPend + 2 + n, gPendLen);
+    return envelope(f, n);
+}
 
+static void pend_flush(void)
+{   /* one frame per call: the caller paces them */
+    tx_wait();
+    const uint8_t n = pend_take(sTx);
+    if (!n)
+        return;
+    COUNT(sFramesOut);
+    tx_start(n);
+    gTxGap10ms = 0;
+    sAfterReply = 1;
+}
+
+/* the interrupt sends it: no gaps while the audio DMA runs */
 static void frame_now(const void *payload, uint16_t n)
 {
-    COUNT(sFramesOut);
-    const uint16_t crc = K10_BLE_Crc8408((const uint8_t *)payload, n);
-    if (n + 8u <= sizeof(sTx)) {        /* by the TXE interrupt: no gaps while the audio DMA runs */
-        tx_wait();
-        sTx[0] = 0xAB; sTx[1] = 0xCD; sTx[2] = (uint8_t)n; sTx[3] = (uint8_t)(n >> 8);
-        memcpy(sTx + 4, payload, n);
-        sTx[4 + n] = (uint8_t)crc; sTx[5 + n] = (uint8_t)(crc >> 8); sTx[6 + n] = 0xDC; sTx[7 + n] = 0xBA;
-        tx_start((uint16_t)(n + 8u));
+    if (n + 8u > PEND_MAX)
         return;
-    }
-    const uint8_t hdr[4] = { 0xAB, 0xCD, (uint8_t)n, (uint8_t)(n >> 8) };
-    const uint8_t ftr[4] = { (uint8_t)crc, (uint8_t)(crc >> 8), 0xDC, 0xBA };
-    K10_BLE_Send(hdr, 4);
-    K10_BLE_Send(payload, n);
-    K10_BLE_Send(ftr, 4);
+    COUNT(sFramesOut);
+    tx_wait();
+    memcpy(sTx + 4, payload, n);
+    tx_start(envelope(sTx, n));
 }
 
 /* module -> MCU frames (plain, same envelope): 0x0320 = module info (16 B

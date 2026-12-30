@@ -93,8 +93,9 @@ class Assets:
         for name, payload in self.data:   # asset_read copies bytes: no alignment needed
             lines.append((name, len(blob), len(payload)))
             blob += payload
-        if len(blob) > ASSET_MAX:
-            sys.exit(f"assets {len(blob)} B exceed the {ASSET_MAX} B asset area")
+        limit = getattr(self, "limit", ASSET_MAX)   # an app may ask for more: pages of the pool
+        if len(blob) > limit:
+            sys.exit(f"assets {len(blob)} B exceed the {limit} B asset area")
         return bytes(blob), lines, text_max
 
     def main(self):

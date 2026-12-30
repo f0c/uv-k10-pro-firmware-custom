@@ -1,5 +1,7 @@
 package io.github.f0c.k10bleplus.ui
 
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -20,8 +22,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.f0c.k10bleplus.R
+import io.github.f0c.k10bleplus.RadioService
 import io.github.f0c.k10bleplus.store.RadioViewModel
 
 @Composable
@@ -38,6 +42,9 @@ fun MainScreen(vm: RadioViewModel) {
         Triple(4, stringResource(R.string.tab_settings), Icons.Filled.Settings)
     )
 
+    // Back leaves the app, but does not end it while it receives
+    val c = LocalContext.current
+    BackHandler { (c as? Activity)?.let { if (RadioService.active) it.moveTaskToBack(true) else it.finish() } }
     Scaffold(
         bottomBar = {
             NavigationBar {

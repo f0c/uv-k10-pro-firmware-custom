@@ -88,8 +88,12 @@ object Ax25Aprs {
         pos += 2 // Control (0x03) + PID (0xF0)
         if (pos > frame.size) return null
         val raw = frame.copyOfRange(pos, frame.size)
+        return fromParts(src, dst, digis.joinToString(","), raw, direction)
+    }
+
+    fun fromParts(src: String, dst: String, path: String, raw: ByteArray, direction: AprsDirection): AprsPacket {
         // One char per byte for the parsers: Mic-E positions use unprintable bytes
-        val pkt = parseAprsInfo(src, dst, digis.joinToString(","), String(raw, StandardCharsets.ISO_8859_1), direction)
+        val pkt = parseAprsInfo(src, dst, path, String(raw, StandardCharsets.ISO_8859_1), direction)
         return pkt.copy(
             info = displayText(pkt.info),
             comment = displayText(pkt.comment),
@@ -97,7 +101,7 @@ object Ax25Aprs {
             messageId = pkt.messageId?.let { displayText(it) },
             objectName = pkt.objectName?.let { displayText(it) },
             rawInfo = raw,
-            rfPath = digis.joinToString(",")
+            rfPath = path
         )
     }
 
@@ -160,7 +164,7 @@ object Ax25Aprs {
 
     fun buildMessageInfo(to: String, text: String, msgId: String? = null): String {
         val padded = to.uppercase(Locale.US).take(9).padEnd(9, ' ')
-        val clean = text.replace("{", "(").replace("|", "/").replace("~", "-")
+        val clean = String(text.replace('\n', ' ').utf8Prefix(AprsTx.MESSAGE), StandardCharsets.UTF_8).replace("{", "(").replace("|", "/").replace("~", "-")
         return if (!msgId.isNullOrEmpty()) ":$padded:$clean{${msgId.take(5)}" else ":$padded:$clean"
     }
 

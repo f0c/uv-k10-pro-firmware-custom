@@ -99,7 +99,7 @@ static void profLivePos(void){
 static uint8_t profCall(char *call){
     uint8_t n = prof[APRS_PROFILE_CALL_LEN];
     if (n) memcpy(call, prof + APRS_PROFILE_CALL, n);
-    else { char b[12]; gA->boot_callsign(b, sizeof b); while (b[n] && n < 11u) { call[n] = b[n]; n++; } }
+    else { char b[12]; gA->my_call(b, sizeof b); while (b[n] && n < 11u) { call[n] = b[n]; n++; } }
     if (n > APRS_CALL_MAX) return 0;
     for (uint8_t i = 0; i < n; i++)
         if (!((call[i] >= 'A' && call[i] <= 'Z') || (call[i] >= '0' && call[i] <= '9'))) return 0;

@@ -16,15 +16,24 @@ Sat opens by itself a minute before AOS, or at once when the pass is armed later
 pass, with the radio on its main screen and not transmitting. EXIT leaves it.
 
 From 30 s before AOS to 30 s after LOS the downlink is heard, squelch open. PTT talks on
-the uplink, at the VFO's power and under its TX lock. It is refused outside a pass and
-where there is no uplink. The app sends voice only, no pictures or data.
+the uplink, at the VFO's power and under its TX lock. When it is refused the top line says why
+for 3 s: `NOT IN PASS`, `NOT TUNED`, `NO UPLINK`, `TX LOCKED`, `BAT LOW`, `VOLT HIGH`. The app sends voice only, no pictures or data.
 
 | Key | Action |
 |---|---|
 | PTT | Talk |
 | 1 | Squelch on / off (off at the start) |
 | 3 | Speaker on / off (the phone goes on receiving) |
+| left / right | The passes taken along: MENU takes one, EXIT goes back |
 | EXIT | Quit; the VFO is as before |
+
+## Passes taken along
+
+Up to eight passes, sent ahead by the phone app or with `tools/k10_sat.py PORT list`
+(`../sat_list.h`): the radio then needs no phone. Sat takes the one that runs, else the next,
+and goes on to the next when it is over. A pass the phone sends for now comes first. The radio
+needs its clock (GNSS) and to be where the passes were computed for; after a week or so the
+orbits are out of date.
 
 A computer can send a pass too, with the radio on its main screen:
 

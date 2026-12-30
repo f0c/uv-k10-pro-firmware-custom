@@ -183,7 +183,7 @@ bool KEYBOARD_ProcessProtocolByte(ParseState_t *state, uint8_t b)
  * A/B, V/M, BAND (matrix codes 16/17/18) and the beacon key (side code 25).
  * A/B, V/M and BAND act as the F4HWN F+2 / F+3 / F+1 functions on the main
  * screen (the main key scan in app.c); which stock code is which key is a guess,
- * see K10_EXTRA_*. The beacon key does nothing until APRS is ported. */
+ * see K10_EXTRA_*. The beacon key is side key 3. */
 /* Physical keys confirmed on hardware 2026-11-24 (user): A/B = 10, V/M = 11,
  * left = 12, right = 13, MENU = 15, EXIT = 18. 14/16/17 (BAND, F, * / #) are
  * still to be confirmed with the on-screen key code (K10_KeyDebug). */
@@ -232,7 +232,7 @@ static inline uint32_t read_rows()
 
 static const uint8_t keyboard[5][5] = {
     /* all columns high: side keys PB15 (stock 24 = SIDE2), PB14 (stock 23 = SIDE1),
-     * PB13 (stock 25 = beacon, not mapped yet) */
+     * PB13 (stock 25 = beacon) = side key 3, KEYBOARD_K10BeaconDown */
     { KEY_SIDE1,  KEY_SIDE2, KEY_INVALID, KEY_INVALID, KEY_INVALID },   /* user: side 1 / 2 were swapped */
     /* col PF8:  rows PB15..PA8 = stock 17, 1, 4, 7, 10 */
     { KEY_MENU,    KEY_1,    KEY_4,       KEY_7,       K10_EXTRA_FLAG | K10_EXTRA_AB },   /* 17 = MENU key (M8) */
@@ -244,16 +244,6 @@ static const uint8_t keyboard[5][5] = {
     { KEY_EXIT,    KEY_STAR, KEY_0,       KEY_F,       K10_EXTRA_FLAG | K10_EXTRA_BAND },   /* 15 = '#' (F), 16 = BAND (M8) */
 };
 
-/* stock key codes at the same matrix positions, for the on-screen key test */
-static const uint8_t k10_stock_code[5][5] = {
-    { 24, 23, 25, 0xFF, 0xFF },
-    { 17,  1,  4,  7, 10 },
-    { 12,  2,  5,  8, 11 },
-    { 13,  3,  6,  9, 0xFF },
-    { 18, 14,  0, 15, 16 },
-};
-uint8_t  gK10KeyCode = 0xFF;       /* last stock code seen */
-uint16_t gK10KeyShow10ms;          /* >0: main screen shows it */
 KEY_Code_t KEYBOARD_Poll(void)
 {
     K10_CRASH_Alive();
@@ -335,10 +325,6 @@ KEY_Code_t KEYBOARD_Poll(void)
         // Debounce successful, check which row is pressed in this column
         for (unsigned int i = 0; i < 5; i++)
         {
-            if ((reg & (1u << i)) && k10_stock_code[j][i] != 0xFF) {
-                gK10KeyCode = k10_stock_code[j][i];
-                gK10KeyShow10ms = 200;
-            }
             if (j == 0 && i == 2)   /* PB13 side key = beacon: reported separately */
             {
                 if (reg & (1u << i)) {

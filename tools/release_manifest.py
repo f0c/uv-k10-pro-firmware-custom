@@ -5,14 +5,16 @@
         --apps build/Apps-K10 --out site
 
 writes
-    site/manifest.json
+    site/manifest-v2.json
     site/v<version>/k10pro.v<version>.bin
     site/v<version>/apps/<Name>.app
 
-The web flasher (https://f0c.github.io/uv-k10-pro-flasher/) reads manifest.json
+The web flasher for 2.0 (https://f0c.github.io/uv-k10-pro-flasher-v2/) reads manifest-v2.json
 from this repository's GitHub Pages (same host, so no CORS) and installs the
 firmware through the bootloader and the apps through the overlay-app commands.
-Paths in the manifest are relative to manifest.json.
+Paths in the manifest are relative to it. manifest.json (schema 1) stays what the last 1.x release
+wrote: the older flasher page reads it, and its apps do not run on 2.0. The release workflow has to
+keep that file and the v1.x directory it names on the Pages site.
 
 Every app is built here with APP_TARGET=k10; "origin" tells the K10 ones
 (written or changed for the UV-K10 Pro) from the ones whose source is upstream.
@@ -22,19 +24,15 @@ import argparse, datetime, hashlib, json, os, shutil, struct, sys
 # Apps written or changed for the UV-K10 Pro in this repository. All others are
 # upstream sources (armel/uv-k1-k5v3-firmware-custom) built for the K10 here.
 K10_APPS = {
-    "APRSEdit.app", "APRSLog.app", "APRSRX.app", "APRSTX.app",
+    "APRS.app", "APRSLog.app",
     "CWKeyer.app", "CWMem.app", "CWTrainer.app", "CWUSB.app",
-    "FlashMap.app", "HellMaze.app", "KISSTNC.app",
-    "SSTV.app", "SWRadio.app", "Sat.app", "SystemInfo.app",
+    "FlashMap.app", "HellMaze.app", "KISSTNC.app", "RFLog.app",
+    "SSTV.app", "SWRadio.app", "Sat.app", "SystemInfo.app", "GNSS.app", "Clock.app", "NAV.app",
 }
-# Not offered any more, also when an older release is republished: the satellite downlink
-# simulator (called Sat with a version 0.x up to 1.3.5) and its settings.
-def withdrawn(fn: str, version: str) -> bool:
-    return fn in ("SatSim.app", "SatSet.app", "SatTX.app") or (fn == "Sat.app" and version.startswith("0."))
 # One English and one Chinese line per app; every released app needs one.
 DESC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "App", "apps", "descriptions.json")
 # Ticked by default in the flasher.
-RECOMMENDED = {"APRSTX.app", "SWRadio.app", "BroadcastFM.app", "APRSLog.app"}
+RECOMMENDED = {"APRS.app", "SWRadio.app", "BroadcastFM.app", "APRSLog.app"}
 
 
 def sha256(data: bytes) -> str:
@@ -76,9 +74,6 @@ def main():
             continue
         data = open(os.path.join(a.apps, fn), "rb").read()
         name, ver = app_header(data, fn)
-        if withdrawn(fn, ver):
-            print(f"{fn} {ver}: withdrawn, left out")
-            continue
         shutil.copyfile(os.path.join(a.apps, fn), os.path.join(rel, "apps", fn))
         if fn not in desc:
             sys.exit(f"{fn}: no description in App/apps/descriptions.json")
@@ -87,12 +82,12 @@ def main():
             "sha256": sha256(data), "origin": "k10" if fn in K10_APPS else "upstream",
             "recommended": fn in RECOMMENDED, "desc": desc[fn],
         })
-    missing = set(K10_APPS) - {"Sat.app"} - {os.path.basename(x["file"]) for x in apps}
+    missing = set(K10_APPS) - {os.path.basename(x["file"]) for x in apps}
     if missing:
         sys.exit(f"K10 apps missing from {a.apps}: {sorted(missing)}")
 
     manifest = {
-        "schema": 1,
+        "schema": 2,
         "repo": a.repo,
         "tag": tag,
         "version": a.version,
@@ -102,13 +97,13 @@ def main():
     }
     with open(os.path.join(a.out, "index.html"), "w") as f:
         f.write('<!DOCTYPE html><meta charset="utf-8"><title>UV-K10 Pro firmware</title>'
-                '<meta http-equiv="refresh" content="0; url=https://f0c.github.io/uv-k10-pro-flasher/">'
-                f'<p>K10 Pro BLE {tag}: <a href="https://f0c.github.io/uv-k10-pro-flasher/">web flasher</a>, '
-                f'<a href="docs/">user manual</a>, <a href="manifest.json">manifest.json</a></p>\n')
+                '<meta http-equiv="refresh" content="0; url=https://f0c.github.io/uv-k10-pro-flasher-v2/">'
+                f'<p>K10 Pro BLE {tag}: <a href="https://f0c.github.io/uv-k10-pro-flasher-v2/">web flasher</a>, '
+                f'<a href="docs/">user manual</a>, <a href="manifest-v2.json">manifest-v2.json</a></p>\n')
     docs_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs")
     if os.path.isdir(docs_src):
         shutil.copytree(docs_src, os.path.join(a.out, "docs"), dirs_exist_ok=True)
-    with open(os.path.join(a.out, "manifest.json"), "w") as f:
+    with open(os.path.join(a.out, "manifest-v2.json"), "w") as f:
         json.dump(manifest, f, indent=1, ensure_ascii=False)
         f.write("\n")
     print(f"{tag}: firmware {len(fw)} B, {len(apps)} apps "

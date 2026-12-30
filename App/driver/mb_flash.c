@@ -18,6 +18,9 @@
 #include <string.h>
 
 #include "driver/mb_flash.h"
+#ifdef ENABLE_K10
+#include "version.h"
+#endif
 #include "driver/py25q16.h"
 #ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
     #include "fw_assets.h"
@@ -473,13 +476,15 @@ static void mb_spi_polled_mode(void)
  * CRC-32 of `len` bytes of external flash starting at `addr`, read in ONE
  * continuous polled transfer (command 0x03, CS held low, auto-incrementing
  * address). This avoids issuing hundreds of tiny back-to-back DMA reads through
- * PY25Q16_ReadBuffer(), which is not reliable at that rate.
+ * PY25Q16_ReadBuffer(), which is not reliable at that rate. `crc` is the CRC
+ * of the bytes before (0 for none), as zlib.crc32(data, crc) continues one:
+ * the overlay loader checks an app spread over several pages that way.
  */
 #define MB_READ_CHUNK 2048u
 
-static uint32_t mb_ext_image_crc32(uint32_t addr, uint32_t len)
+static uint32_t mb_ext_crc32(uint32_t crc, uint32_t addr, uint32_t len)
 {
-    uint32_t crc = 0xFFFFFFFFu;
+    crc ^= 0xFFFFFFFFu;
 
     mb_spi_polled_mode();
 
@@ -513,21 +518,31 @@ static uint32_t mb_ext_image_crc32(uint32_t addr, uint32_t len)
 
     return crc ^ 0xFFFFFFFFu;
 }
+#define mb_ext_image_crc32(addr, len) mb_ext_crc32(0u, (addr), (len))
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH)
-uint8_t MB_ExternalFlashCrc32(uint32_t address, uint32_t length, uint32_t *out_crc)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || \
+    defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+uint8_t MB_ExternalFlashCrc32Continue(uint32_t address, uint32_t length, uint32_t *crc)
 {
-    if (out_crc == NULL || length == 0u ||
+    if (crc == NULL || length == 0u ||
         address > PY25Q16_TOTAL_SIZE || length > PY25Q16_TOTAL_SIZE - address)
         return MB_ERR_SIZE;
 
     mb_spi_err = 0;
-    const uint32_t crc = mb_ext_image_crc32(address, length);
+    const uint32_t out = mb_ext_crc32(*crc, address, length);
     if (mb_spi_err)
         return MB_ERR_SPI;
 
-    *out_crc = crc;
+    *crc = out;
     return MB_OK;
+}
+
+uint8_t MB_ExternalFlashCrc32(uint32_t address, uint32_t length, uint32_t *out_crc)
+{
+    if (out_crc == NULL)
+        return MB_ERR_SIZE;
+    *out_crc = 0u;
+    return MB_ExternalFlashCrc32Continue(address, length, out_crc);
 }
 #endif
 
@@ -708,7 +723,12 @@ static uint8_t mb_validate(uint8_t slot, mb_slot_header_t *hdr, uint32_t *crcOut
 uint8_t MB_ValidateSlot(uint8_t slot, mb_slot_header_t *out_header, uint32_t *out_crc)
 {
     mb_slot_header_t local;
-    return mb_validate(slot, out_header ? out_header : &local, out_crc);
+    const uint8_t err = mb_validate(slot, out_header ? out_header : &local, out_crc);
+#ifdef ENABLE_K10
+    if (slot == MB_SLOT_BACKUP && err == MB_OK)
+        MB_HostMain(false);                       /* written and whole: closed again */
+#endif
+    return err;
 }
 
 uint8_t MB_RestoreSlot(uint8_t slot, uint8_t *progress_line)
@@ -762,10 +782,18 @@ uint8_t MB_SlotInfo(uint8_t slot, mb_slot_header_t *out_header)
     return mb_read_header(slot, out_header ? out_header : &local);
 }
 
+#ifdef ENABLE_K10
+static bool sHostMain;
+void MB_HostMain(bool open) { sHostMain = open; }
+#else
+#define sHostMain false
+#endif
+
 uint8_t MB_SlotErase(uint8_t slot)
 {
-    /* Slot 0 is the firmware-managed base backup: never erasable from the host. */
-    if (slot >= MB_SLOT_COUNT || slot == MB_SLOT_BACKUP)
+    /* Slot 0 is the firmware-managed base backup: erasable from the host only
+     * after MB_HostMain. */
+    if (slot >= MB_SLOT_COUNT || (slot == MB_SLOT_BACKUP && !sHostMain))
         return MB_ERR_SLOT;
 
     const uint32_t base = MB_SLOT_BASE(slot);
@@ -781,8 +809,7 @@ uint8_t MB_SlotErase(uint8_t slot)
 
 uint8_t MB_SlotWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32_t len)
 {
-    /* Slot 0 is the firmware-managed base backup: never writable from the host. */
-    if (slot >= MB_SLOT_COUNT || slot == MB_SLOT_BACKUP)
+    if (slot >= MB_SLOT_COUNT || (slot == MB_SLOT_BACKUP && !sHostMain))
         return MB_ERR_SLOT;
     if (len == 0)
         return MB_OK;
@@ -809,7 +836,7 @@ _Static_assert(sizeof(fw_assets_header_t) == MB_ASSET_HEADER_SIZE,
 _Static_assert((MB_ASSET_REGION_BASE % MB_EXT_SECTOR) == 0u &&
                (MB_ASSET_SLOT_SIZE % MB_EXT_SECTOR) == 0u,
                "asset zones must be whole 4 KiB sectors");
-_Static_assert(MB_ASSET_REGION_BASE + MB_SLOT_COUNT * MB_ASSET_SLOT_SIZE <= 0x001DE000u,
+_Static_assert(MB_ASSET_REGION_BASE + MB_SLOT_COUNT * MB_ASSET_SLOT_SIZE <= MB_ASSET_REGION_END,
                "asset zones must end below the Sonic 4K reserve");
 
 static uint32_t mb_asset_base(uint8_t slot)
@@ -1190,6 +1217,52 @@ uint8_t MB_BankErase(uint8_t bank)
     return MB_OK;
 }
 
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+uint8_t MB_BankCopy(uint8_t src, uint8_t dst, mb_progress_fn progress)
+{
+    if (src >= MB_BANK_COUNT || dst >= MB_BANK_COUNT || src == dst)
+        return MB_ERR_SLOT;
+
+    const uint32_t from = MB_BankBase(src);
+    const uint32_t to   = MB_BankBase(dst);
+    uint8_t page[MB_EXT_PAGE];
+
+    /* The destination changes behind the driver's back (see MB_BankErase). */
+    PY25Q16_InvalidateCache();
+
+    mb_spi_err = 0;
+    mb_spi_polled_mode();
+    for (uint32_t off = 0; off < MB_BANK_SIZE; off += MB_EXT_PAGE)
+    {
+        if ((off & (MB_EXT_SECTOR - 1u)) == 0u)
+        {
+            if (!mb_ext_sector_erase(to + off))
+                return MB_ERR_SPI;
+            if (progress)
+                progress(off, MB_BANK_SIZE);
+        }
+
+        mb_ext_read(from + off, page, MB_EXT_PAGE);
+        if (mb_spi_err)
+            return MB_ERR_SPI;
+
+        bool erased = true;
+        for (uint32_t i = 0; i < MB_EXT_PAGE && erased; i++)
+            erased = page[i] == 0xFFu;
+        if (!erased && !mb_ext_page_program(to + off, page, MB_EXT_PAGE))
+            return MB_ERR_SPI;
+    }
+
+    const uint32_t crc_from = mb_ext_image_crc32(from, MB_BANK_SIZE);
+    const uint32_t crc_to   = mb_ext_image_crc32(to, MB_BANK_SIZE);
+    if (mb_spi_err)
+        return MB_ERR_SPI;
+    if (progress)
+        progress(MB_BANK_SIZE, MB_BANK_SIZE);
+    return crc_from == crc_to ? MB_OK : MB_ERR_CRC;
+}
+#endif
+
 /* -------------------------------------------------------------------------- */
 /* Slot 0 self-backup (base firmware).                                        */
 /* -------------------------------------------------------------------------- */
@@ -1285,7 +1358,11 @@ uint8_t MB_BackupInternalToSlot0(mb_progress_fn progress)
     hdr.image_size  = size;
     hdr.image_crc32 = image_crc;
     mb_copy_str(hdr.name, MB_NAME_LEN, EDITION_STRING);
+#ifdef ENABLE_K10
+    mb_copy_str(hdr.fw_version, MB_VERSION_LEN, "v" K10_BLE_VERSION);    /* which one it is */
+#else
     mb_copy_str(hdr.fw_version, MB_VERSION_LEN, VERSION_STRING_2);
+#endif
 
     if (!mb_ext_program(base, (const uint8_t *)&hdr, sizeof(hdr)))
         return MB_ERR_SPI;

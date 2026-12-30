@@ -55,6 +55,15 @@ void FONT_DrawBigGlyph(uint8_t glyph, uint8_t *top, uint8_t *bottom);
 #endif
 
 void FONT_DrawBigDigit(uint8_t font, uint8_t glyph, uint8_t *top, uint8_t *bottom);
+/* UV-K10 Pro: the smallest font stays in the internal flash, for the message
+ * that asks for the asset pack. */
+#ifdef ENABLE_K10
+    #define FONT_3X5_ASSET
+    #define FONT_3X5_READ(src, dst, len) memcpy((dst), (src), (len))
+#else
+    #define FONT_3X5_ASSET FW_ASSET
+    #define FONT_3X5_READ(src, dst, len) FW_ASSETS_Read((src), (dst), (len))
+#endif
 extern const uint8_t gFont3x5[96][3];
 
 #define FONT_SMALL_WIDTH       6u

@@ -6,18 +6,13 @@ set -euo pipefail
 #   ./compile-firmware.sh [Preset] [CMake options...]
 # Examples:
 #   ./compile-firmware.sh Fusion
-#   ./compile-firmware.sh Transfer
-#   ./compile-firmware.sh FieldOps
-#   ./compile-firmware.sh Labs
 #   ./compile-firmware.sh Fusion -DDEV=ON
-#   ./compile-firmware.sh FieldOps -DENABLE_VOX=OFF
 #   ./compile-firmware.sh All
-#   ./compile-firmware.sh all
 # Default preset: "Fusion"
 # ---------------------------------------------
 
 IMAGE=uvk1-uvk5v3
-RELEASE_PRESETS=(Fusion Service K10)
+RELEASE_PRESETS=(Fusion K10)
 FLASH_LIMIT=$((118 * 1024))
 K10_FLASH_LIMIT=$((120 * 1024))   # K10: application from 0x08002000 to the end of the 128 KiB part
 
@@ -41,9 +36,9 @@ EXTRA_ARGS=("$@")
 # ---------------------------------------------
 # Validate preset name
 # ---------------------------------------------
-if [[ ! "$PRESET" =~ ^(Custom|Fusion|Service|K10|All)$ ]]; then
+if [[ ! "$PRESET" =~ ^(Custom|Fusion|K10|All)$ ]]; then
   echo "❌ Unknown preset: '$PRESET'"
-  echo "Valid presets are: Custom, Fusion, Service, K10, All"
+  echo "Valid presets are: Custom, Fusion, K10, All"
   exit 1
 fi
 

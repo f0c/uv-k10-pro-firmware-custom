@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Button
@@ -41,6 +43,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -64,16 +67,23 @@ import io.github.f0c.k10bleplus.aprs.AprsIsState
 import io.github.f0c.k10bleplus.protocol.AprsDirection
 import io.github.f0c.k10bleplus.protocol.AprsPacket
 import io.github.f0c.k10bleplus.protocol.AprsPacketType
+import io.github.f0c.k10bleplus.protocol.AprsTx
 import io.github.f0c.k10bleplus.store.RadioViewModel
 import io.github.f0c.k10bleplus.ui.theme.K10Blue
 import io.github.f0c.k10bleplus.ui.theme.K10Green
 import io.github.f0c.k10bleplus.ui.theme.K10Orange
 import io.github.f0c.k10bleplus.ui.theme.K10Purple
 import io.github.f0c.k10bleplus.ui.theme.K10Red
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.platform.LocalContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,6 +100,7 @@ fun MapAprsScreen(vm: RadioViewModel) {
         "TNC"
     )
 
+    var writeTo by remember { mutableStateOf("") }
     val isBusy by vm.isBusy.collectAsState()
     Scaffold(
         topBar = {
@@ -110,6 +121,28 @@ fun MapAprsScreen(vm: RadioViewModel) {
                     }
                 },
                 actions = {
+                    if (subTab == 0) {
+                        var options by remember { mutableStateOf(false) }
+                        val age by vm.mapMaxAgeMinutes.collectAsState()
+                        val radius by vm.aprsIsRadiusKm.collectAsState()
+                        IconButton({ options = true }) {
+                            Icon(Icons.Filled.Tune, stringResource(R.string.map_options))
+                            DropdownMenu(options, { options = false }) {
+                                for (m in listOf(15, 30, 60, 180, 360, 720, 1440)) DropdownMenuItem({ Text(if (m < 60) stringResource(R.string.map_last_min, m) else stringResource(R.string.map_last_hours, m / 60)) }, { options = false; vm.setMapMaxAgeMinutes(m) }, trailingIcon = { if (m == age) Icon(Icons.Filled.Check, null) })
+                                HorizontalDivider()
+                                for (km in listOf(50, 150, 300, 500)) DropdownMenuItem({ Text(stringResource(R.string.map_radius, km)) }, { options = false; vm.setAprsIsRadiusKm(km); vm.renewAprsIs() }, trailingIcon = { if (km == radius) Icon(Icons.Filled.Check, null) })
+                            }
+                        }
+                        var open by remember { mutableStateOf(false) }
+                        val c = LocalContext.current
+                        IconButton(onClick = { open = true }) {
+                            Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.share))
+                            DropdownMenu(open, { open = false }) {
+                                DropdownMenuItem({ Text("GPX") }, { open = false; shareGeo(c, vm.aprsExport(), "APRS", false) })
+                                DropdownMenuItem({ Text("KML") }, { open = false; shareGeo(c, vm.aprsExport(), "APRS", true) })
+                            }
+                        }
+                    }
                     if (bleState.isConnected) {
                         IconButton(onClick = { vm.syncRadioAprsLog() }, enabled = !isBusy) {
                             Icon(Icons.Filled.CloudDownload, contentDescription = stringResource(R.string.aprs_sync_radio_log))
@@ -135,9 +168,9 @@ fun MapAprsScreen(vm: RadioViewModel) {
             }
 
             when (subTab) {
-                0 -> AprsMapBody(vm)
+                0 -> AprsMapBody(vm) { writeTo = it; subTab = 2 }
                 1 -> AprsMonitorBody(vm)
-                2 -> AprsMessagesBody(vm)
+                2 -> AprsMessagesBody(vm, writeTo) { writeTo = it }
                 3 -> AprsTncBody(vm)
             }
         }
@@ -145,7 +178,7 @@ fun MapAprsScreen(vm: RadioViewModel) {
 }
 
 @Composable
-private fun AprsMapBody(vm: RadioViewModel) {
+private fun AprsMapBody(vm: RadioViewModel, write: (String) -> Unit) {
     val packets by vm.packets.collectAsState()
     val isStations by vm.isStations.collectAsState()
     val maxAgeMin by vm.mapMaxAgeMinutes.collectAsState()
@@ -167,20 +200,33 @@ private fun AprsMapBody(vm: RadioViewModel) {
         map.values.toList()
     }
 
-    Box(Modifier.fillMaxSize()) {
+    var newObject by remember { mutableStateOf<GeoPoint?>(null) }
+    val is2 by vm.ble.radioIs2.collectAsState()
+    val canSend = bleState.isConnected && is2
+    val canSendNow = androidx.compose.runtime.rememberUpdatedState(canSend)
+    MapLife(mapViewRef)
+    MapBox(Modifier.fillMaxSize()) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                MapView(ctx).apply {
-                    setTileSource(TileSourceFactory.MAPNIK)
-                    setMultiTouchControls(true)
+                MapTiles.view(ctx).apply {
                     controller.setZoom(11.0)
                     controller.setCenter(GeoPoint(phoneLat, phoneLon))
                     mapViewRef = this
                 }
             },
             update = { map ->
+                if (map.tag === merged) return@AndroidView         // a station was touched, nothing else
+                map.tag = merged
                 map.overlays.clear()
+                map.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
+                    override fun singleTapConfirmedHelper(p: GeoPoint) = false
+                    override fun longPressHelper(p: GeoPoint): Boolean { if (canSendNow.value) newObject = p; return canSendNow.value }
+                }))
+                for ((_, way) in vm.aprsWays()) map.overlays.add(Polyline(map).apply {
+                    setPoints(way.map { GeoPoint(it.latitude!!, it.longitude!!) })
+                    outlinePaint.color = android.graphics.Color.rgb(255, 120, 0); outlinePaint.strokeWidth = 6f
+                })
                 merged.forEach { pkt ->
                     val lat = pkt.latitude ?: return@forEach
                     val lon = pkt.longitude ?: return@forEach
@@ -188,7 +234,8 @@ private fun AprsMapBody(vm: RadioViewModel) {
                         position = GeoPoint(lat, lon)
                         title = pkt.mapDisplayName
                         snippet = pkt.mapText
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                        val sym = AprsSymbols.icon(map.context, pkt.symbolTable, pkt.symbolCode)
+                        if (sym != null) { icon = sym; setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER) } else setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                         setOnMarkerClickListener { _, _ ->
                             selectedStation = pkt
                             true
@@ -226,6 +273,7 @@ private fun AprsMapBody(vm: RadioViewModel) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        TextButton({ write(st.source) }) { Text(stringResource(R.string.map_write)) }
                         IconButton(onClick = { selectedStation = null }) {
                             Icon(Icons.Filled.Close, contentDescription = "Close")
                         }
@@ -233,6 +281,7 @@ private fun AprsMapBody(vm: RadioViewModel) {
                 }
             }
 
+            AprsTxLine(vm, true)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FloatingActionButton(
                     onClick = {
@@ -262,10 +311,15 @@ private fun AprsMapBody(vm: RadioViewModel) {
                         )
                     }
                 }
-
+                if (canSend) {
+                    val tx by vm.aprsTx.collectAsState()
+                    Spacer(Modifier.weight(1f))
+                    Button({ vm.sendAprsBeacon() }, enabled = tx?.busy != true) { Text(stringResource(R.string.atx_beacon), maxLines = 1) }
+                }
             }
         }
     }
+    newObject?.let { p -> AprsObjectDialog(vm, p.latitude, p.longitude) { newObject = null } }
 }
 
 @Composable
@@ -331,8 +385,9 @@ private fun AprsMonitorBody(vm: RadioViewModel) {
 }
 
 @Composable
-private fun AprsMessagesBody(vm: RadioViewModel) {
+private fun AprsMessagesBody(vm: RadioViewModel, to: String, setTo: (String) -> Unit) {
     val packets by vm.packets.collectAsState()
+    val acked = remember(packets) { AprsTx.acknowledged(packets) }
     val messages = remember(packets) { packets.filter { it.type == AprsPacketType.MESSAGE } }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
 
@@ -351,19 +406,17 @@ private fun AprsMessagesBody(vm: RadioViewModel) {
                             Text(timeFmt.format(Date(m.timestampMs)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(m.messageText ?: m.info, style = MaterialTheme.typography.bodyMedium)
+                        if (m.direction == AprsDirection.TX && m.messageId != null) {
+                            val got = "${m.messageTo?.uppercase(Locale.US)}|${m.messageId}" in acked
+                            Text(stringResource(if (got) R.string.atx_acked else R.string.atx_unacked), style = MaterialTheme.typography.labelSmall, color = if (got) K10Green else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     HorizontalDivider()
                 }
             }
         }
 
-        // The radio refuses 0x02DD: its APRS transmitter is an overlay app
-        Text(
-            stringResource(R.string.aprs_tx_on_radio),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(14.dp)
-        )
+        AprsCompose(vm, to, setTo)
     }
 }
 
@@ -405,6 +458,17 @@ private fun AprsTncBody(vm: RadioViewModel) {
             }
         }
 
+        val is2 by vm.ble.radioIs2.collectAsState()
+        if (bleState.isConnected && is2) Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val tx by vm.aprsTx.collectAsState()
+                var raw by remember { mutableStateOf("") }
+                AprsTxLine(vm)
+                OutlinedTextField(raw, { t -> raw = t.filter { it.code >= 32 }.take(120) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.atx_raw)) }, placeholder = { Text(">Status") }, textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
+                Button({ vm.sendAprsInfo(raw) }, Modifier.fillMaxWidth(), enabled = tx?.busy != true && raw.isNotEmpty()) { Text(stringResource(R.string.atx_raw_send)) }
+            }
+        }
+
         Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("APRS-IS (:14580)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -428,8 +492,10 @@ private fun AprsTncBody(vm: RadioViewModel) {
                     Text(stringResource(R.string.aprs_is_stats))
                     Text("$isGated / $isRx", fontFamily = FontFamily.Monospace)
                 }
+                val servers = listOf("auto", "rotate.aprs2.net", "china.aprs2.net", "asia.aprs2.net", "euro.aprs2.net", "noam.aprs2.net")
+                Pick(stringResource(R.string.aprs_server), servers.indexOf(igateServer), servers.mapIndexed { i, n -> if (i == 0) stringResource(R.string.aprs_server_auto) else n }) { vm.setIgateServer(servers[it]); vm.renewAprsIs() }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Server")
+                    Text(stringResource(R.string.status))
                     Text(
                         if (isState == AprsIsState.LOGGED) "${if (isVerified) "Verified" else "Read-only"} · $igateServer" else isState.name,
                         color = if (isState == AprsIsState.LOGGED) K10Green else MaterialTheme.colorScheme.onSurfaceVariant

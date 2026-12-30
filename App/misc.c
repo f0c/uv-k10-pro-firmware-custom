@@ -201,6 +201,9 @@ volatile uint16_t gDualWatchCountdown_10ms;
 bool              gDualWatchActive           = false;
 
 volatile uint8_t  gSerialConfigCountDown_500ms;
+#ifdef ENABLE_K10
+uint8_t           gK10SaveDue;
+#endif
 
 volatile bool     gNextTimeslice_500ms;
 
@@ -243,7 +246,9 @@ uint8_t           gVFO_RSSI_bar_level[2];
 
 uint8_t           gReducedService;
 uint8_t           gBatteryVoltageIndex;
+#if !defined(ENABLE_K10) || !defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 bool              gCssBackgroundScan;
+#endif
 
 volatile bool     gScheduleScanListen = true;
 volatile uint16_t gScanPauseDelayIn_10ms;

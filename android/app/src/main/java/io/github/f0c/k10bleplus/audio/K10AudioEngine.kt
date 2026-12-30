@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.os.SystemClock
+import io.github.f0c.k10bleplus.protocol.K10Picture
 import io.github.f0c.k10bleplus.protocol.K10Protocol
 import io.github.f0c.k10bleplus.protocol.readS16LE
 import io.github.f0c.k10bleplus.protocol.readU16LE
@@ -70,7 +71,8 @@ data class AudioRecording(
     val file: File,
     val title: String,
     val dateMs: Long,
-    val durationSec: Double
+    val durationSec: Double,
+    val info: RecordingInfo
 )
 
 data class ActiveSatelliteTag(
@@ -140,6 +142,30 @@ class Upsampler {
 }
 
 /**
+ * Lost frames: the wave of before goes on, period by period, and fades out within 60 ms; the rest is silence.
+ * The length stays, SSTV needs its timing.
+ */
+fun conceal(heard: ShortArray, count: Int, rate: Double = 8000.8): ShortArray {
+    val out = ShortArray(count)
+    val n = heard.size
+    val long = (rate / 60).toInt()
+    val short = (rate / 400).toInt()
+    if (n - long <= short || heard.none { abs(it.toInt()) > 100 }) return out
+    var best = long
+    var most = Double.NEGATIVE_INFINITY
+    for (lag in short..long) {
+        var xy = 0.0
+        var yy = 1.0
+        for (i in long until n) { val a = heard[i].toDouble(); val b = heard[i - lag].toDouble(); xy += a * b; yy += b * b }
+        val r = xy / sqrt(yy)
+        if (r > most) { most = r; best = lag }
+    }
+    val fade = minOf(count, (0.06 * rate).toInt())
+    for (i in 0 until fade) out[i] = (heard[n - best + i % best] * (1 - i.toDouble() / fade)).toInt().toShort()
+    return out
+}
+
+/**
  * Decodes the radio's audio frames (0x07E9, 248 samples of 5 bit @ 6600.7 Hz, from firmware 1.3.7;
  * 0x07E6, 320 samples of IMA ADPCM @ 8000.8 Hz, before it) and legacy 12-bit frames. All of it goes on at 8000.8 Hz:
  * plays live via AudioTrack, records squelch-gated WAV files, and runs live + offline SSTV decoding.
@@ -167,6 +193,10 @@ class K10AudioEngine(private val context: Context) {
 
     private val _boost = MutableStateFlow(prefs.getBoolean("boost", false))
     val boost: StateFlow<Boolean> = _boost.asStateFlow()
+
+    private val _fourBit = MutableStateFlow(prefs.getBoolean("four_bit", false))
+    /** Receive audio as 4 bit at 8 kHz (higher pitch comes through, more noise) and not 5 bit at 6.6 kHz. */
+    val fourBit: StateFlow<Boolean> = _fourBit.asStateFlow()
 
     private val _isBoosting = MutableStateFlow(false)
     val isBoosting: StateFlow<Boolean> = _isBoosting.asStateFlow()
@@ -220,6 +250,10 @@ class K10AudioEngine(private val context: Context) {
     val playbackDurationSec: StateFlow<Double> = _playbackDurationSec.asStateFlow()
 
     @Volatile var activeSatellite: ActiveSatelliteTag? = null
+    /** Where the phone is, for the recordings; null: not known. */
+    var place: (() -> Pair<Double, Double>?)? = null
+    private var peakDbm: Int? = null
+    private val extras = HashMap(RecordingInfo.load(recordingsDir))        // locked by itself
     var onStatusCallback: (() -> Unit)? = null
 
     private var audioTrack: AudioTrack? = null
@@ -228,6 +262,7 @@ class K10AudioEngine(private val context: Context) {
 
     private var lastSeq: Int? = null
     private var lastCmd = 0
+    private var lastHeard = ShortArray(0)   // the last 50 ms, to bridge lost frames
     private val upsampler = Upsampler()
     private var wavWriter: WavWriter? = null
     private var recStartMs: Long = 0L
@@ -334,6 +369,11 @@ class K10AudioEngine(private val context: Context) {
         }
     }
 
+    fun setFourBit(on: Boolean) {
+        _fourBit.value = on
+        prefs.edit().putBoolean("four_bit", on).apply()
+    }
+
     fun setBoost(on: Boolean) {
         _boost.value = on
         prefs.edit().putBoolean("boost", on).apply()
@@ -343,6 +383,8 @@ class K10AudioEngine(private val context: Context) {
         val st = K10AudioStatus.decode(body) ?: return
         _status.value = st
         if (st.open) {
+            // not below 0: shortwave, that is no dBm
+            if (st.dbm < 0) peakDbm = max(peakDbm ?: -999, st.dbm)
             val sat = activeSatellite
             if (sat != null && abs(st.freq10Hz - sat.freq10Hz) < 2000L) {
                 val nomMhz = formatFreq10Hz(sat.freq10Hz)
@@ -383,7 +425,12 @@ class K10AudioEngine(private val context: Context) {
                 upsampler.reset()
             }
         }
-        val samples = if (linear) upsampler.run(coded) else coded
+        var samples = if (linear) upsampler.run(coded) else coded
+        if (missedSamples > 0 && lastSeq != null && !gap) {      // frames lost in a row: on with the wave, not a click
+            samples = conceal(lastHeard, missedSamples) + samples
+            missedSamples = 0
+        }
+        lastHeard = if (samples.size >= HEARD) samples.copyOfRange(samples.size - HEARD, samples.size) else samples
         lastSeq = seq
         _framesReceived.value += 1
         clockMs += (missedSamples + samples.size) * 1000.0 / SAMPLE_RATE
@@ -443,6 +490,7 @@ class K10AudioEngine(private val context: Context) {
                 val tmp = File(recordingsDir, ".recording.wav")
                 wavWriter = WavWriter(tmp)
                 recStartMs = System.currentTimeMillis()
+                peakDbm = _status.value?.takeIf { it.open && it.dbm < 0 }?.dbm
             }
             val silence = pendingSilence + missedSilenceSamples
             if (running && silence > 0) wavWriter?.append(ShortArray(silence))
@@ -475,7 +523,8 @@ class K10AudioEngine(private val context: Context) {
         val safeLabel = recLabel.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val dest = uniqueFile(recordingsDir, "${safeLabel}_$stamp", ".wav")
         w.file.renameTo(dest)
-        reloadRecordings()
+        val at = place?.invoke()
+        setExtra(dest, RecordingInfo.Extra(dbm = peakDbm, lat = at?.first, lon = at?.second))
     }
 
     @Synchronized
@@ -542,13 +591,30 @@ class K10AudioEngine(private val context: Context) {
                 bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
             }
             reloadPictures()
+            reloadRecordings()                      // the recording has a picture now
         } catch (_: Exception) {
         }
     }
 
+    /** One fetched from the radio. */
+    fun addPicture(p: K10Picture, data: ByteArray) {
+        val bmp = Bitmap.createBitmap(K10Picture.toPixels(data, p.lines, p.got), K10Picture.WIDTH, p.lines, Bitmap.Config.ARGB_8888)
+        val dest = if (p.utc > 0) File(picturesDir, p.fileName + ".png")
+        else uniqueFile(picturesDir, p.fileName + "_" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()), ".png")
+        FileOutputStream(dest).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        if (p.utc > 0) dest.setLastModified(p.utc * 1000)
+        reloadPictures()
+    }
+
+    fun setExtra(file: File, x: RecordingInfo.Extra) {
+        synchronized(extras) { extras[file.name] = x; RecordingInfo.save(extras, recordingsDir) }
+        reloadRecordings()
+    }
+
     fun reloadRecordings() {
+        // the picture is complete within the recording, or just after it
+        val shots = (picturesDir.list() ?: emptyArray()).filter { it.endsWith(".png") }.mapNotNull { RecordingInfo.stamp(it) }
         val list = recordingsDir.listFiles { f -> f.isFile && f.name.endsWith(".wav") && !f.name.startsWith(".") }
-            ?.sortedByDescending { it.lastModified() }
             ?.map { f ->
                 val dataBytes = max(0L, f.length() - 44L)
                 val sec = dataBytes / (2.0 * WAV_RATE)
@@ -557,8 +623,11 @@ class K10AudioEngine(private val context: Context) {
                 val title = if (parts.size > 2) "${parts[1]} · ${first.replace('-', ' ')} MHz"
                 else if (first.contains('-')) "${first.replace('-', ' ')} MHz"
                 else first
-                AudioRecording(f, title, f.lastModified(), sec)
-            } ?: emptyList()
+                // the name has the beginning, the file's own time is its end
+                val at = RecordingInfo.stamp(f.name) ?: (f.lastModified() - (sec * 1000).toLong())
+                val x = synchronized(extras) { extras[f.name] } ?: RecordingInfo.Extra()
+                AudioRecording(f, title, at, sec, RecordingInfo(f.name, at, sec, shots.any { it in at..at + (sec * 1000).toLong() + 15_000 }, x))
+            }?.sortedByDescending { it.dateMs } ?: emptyList()
         _recordings.value = list
     }
 
@@ -572,23 +641,27 @@ class K10AudioEngine(private val context: Context) {
     fun deleteRecording(file: File) {
         if (_playingPath.value == file.absolutePath) stopPlaying()
         file.delete()
+        synchronized(extras) { extras.remove(file.name); RecordingInfo.save(extras, recordingsDir) }
         reloadRecordings()
     }
 
     fun deleteAllRecordings() {
         stopPlaying()
-        recordingsDir.listFiles { f -> f.isFile && f.name.endsWith(".wav") }?.forEach { it.delete() }
+        recordingsDir.listFiles { f -> f.isFile && f.name.endsWith(".wav") && !f.name.startsWith(".") }?.forEach { it.delete() }
+        synchronized(extras) { extras.clear(); RecordingInfo.save(extras, recordingsDir) }
         reloadRecordings()
     }
 
     fun deletePicture(file: File) {
         file.delete()
         reloadPictures()
+        reloadRecordings()
     }
 
     fun deleteAllPictures() {
         picturesDir.listFiles { f -> f.isFile && f.name.endsWith(".png") }?.forEach { it.delete() }
         reloadPictures()
+        reloadRecordings()
     }
 
     // MARK: - Playback
@@ -777,6 +850,7 @@ class K10AudioEngine(private val context: Context) {
         const val WAV_RATE = 8001
         const val ADPCM_SAMPLES = 320
         const val FRAME_MS = 40L
+        private const val HEARD = 400
         const val LINEAR_SAMPLES = 248
         const val LINEAR_FRAME_MS = 38L
 

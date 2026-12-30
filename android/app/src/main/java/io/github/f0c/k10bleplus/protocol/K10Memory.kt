@@ -10,16 +10,19 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 object K10MemoryMap {
-    const val CHANNELS_BASE = 0x0C0000L
+    /** Where the settings banks 0..4 begin; which one is in use the radio says when it is connected (0x072A). */
+    val BANK_BASES = longArrayOf(0x0C0000L, 0x0B0000L, 0x0F0000L, 0x182000L, 0x192000L)
+    @Volatile var bank = BANK_BASES[0]
+    val CHANNELS_BASE get() = bank
     const val CHANNEL_RECORD_SIZE = 16
-    const val CHANNEL_NAMES_BASE = 0x0C4000L
-    const val CHANNEL_ATTR_BASE = 0x0C8000L
-    const val VFO_RECORDS_BASE = 0x0C9000L
+    val CHANNEL_NAMES_BASE get() = bank + 0x4000L
+    val CHANNEL_ATTR_BASE get() = bank + 0x8000L
+    val VFO_RECORDS_BASE get() = bank + 0x9000L
     const val MAX_CHANNELS = 1024
 
-    const val SETTINGS_BASE = 0x0CA000L
+    val SETTINGS_BASE get() = bank + 0xA000L
     const val SETTINGS_SIZE = 0x180
-    const val VFO_STATE_BASE = 0x0CA010L
+    val VFO_STATE_BASE get() = bank + 0xA010L
     const val VFO_STATE_SIZE = 0x10
 
     const val APRS_CONFIG_BASE = 0x0E0000L
@@ -321,8 +324,18 @@ data class K10StockSettings(
     val bootMsgLine1: String = "",
     val bootMsgLine2: String = "",
     val sideTone: Boolean = true,
+    val dtmfPreloadMs: Int = 300,
+    val dtmfFirstPersistMs: Int = 100,
+    val dtmfHashPersistMs: Int = 100,
+    val dtmfCodePersistMs: Int = 100,
+    val dtmfCodeIntervalMs: Int = 100,
     val dtmfUpCode: String = "12345",
     val dtmfDownCode: String = "54321",
+    val scanListDefault: Int = 1,           // 1..24 a list, 25 all, 26 mixed
+    val scanListPriorityEnabled: Boolean = false,
+    val scanPriorityCh1: Int = NO_CHANNEL,
+    val scanPriorityCh2: Int = NO_CHANNEL,
+    val oneCallChannel: Int = NO_CHANNEL,
     val fLock: Int = 0,
     val liveDtmf: Boolean = false,
     val batteryText: Int = 1,
@@ -375,11 +388,11 @@ data class K10StockSettings(
         out[0x00D] = backlightSec.coerceIn(0, 61).toByte()
         out[0x00E] = (((out[0x00E].toInt() and 0xFF) and 0xFC) or (if (tailEliminate) 1 else 0) or (if (narrowFm) 2 else 0)).toByte()
 
-        out[0x0A8] = ((if (keyBeep) 1 else 0) or ((keyMLong.coerceIn(0, 29) and 0x7F) shl 1)).toByte()
-        out[0x0A9] = sideKey1Short.coerceIn(0, 29).toByte()
-        out[0x0AA] = sideKey1Long.coerceIn(0, 29).toByte()
-        out[0x0AB] = sideKey2Short.coerceIn(0, 29).toByte()
-        out[0x0AC] = sideKey2Long.coerceIn(0, 29).toByte()
+        out[0x0A8] = ((if (keyBeep) 1 else 0) or ((keyMLong.coerceIn(0, SIDE_KEY_NAMES.lastIndex) and 0x7F) shl 1)).toByte()
+        out[0x0A9] = sideKey1Short.coerceIn(0, SIDE_KEY_NAMES.lastIndex).toByte()
+        out[0x0AA] = sideKey1Long.coerceIn(0, SIDE_KEY_NAMES.lastIndex).toByte()
+        out[0x0AB] = sideKey2Short.coerceIn(0, SIDE_KEY_NAMES.lastIndex).toByte()
+        out[0x0AC] = sideKey2Long.coerceIn(0, SIDE_KEY_NAMES.lastIndex).toByte()
         out[0x0AD] = scanResumeRaw.coerceIn(0, 104).toByte()
         out[0x0AE] = autoKeyLockSteps.coerceIn(0, 40).toByte()
         out[0x0AF] = powerOnDisplay.coerceIn(0, 4).toByte()
@@ -393,9 +406,16 @@ data class K10StockSettings(
         bootMsgLine2.utf8Prefix(15).forEachIndexed { i, b -> out[0x0D8 + i] = b }
 
         out[0x0E8] = (if (sideTone) 1 else 0).toByte()
+        listOf(dtmfPreloadMs, dtmfFirstPersistMs, dtmfHashPersistMs, dtmfCodePersistMs, dtmfCodeIntervalMs).forEachIndexed { i, ms -> out[0x0ED + i] = (ms / 10).coerceIn(0, 100).toByte() }
         for (i in 0 until 16) { out[0x110 + i] = 0; out[0x120 + i] = 0 }
         dtmfUpCode.uppercase(Locale.US).utf8Prefix(15).forEachIndexed { i, b -> out[0x110 + i] = b }
         dtmfDownCode.uppercase(Locale.US).utf8Prefix(15).forEachIndexed { i, b -> out[0x120 + i] = b }
+
+        out[0x130] = (scanListDefault.coerceIn(1, 26) or (if (scanListPriorityEnabled) 0x80 else 0)).toByte()
+        listOf(scanPriorityCh1, scanPriorityCh2, oneCallChannel).forEachIndexed { i, ch ->
+            val v = ch.coerceIn(0, NO_CHANNEL)
+            out[0x131 + 2 * i] = v.toByte(); out[0x132 + 2 * i] = (v ushr 8).toByte()
+        }
 
         out[0x150] = fLock.coerceIn(0, F_LOCK_NAMES.lastIndex).toByte()
         var d157 = out[0x157].toInt() and 0xFF
@@ -405,8 +425,8 @@ data class K10StockSettings(
         d157 = (d157 and (3 shl 6).inv()) or ((backlightTxRx.coerceIn(0, 3) and 3) shl 6)
         out[0x157] = d157.toByte()
 
-        out[0x158] = sideKey3Short.coerceIn(0, 29).toByte()
-        out[0x159] = sideKey3Long.coerceIn(0, 29).toByte()
+        out[0x158] = sideKey3Short.coerceIn(0, SIDE_KEY_NAMES.lastIndex).toByte()
+        out[0x159] = sideKey3Long.coerceIn(0, SIDE_KEY_NAMES.lastIndex).toByte()
         out[0x15A] = ((lockScope.coerceIn(0, 3) and 0x7F) or (if (bleEnable) 0x80 else 0)).toByte()
         out[0x15C] = (((sleepMinutes.coerceIn(0, 120)) shl 1) or (if (rxTimer) 1 else 0)).toByte()
         val tmp = (if (lcdInvert) 0x01 else 0) or
@@ -422,15 +442,43 @@ data class K10StockSettings(
         return out
     }
 
+    /**
+     * What is written: on top of what the radio has now, only what differs from [synced], the settings as last read.
+     * What was changed on the radio since stays. Without [synced] everything known here.
+     */
+    fun merged(now: ByteArray, synced: K10StockSettings?): ByteArray {
+        val new = copy(rawBytes = now).encode()
+        val was = synced?.copy(rawBytes = now)?.encode() ?: return new
+        val out = now.copyOf(K10MemoryMap.SETTINGS_SIZE)
+        for ((at, count, bits) in PLACES) {
+            if ((at until at + count).none { (new[it].toInt() xor was[it].toInt()) and bits != 0 }) continue
+            for (i in at until at + count) out[i] = ((out[i].toInt() and bits.inv()) or (new[i].toInt() and bits)).toByte()
+        }
+        return out
+    }
+
     // No equals() of our own: a StateFlow drops a value equal to the old one, so every field counts.
 
     companion object {
+        /** No channel chosen, for the priority and one-call channels. */
+        const val NO_CHANNEL = 1024
+
+        /** Where each setting is: offset, bytes, bits. */
+        private val PLACES: List<Triple<Int, Int, Int>> =
+            listOf(0x001, 0x002, 0x005, 0x006, 0x007, 0x009, 0x00A, 0x00B, 0x00C, 0x00D, 0x0A9, 0x0AA, 0x0AB, 0x0AC, 0x0AD, 0x0AE, 0x0AF,
+                0x0C1, 0x0C2, 0x0C3, 0x0E8, 0x0ED, 0x0EE, 0x0EF, 0x0F0, 0x0F1, 0x150, 0x158, 0x159).map { Triple(it, 1, 0xFF) } +
+                listOf(0x0C8, 0x0D8, 0x110, 0x120).map { Triple(it, 16, 0xFF) } +
+                listOf(0x131, 0x133, 0x135).map { Triple(it, 2, 0xFF) } +
+                listOf(0x004 to 0x01, 0x00E to 0x01, 0x00E to 0x02, 0x0A8 to 0x01, 0x0A8 to 0xFE, 0x130 to 0x7F, 0x130 to 0x80, 0x157 to 0x02, 0x157 to 0x0C, 0x157 to 0x10, 0x157 to 0xC0,
+                    0x15A to 0x7F, 0x15A to 0x80, 0x15C to 0x01, 0x15C to 0xFE, 0x15D to 0x0F, 0x15D to 0x10, 0x15D to 0x20, 0x15D to 0x40, 0x15D to 0x80,
+                    0x15E to 0xF0, 0x15E to 0x0F, 0x15F to 0xF0, 0x15F to 0x01).map { Triple(it.first, 1, it.second) }
+
         val SIDE_KEY_NAMES = listOf(
             "None", "Flashlight", "Power", "Monitor", "Scan", "VOX",
             "FM Radio", "1750 Hz", "Lock Keypad", "VFO A/B", "VFO/MEM", "Mode",
             "RX Mode", "Main Only", "PTT", "Wide/Narrow", "Mute", "RxA",
             "RF Log", "BEAM", "Power High", "Remove Offset", "Fox Hunt", "Beacon",
-            "Tone Call", "Spectrum", "GPS", "BLE", "APRS Beacon", "APRS History"
+            "Tone Call", "Spectrum", "GPS", "BLE", "APRS Beacon", "APRS History", "Apps"
         )
 
         val F_LOCK_NAMES = listOf(
@@ -451,6 +499,8 @@ data class K10StockSettings(
             val tmp = (u8(0x15D) ushr 4) and 0x0F
             val ctr = u8(0x15D) and 0x0F
             val offVal = u8(0x15C) ushr 1
+            fun ms(off: Int, none: Int) = if (u8(off) < 101) u8(off) * 10 else none
+            fun ch(off: Int) = data.readU16LE(off).takeIf { it <= NO_CHANNEL } ?: NO_CHANNEL
             val up = data.readCString(0x110, 16)
             val dn = data.readCString(0x120, 16)
             return K10StockSettings(
@@ -482,6 +532,16 @@ data class K10StockSettings(
                 bootMsgLine1 = data.readCString(0x0C8, 16),
                 bootMsgLine2 = data.readCString(0x0D8, 16),
                 sideTone = u8(0x0E8) == 1,
+                dtmfPreloadMs = ms(0x0ED, 300),
+                dtmfFirstPersistMs = ms(0x0EE, 100),
+                dtmfHashPersistMs = ms(0x0EF, 100),
+                dtmfCodePersistMs = ms(0x0F0, 100),
+                dtmfCodeIntervalMs = ms(0x0F1, 100),
+                scanListDefault = (u8(0x130) and 0x7F).takeIf { it in 1..26 } ?: 1,
+                scanListPriorityEnabled = (u8(0x130) and 0x80) != 0,
+                scanPriorityCh1 = ch(0x131),
+                scanPriorityCh2 = ch(0x133),
+                oneCallChannel = ch(0x135),
                 dtmfUpCode = up.ifEmpty { "12345" },
                 dtmfDownCode = dn.ifEmpty { "54321" },
                 fLock = u8(0x150).takeIf { it < F_LOCK_NAMES.size } ?: 0,
@@ -552,20 +612,12 @@ data class K10AprsConfig(
     }
 
     companion object {
-        fun formatLat(lat: Double): String {
-            val ns = if (lat >= 0) "N" else "S"
-            val a = abs(lat)
-            val d = floor(a).toInt()
-            val m = (a - d) * 60.0
-            return String.format(Locale.US, "%02d%05.2f%s", d, m, ns)
-        }
-
-        fun formatLon(lon: Double): String {
-            val ew = if (lon >= 0) "E" else "W"
-            val a = abs(lon)
-            val d = floor(a).toInt()
-            val m = (a - d) * 60.0
-            return String.format(Locale.US, "%03d%05.2f%s", d, m, ew)
+        fun formatLat(lat: Double): String = ddmm(lat, 2, "N", "S")
+        fun formatLon(lon: Double): String = ddmm(lon, 3, "E", "W")
+        /** Hundredths of a minute first: 59.999 must not become 60.00. */
+        private fun ddmm(v: Double, digits: Int, plus: String, minus: String): String {
+            val h = Math.round(abs(v) * 6000)
+            return (h / 6000).toString().padStart(digits, '0') + String.format(Locale.US, "%02d.%02d", h % 6000 / 100, h % 100) + if (v >= 0) plus else minus
         }
 
         fun decodePorted(data: ByteArray): K10AprsConfig {

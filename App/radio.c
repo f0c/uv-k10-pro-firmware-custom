@@ -1277,11 +1277,11 @@ void RADIO_PrepareTX(void)
         State = VFO_STATE_TX_DISABLE;
     } else
 #endif
-    if(TX_freq_check(gCurrentVfo->pTX->Frequency) != 0
 #ifdef ENABLE_FEAT_F4HWN
-        && gCurrentVfo->TX_LOCK == true
+    if(TX_refused(gCurrentVfo->pTX->Frequency, gCurrentVfo->TX_LOCK)) {
+#else
+    if(TX_freq_check(gCurrentVfo->pTX->Frequency) != 0) {
 #endif
-    ){
         // TX frequency not allowed
         State = VFO_STATE_TX_DISABLE;
         gVfoConfigureMode = VFO_CONFIGURE;

@@ -30,12 +30,10 @@
 #ifdef ENABLE_FMRADIO_EMBEDDED
     #include "ui/fmradio.h"
 #endif
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    #include "app/rxtx_log.h"
-#endif
 #include "ui/inputbox.h"
 #include "ui/main.h"
 #include "ui/menu.h"
+#include "app/scanner.h"
 #include "ui/scanner.h"
 #include "ui/ui.h"
 #include "../misc.h"
@@ -51,7 +49,11 @@ bool              gAskToDelete;
 void (*const UI_DisplayFunctions[])(void) = {
     [DISPLAY_MAIN] = &UI_DisplayMain,
     [DISPLAY_MENU] = &UI_DisplayMenu,
+#ifdef SCANNER_IS_APP
+    [DISPLAY_SCANNER] = &UI_DisplayMain,      /* never shown: an overlay app */
+#else
     [DISPLAY_SCANNER] = &UI_DisplayScanner,
+#endif
 
 #ifdef ENABLE_FMRADIO_EMBEDDED
     [DISPLAY_FM] = &UI_DisplayFM,
@@ -67,9 +69,6 @@ void (*const UI_DisplayFunctions[])(void) = {
     [DISPLAY_AIRCOPY] = &UI_DisplayAircopy,
 #endif
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    [DISPLAY_RXTX_LOG] = &UI_DisplayRxTxLog,
-#endif
 };
 
 static_assert(ARRAY_SIZE(UI_DisplayFunctions) == DISPLAY_N_ELEM);
@@ -92,7 +91,9 @@ void GUI_SelectNextDisplay(GUI_DisplayType_t Display)
 
         gInputBoxIndex       = 0;
         gIsInSubMenu         = false;
+#ifndef SCANNER_IS_APP
         gCssBackgroundScan   = false;
+#endif
         gScanStateDir        = SCAN_OFF;
         #ifdef ENABLE_FMRADIO_EMBEDDED
             gFM_ScanState    = FM_SCAN_OFF;

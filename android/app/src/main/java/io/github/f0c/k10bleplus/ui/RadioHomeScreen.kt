@@ -1,7 +1,9 @@
 package io.github.f0c.k10bleplus.ui
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,6 +46,9 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
+import io.github.f0c.k10bleplus.audio.RecordingInfo
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -69,6 +74,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -139,8 +148,9 @@ fun RadioHomeScreen(vm: RadioViewModel) {
         freqInput = String.format(Locale.US, "%.5f", currentTune)
     }
 
-    DisposableEffect(Unit) {
-        vm.startAutoPolling()
+    var shortwave by rememberSaveable { mutableStateOf(false) }
+    DisposableEffect(shortwave) {               // the shortwave page asks by itself
+        if (!shortwave) vm.startAutoPolling()
         onDispose { vm.stopAutoPolling() }
     }
 
@@ -189,14 +199,22 @@ fun RadioHomeScreen(vm: RadioViewModel) {
                             Text(if (bleState.isConnected) stringResource(R.string.manage) else stringResource(R.string.connect))
                         }
                     }
-                    if (!banner.isNullOrEmpty()) {
-                        Text(banner!!, style = MaterialTheme.typography.bodySmall, color = K10Blue)
+                    banner?.let {
+                        Text(it.get(LocalContext.current), style = MaterialTheme.typography.bodySmall, color = K10Blue)
                     }
                 }
             }
 
+            // The two receivers
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf(R.string.radio_uv, R.string.sw_title).forEachIndexed { i, t ->
+                    SegmentedButton(selected = shortwave == (i == 1), onClick = { shortwave = i == 1 }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(stringResource(t)) }
+                }
+            }
+            if (shortwave) ShortwaveCards(vm)
+
             // 2. Dual-VFO Radio Screen Card
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+            if (!shortwave)             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // Status badges + refresh
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -629,6 +647,7 @@ fun AudioStatusLine(vm: RadioViewModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
     val context = LocalContext.current
     val wanted by vm.audio.wanted.collectAsState()
     val state by vm.audio.streamState.collectAsState()
@@ -649,6 +668,14 @@ fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
     val playDur by vm.audio.playbackDurationSec.collectAsState()
 
     var previewFile by remember { mutableStateOf<File?>(null) }
+    var query by remember { mutableStateOf(RecordingInfo.Query()) }
+    var filters by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<AudioRecording?>(null) }
+    var askAll by remember { mutableStateOf(0) }            // 1 all recordings, 2 all pictures
+    val shown = remember(recordings, query) {
+        val by = recordings.associateBy { it.info.file }
+        RecordingInfo.find(recordings.map { it.info }, query).mapNotNull { by[it.file] }
+    }
     var decodeStatusMsg by remember { mutableStateOf<String?>(null) }
     val decodeNoneText = stringResource(R.string.audio_sstv_none_found)
     val decodeFoundFmt = stringResource(R.string.audio_sstv_decoded_count)
@@ -665,7 +692,8 @@ fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
                 },
                 actions = {
                     if (recordings.isNotEmpty()) {
-                        IconButton(onClick = { vm.audio.deleteAllRecordings() }) {
+                        IconButton({ shareRecordings(context, recordings.map { it.file }) }) { Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.rec_share_all)) }
+                        IconButton(onClick = { askAll = 1 }) {
                             Icon(Icons.Filled.Delete, contentDescription = "Delete All", tint = K10Red)
                         }
                     }
@@ -708,6 +736,8 @@ fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
                         }
                         Switch(checked = sstv, onCheckedChange = { vm.audio.setSstv(it) })
                     }
+                    val four by vm.audio.fourBit.collectAsState()
+                    Pick(stringResource(R.string.audio_quality), if (four) 1 else 0, listOf(stringResource(R.string.audio_quality_5), stringResource(R.string.audio_quality_4))) { vm.setAudioFourBit(it == 1) }
                 }
             }
 
@@ -738,7 +768,7 @@ fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = { vm.audio.deleteAllPictures() }, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = { askAll = 2 }, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Filled.Delete, contentDescription = "Delete all SSTV", tint = K10Red, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -792,7 +822,9 @@ fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
                             modifier = Modifier.padding(8.dp)
                         )
                     } else {
-                        recordings.forEachIndexed { idx, rec ->
+                        RecordingFilter(query, { query = it }) { filters = true }
+                        if (shown.size < recordings.size) Text(stringResource(R.string.rec_found, shown.size, recordings.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        shown.forEachIndexed { idx, rec ->
                             val isActive = playingPath == rec.file.absolutePath
                             val isDecoding = decodingPath == rec.file.absolutePath
                             Column {
@@ -805,14 +837,17 @@ fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
                                             modifier = Modifier.size(30.dp)
                                         )
                                     }
-                                    Column(Modifier.weight(1f)) {
-                                        Text(rec.title, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, maxLines = 1)
+                                    Column(Modifier.weight(1f).clickable { editing = rec }) {
+                                        Text((if (rec.info.extra.star) "★ " else "") + rec.title, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, maxLines = 1)
                                         Text(
                                             "${dateFmt.format(Date(rec.dateMs))} · ${formatAudioTime(rec.durationSec)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontFamily = FontFamily.Monospace,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        val x = rec.info.extra
+                                        val more = (listOfNotNull(if (rec.info.picture) stringResource(R.string.rec_picture) else null, x.dbm?.let { "$it dBm" }) + x.tags.map { "#$it" } + listOfNotNull(x.note.ifEmpty { null })).joinToString(" · ")
+                                        if (more.isNotEmpty()) Text(more, maxLines = 2, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     IconButton(
                                         onClick = {
@@ -860,7 +895,7 @@ fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
                                     }
                                 }
                             }
-                            if (idx < recordings.lastIndex) HorizontalDivider()
+                            if (idx < shown.lastIndex) HorizontalDivider()
                         }
                     }
                 }
@@ -893,6 +928,12 @@ fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
             }
         }
     }
+
+    if (filters) RecordingOptions(query, { query = it }) { filters = false }
+    editing?.let { r -> RecordingEditor(r, { editing = null }) { vm.audio.setExtra(r.file, it) } }
+    if (askAll != 0) AlertDialog({ askAll = 0 }, title = { Text(stringResource(if (askAll == 1) R.string.rec_delete_all else R.string.rec_delete_pictures)) },
+        confirmButton = { TextButton({ if (askAll == 1) vm.audio.deleteAllRecordings() else vm.audio.deleteAllPictures(); askAll = 0 }) { Text(stringResource(R.string.delete), color = K10Red) } },
+        dismissButton = { TextButton({ askAll = 0 }) { Text(stringResource(R.string.cancel)) } })
 
     // Full-screen SSTV image preview dialog
     previewFile?.let { file ->
@@ -952,6 +993,12 @@ fun AudioDetailScreen(vm: RadioViewModel, onBack: () -> Unit) {
             }
         }
     }
+}
+
+private fun shareRecordings(c: Context, files: List<File>) {
+    // more than the system can hand over at once would end the app
+    val u = ArrayList(files.take(200).map { FileProvider.getUriForFile(c, "${c.packageName}.fileprovider", it) })
+    c.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).setType("audio/wav").putParcelableArrayListExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
 }
 
 private fun formatAudioTime(sec: Double): String {

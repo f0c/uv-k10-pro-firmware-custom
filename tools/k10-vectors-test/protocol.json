@@ -1,0 +1,33 @@
+{
+ "about": "Made by tools/k10-vectors-test/test.py --write from the firmware's code. Do not edit.",
+ "cases": [
+  {"kind": "siTune", "name": "am", "given": {"mode": 1, "hz": 9410000, "bfo": 0, "bw": 1, "agc": 0, "vol": 63, "flags": 0}, "body": "0101d0958f00000001003f00"},
+  {"kind": "siTune", "name": "usb", "given": {"mode": 3, "hz": 14230000, "bfo": -350, "bw": 2, "agc": 11, "vol": 30, "flags": 1}, "body": "0103f021d900a2fe020b1e01"},
+  {"kind": "siScan", "name": "49m", "given": {"mode": 1, "hz": 5900000, "step": 5, "count": 30}, "body": "0301e0065a0005001e"},
+  {"kind": "siScanReply", "name": "three points", "given": {"hz": 5900000, "step": 5, "points": [[10, 0], [45, 21], [12, 1]]}, "body": "000303000a002d150c01"},
+  {"kind": "channel", "name": "simplex", "given": {"rx": 14464000, "offset": 0, "dir": 0, "power": 2, "wide": 1, "mod": 0, "step": 4, "rxTone": 0, "txTone": 0, "busyLock": 0, "txLock": 0, "compander": 0, "scanlist": 0, "name": "APRS"}, "record": "00b4dc0000000000000000001c000400", "nameBytes": "41505253000000000000000000000000", "attribute": "0200"},
+  {"kind": "channel", "name": "repeater", "given": {"rx": 43875000, "offset": 500000, "dir": 2, "power": 0, "wide": 0, "mod": 0, "step": 5, "rxTone": 885, "txTone": 1318, "busyLock": 1, "txLock": 1, "compander": 2, "scanlist": 5, "name": "BJ-Rpt.1"}, "record": "b87a9d0220a107000814110266000500", "nameBytes": "424a2d5270742e310000000000000000", "attribute": "1505"},
+  {"kind": "channel", "name": "airband", "given": {"rx": 11810000, "offset": 0, "dir": 0, "power": 1, "wide": 1, "mod": 1, "step": 6, "rxTone": 0, "txTone": 0, "busyLock": 0, "txLock": 1, "compander": 0, "scanlist": 255, "name": "TOWER-1234"}, "record": "d034b400000000000000001058000600", "nameBytes": "544f5745522d31323334000000000000", "attribute": "01ff"},
+  {"kind": "liveTune", "name": "both", "given": {"rx": 145990000, "tx": 437800000, "txTone": 670, "rxTone": 0, "noAck": 0, "vfo": 0, "mod": 0, "bw": 0, "squelch": 0}, "body": "70a1b308404c181a9e02000010000000"},
+  {"kind": "liveTune", "name": "asItIs", "given": {"rx": 437550000, "tx": 0, "txTone": 65535, "rxTone": 65535, "noAck": 1, "vfo": 255, "mod": 255, "bw": 255, "squelch": null}, "body": "b07b141a00000000ffffffff01ffffff"},
+  {"kind": "satPass", "name": "ISS", "given": {"flags": 2, "aos": 1798600000, "los": 1798600600, "down": 43780000, "up": 14599000, "tone": 670, "name": "ISS", "points": [[-100, 60, 2100], [0, 0, 420], [120, -5, 2300]]}, "body": "02039e024075346b9877346ba0079c0258c3de0049535300000000009c3c34080000a40178fbfc08"},
+  {"kind": "siStatus", "name": "lsb", "given": {"status": 0, "active": 1, "mode": 2, "bw": 3, "hz": 7050000, "bfo": -125, "agc": 12, "vol": 40, "rssi": 33, "snr": 9, "present": 1, "muted": 1}, "body": "0001020310936b0083ff0c2821090101"},
+  {"kind": "frame", "name": "0x07D0", "given": {"cmd": 2000, "body": "70a1b308404c181a9e02000010000000"}, "frame": "abcd1400d007100070a1b308404c181a9e020000100000003153dcba"},
+  {"kind": "frame", "name": "0x07D0", "given": {"cmd": 2000, "body": "b07b141a00000000ffffffff01ffffff"}, "frame": "abcd1400d0071000b07b141a00000000ffffffff01ffffff8bf6dcba"},
+  {"kind": "frame", "name": "0x07D4", "given": {"cmd": 2004, "body": "02039e024075346b9877346ba0079c0258c3de0049535300000000009c3c34080000a40178fbfc08"}, "frame": "abcd2c00d407280002039e024075346b9877346ba0079c0258c3de0049535300000000009c3c34080000a40178fbfc080f3edcba"},
+  {"kind": "frame", "name": "0x07D6", "given": {"cmd": 2006, "body": "0101d0958f00000001003f00"}, "frame": "abcd1000d6070c000101d0958f00000001003f00b987dcba"},
+  {"kind": "frame", "name": "0x07D6", "given": {"cmd": 2006, "body": "0103f021d900a2fe020b1e01"}, "frame": "abcd1000d6070c000103f021d900a2fe020b1e010a01dcba"},
+  {"kind": "frame", "name": "0x07D6", "given": {"cmd": 2006, "body": "0301e0065a0005001e"}, "frame": "abcd0d00d60709000301e0065a0005001ed7d2dcba"},
+  {"kind": "frame", "name": "0x02C3", "given": {"cmd": 707, "body": "00a00c00800000005030314b"}, "frame": "abcd1000c3020c0000a00c00800000005030314bc269dcba"},
+  {"kind": "frame", "name": "0x0730", "given": {"cmd": 1840, "body": "0500"}, "frame": "abcd06003007020005004d47dcba"},
+  {"kind": "frame", "name": "0x0760", "given": {"cmd": 1888, "body": "05000010000080005030314b"}, "frame": "abcd100060070c0005000010000080005030314bb7e4dcba"},
+  {"kind": "rfLog", "name": "received", "given": {"freq": 43750000, "utc": 1798611785, "seconds": 12, "channel": 65535, "flags": 32, "level": 101, "ver": 1, "seq": 77, "done": 165}, "record": "70929b0249a3346b0c00ffff206500014d0000000000000000000000000000a5"},
+  {"kind": "rfLog", "name": "sent", "given": {"freq": 14464000, "utc": 0, "seconds": 3, "channel": 16, "flags": 33, "level": 6, "ver": 1, "seq": 78, "done": 165}, "record": "00b4dc000000000003001000210600014e0000000000000000000000000000a5"},
+  {"kind": "trackPoint", "name": "first", "given": {"utc": 1798600000, "lat": -30123456, "lon": 120500001, "alt": -7, "kmh": 88, "first": 1}, "record": "4075346b405a34fe21af2e07f9ff58a6"},
+  {"kind": "trackPoint", "name": "next", "given": {"utc": 1798600005, "lat": 30123456, "lon": -120500001, "alt": 1234, "kmh": 0, "first": 0}, "record": "4575346bc0a5cb01df50d1f8d20400a5"},
+  {"kind": "waypoint", "name": "marked", "given": {"utc": 1798611785, "lat": 30000000, "lon": -120000000, "name": "14:23:05"}, "record": "a500000049a3346b80c3c90100f2d8f831343a32333a30350000000000000000"},
+  {"kind": "appConfig", "name": "station", "given": {"app": "APRS", "offset": 28, "length": 110, "magic": 943935553, "session": 1261514832}, "body": "00005030314b43585031415052530000000000000000000000001c006e0041504338"},
+  {"kind": "appConfig", "name": "cw", "given": {"app": "CW Mem", "offset": 0, "length": 100, "magic": 843929411, "session": 1261514832}, "body": "00005030314b435850314357204d656d000000000000000000000000640043574d32"},
+  {"kind": "appConfig", "name": "si", "given": {"app": "SW Radio", "offset": 0, "length": 24, "magic": 1279478099, "session": 1261514832}, "body": "00005030314b43585031535720526164696f0000000000000000000018005349434c"}
+ ]
+}

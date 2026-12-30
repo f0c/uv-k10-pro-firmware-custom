@@ -80,6 +80,8 @@ enable_feature(ENABLE_K10
     driver/k10_crash.c
     app/k10_aprs.c
     app/k10_aprs_rx.c
+    app/k10_rflog.c
+    app/k10_track.c
 )
 enable_feature(ENABLE_K10_BLE_DEBUG)   # BLE test lines (R/E/G/Q), throughput test,
                                       # 0x07E8 link diagnostics: off in releases
@@ -290,6 +292,9 @@ enable_feature(ENABLE_FEAT_F4HWN_RXTX_LOG
 )
 enable_feature(ENABLE_FEAT_F4HWN_FOXHUNT)
 enable_feature(ENABLE_FEAT_F4HWN_BEACON)
+enable_feature(ENABLE_FEAT_F4HWN_APRS
+    app/aprs.c
+)
 if(ENABLE_FEAT_F4HWN_FOXHUNT OR ENABLE_FEAT_F4HWN_BEACON)
     target_sources(App INTERFACE app/foxhunt.c)
 endif()
@@ -299,7 +304,6 @@ if(ENABLE_FEAT_F4HWN_ACTION_PICKER AND NOT ENABLE_FEAT_F4HWN)
     message(FATAL_ERROR "ENABLE_FEAT_F4HWN_ACTION_PICKER requires ENABLE_FEAT_F4HWN.")
 endif()
 
-enable_feature(ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP)
 enable_feature(ENABLE_FEAT_F4HWN_RXTX_LOG_K5VIEWER)
 
 if(ENABLE_FEAT_F4HWN_RXTX_LOG_K5VIEWER AND NOT (ENABLE_FEAT_F4HWN_RXTX_LOG AND ENABLE_FEAT_F4HWN_K5VIEWER))
@@ -321,6 +325,11 @@ if(ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG AND NOT ENABLE_FEAT_F4HWN_MULTIBOOT)
     message(FATAL_ERROR "ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG requires ENABLE_FEAT_F4HWN_MULTIBOOT.")
 endif()
 enable_feature(ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY)
+# CpyCfg menu: copy the active config bank onto another, with a gauge.
+enable_feature(ENABLE_FEAT_F4HWN_CPY_CFG)
+if(ENABLE_FEAT_F4HWN_CPY_CFG AND NOT ENABLE_FEAT_F4HWN_MULTIBOOT)
+    message(FATAL_ERROR "ENABLE_FEAT_F4HWN_CPY_CFG requires ENABLE_FEAT_F4HWN_MULTIBOOT.")
+endif()
 
 if(ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY AND NOT ENABLE_FEAT_F4HWN_MULTIBOOT)
     message(FATAL_ERROR "ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY requires ENABLE_FEAT_F4HWN_MULTIBOOT.")
@@ -341,9 +350,6 @@ endif()
 enable_feature(ENABLE_FEAT_F4HWN_FW_ASSETS
     fw_assets.c
 )
-if(ENABLE_K10 AND ENABLE_FEAT_F4HWN_FW_ASSETS)
-    message(FATAL_ERROR "ENABLE_K10: ENABLE_FEAT_F4HWN_FW_ASSETS is not supported: its zones (MB_ASSET_REGION_BASE 0x1CA000) lie inside the K10 Apps region (0x1A2000..0x1FDFFF).")
-endif()
 if(ENABLE_FEAT_F4HWN_FW_ASSETS AND NOT (ENABLE_FEAT_F4HWN_MULTIBOOT AND (ENABLE_UART OR ENABLE_USB)))
     message(FATAL_ERROR "ENABLE_FEAT_F4HWN_FW_ASSETS requires ENABLE_FEAT_F4HWN_MULTIBOOT (running slot, asset zones) and a serial link (ENABLE_UART or ENABLE_USB) to upload the assets.")
 endif()

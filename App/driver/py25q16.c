@@ -17,8 +17,6 @@
 #include <string.h>
 
 #include "driver/py25q16.h"
-#ifdef ENABLE_K10
-#endif
 #include "driver/gpio.h"
 #include "py32f071_ll_bus.h"
 #include "py32f071_ll_system.h"
@@ -126,6 +124,11 @@ static inline uint32_t BankMap(uint32_t Address)
     return Address;
 }
 #endif
+
+uint32_t PY25Q16_MapAddress(uint32_t Address)
+{
+    return BankMap(Address);
+}
 
 static inline void CS_Assert()
 {
@@ -327,8 +330,24 @@ void PY25Q16_Init()
 #endif
 }
 
+#ifdef ENABLE_K10
+/* An erase PY25Q16_SectorEraseStart left running: whoever uses the flash next
+ * waits for its end first. */
+static bool gErasing;
+static void EraseDone(void)
+{
+    if (gErasing) {
+        gErasing = false;
+        WaitWIP();
+    }
+}
+#else
+#define EraseDone()
+#endif
+
 static void ReadBufferRaw(uint32_t Address, void *pBuffer, uint32_t Size, uint8_t Cmd)
 {
+    EraseDone();
     MBMARK("RD cmd");          // about to assert CS + send read command
     CS_Assert();
 
@@ -375,7 +394,8 @@ void PY25Q16_ReadBufferPhysical(uint32_t Address, void *pBuffer, uint32_t Size)
 }
 #endif
 
-#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || defined(ENABLE_K10)
+#if defined(ENABLE_FEAT_F4HWN_EXT_FLASH_RW) || defined(ENABLE_AIRCOPY_FLASH) || \
+    defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_K10)
 // Raw physical erase/program backing the host dump/restore UART commands.
 // K10: the APRS log, which an overlay app may append to while it runs out of
 // the sector cache (the normal write path would read a sector over it).
@@ -386,6 +406,20 @@ void PY25Q16_SectorErasePhysical(uint32_t Address)
     SectorErase(Address, CMD_ERASE);      // caller supplies a 4 KiB-aligned address
     PY25Q16_InvalidateCache();
 }
+
+#ifdef ENABLE_K10
+/* Starts the erase of a sector and returns (45 ms typically, 300 ms at worst):
+ * an app that samples the receiver cannot stop for it. */
+void PY25Q16_SectorEraseStart(uint32_t Address)
+{
+    WriteEnable();
+    CS_Assert();
+    SPI_WriteByte(CMD_ERASE);
+    WriteAddr(Address);
+    CS_Release();
+    gErasing = true;
+}
+#endif
 
 void PY25Q16_WriteBufferPhysical(uint32_t Address, const void *pBuffer, uint32_t Size)
 {
@@ -419,8 +453,6 @@ void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, b
     //    gDebug++;
     //#endif
 
-#ifdef ENABLE_K10
-#endif
 
     uint32_t SecIndex = Address / SECTOR_SIZE;
     uint32_t SecAddr = SecIndex * SECTOR_SIZE;
@@ -497,8 +529,6 @@ void PY25Q16_WriteBuffer(uint32_t Address, const void *pBuffer, uint32_t Size, b
 
     // CRITICAL FIX #3: Ensure all writes complete before function returns
     WaitWIP();
-#ifdef ENABLE_K10
-#endif
 }
 
 #ifdef ENABLE_K10
@@ -625,6 +655,7 @@ static void WaitWIP()
 
 static void WriteEnable()
 {
+    EraseDone();
     CS_Assert();
     SPI_WriteByte(0x6);
     CS_Release();

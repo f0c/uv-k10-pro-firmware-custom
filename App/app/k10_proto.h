@@ -33,15 +33,13 @@ uint8_t K10_PROTO_LiveTune(uint32_t rx_hz, uint32_t tx_hz,
                            uint8_t flags, uint8_t req_vfo,
                            uint8_t modulation, uint8_t bandwidth);
 
-/* stock 0x02D9 / 0x02E0 / 0x02DB: Si4732 AM receiver. SiTune returns the stock
- * status byte (0 ok, 1 chip missing / failed); refclk NULL = keep. */
+/* The Si4732 is worked by the overlay app SW Radio (APP_K10_SI in apps/app_api.h). */
+/* stock 0x02D9 / 0x02E0: AM. Returns the stock status byte (0 ok: the app opens or
+ * tunes, 1 no chip); refclk NULL = keep. */
 uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk);
-bool    K10_PROTO_SiRsq(uint8_t *rssi, uint8_t *snr);
-bool    K10_PROTO_SiActive(void);
+bool    K10_PROTO_SiActive(void);     /* it plays: only while the app runs */
 void    K10_PROTO_Wake(void);
-void    K10_PROTO_SiStop(void);
-void    K10_PROTO_SiDrawScreen(void);
-void    K10_PROTO_SiTick10ms(void);   /* pause while the VFO receives / transmits */
+void    K10_PROTO_SiEnd(void);        /* the app has ended */
 uint16_t K10_PROTO_SiRefclk(void);    /* stored REFCLK_FREQ, 32768 if none */
 
 /* Full Si4732 BLE remote control (0x07D6 -> 0x07D7): FM/AM/LSB/USB, BFO, BW,
@@ -61,7 +59,13 @@ typedef struct __attribute__((packed)) {
     uint8_t  Reserved;   /* bit 0: speaker muted (audio routed to BLE only) */
 } K10_SiStatus_t;
 
-void K10_PROTO_SiRemote(const uint8_t *req, uint16_t reqLen, K10_SiStatus_t *out);
+/* req[0]: 0 status, 1 tune (mode, Hz, BFO, ...), 2 off. True: *out is the answer now;
+ * false: the app has to do it, UART_K10_SiReply sends its answer with the reply ID id
+ * (0: none wanted). */
+bool K10_PROTO_SiRemote(uint32_t port, uint16_t id, const uint8_t *req, uint16_t n, K10_SiStatus_t *out);
+int  K10_PROTO_SiService(void *p, uint16_t flags);      /* APP_K10_SI */
+const K10_SiStatus_t *K10_PROTO_Si(void);               /* as the app last told */
+void UART_K10_SiReply(uint32_t port, uint16_t id, const void *p, uint8_t n);
 
 /* Si4732 saved channels in external flash (0x330000, 4 KiB sector, 0x02C3/0x02C5) */
 #define K10_SI_CH_ADDR      0x330000u

@@ -1,6 +1,10 @@
 package io.github.f0c.k10bleplus.store
 
 import android.annotation.SuppressLint
+import io.github.f0c.k10bleplus.RadioService
+import io.github.f0c.k10bleplus.protocol.K10Backup
+import io.github.f0c.k10bleplus.protocol.AprsKept
+import java.io.File
 import android.app.Application
 import android.content.Context
 import android.location.Location
@@ -10,7 +14,13 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.TimeoutCancellationException
+import io.github.f0c.k10bleplus.protocol.K10Station
+import io.github.f0c.k10bleplus.protocol.AprsPacketType
+import io.github.f0c.k10bleplus.protocol.AprsTx
+import io.github.f0c.k10bleplus.R
 import io.github.f0c.k10bleplus.aprs.AprsIsClient
+import io.github.f0c.k10bleplus.aprs.AprsIsState
 import io.github.f0c.k10bleplus.audio.ActiveSatelliteTag
 import io.github.f0c.k10bleplus.audio.AudioStreamState
 import io.github.f0c.k10bleplus.audio.K10AudioEngine
@@ -18,8 +28,10 @@ import io.github.f0c.k10bleplus.ble.K10BleManager
 import io.github.f0c.k10bleplus.protocol.AprsDirection
 import io.github.f0c.k10bleplus.protocol.AprsPacket
 import io.github.f0c.k10bleplus.protocol.Ax25Aprs
+import io.github.f0c.k10bleplus.protocol.GeoExport
 import io.github.f0c.k10bleplus.protocol.K10AprsConfig
 import io.github.f0c.k10bleplus.protocol.K10Channel
+import io.github.f0c.k10bleplus.protocol.K10AprsLog
 import io.github.f0c.k10bleplus.protocol.K10MemoryMap
 import io.github.f0c.k10bleplus.protocol.K10StockSettings
 import io.github.f0c.k10bleplus.protocol.readU16LE
@@ -28,6 +40,7 @@ import io.github.f0c.k10bleplus.sat.AmateurSatellite
 import io.github.f0c.k10bleplus.sat.SatelliteEngine
 import io.github.f0c.k10bleplus.sat.SatellitePass
 import io.github.f0c.k10bleplus.sat.SatelliteTracker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -63,7 +76,7 @@ fun consecutiveRuns(list: List<K10Channel>): List<List<K10Channel>> {
     return runs
 }
 
-enum class SettingsSource { DEFAULTS, RADIO, FILE }
+enum class SettingsSource { DEFAULTS, SAVED, RADIO, FILE }
 
 class RadioViewModel(application: Application) : AndroidViewModel(application) {
     val ble = K10BleManager(application)
@@ -71,14 +84,15 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     val aprsIs = AprsIsClient()
 
     private val prefs = application.getSharedPreferences("k10_store_prefs", Context.MODE_PRIVATE)
+    private var loading: Job? = null                // what is kept on the phone comes in
     private val tlePrefs = application.getSharedPreferences("k10_tle_cache", Context.MODE_PRIVATE)
 
     // UI state
     private val _showBleSheet = MutableStateFlow(false)
     val showBleSheet: StateFlow<Boolean> = _showBleSheet.asStateFlow()
 
-    private val _statusBanner = MutableStateFlow<String?>(null)
-    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+    private val _statusBanner = MutableStateFlow<UiText?>(null)
+    val statusBanner: StateFlow<UiText?> = _statusBanner.asStateFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -127,6 +141,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _stockSettings = MutableStateFlow(K10StockSettings())
     val stockSettings: StateFlow<K10StockSettings> = _stockSettings.asStateFlow()
+    /** As the radio had them when they were last read or written. */
+    private var syncedSettings: K10StockSettings? = null
 
     private val _settingsSource = MutableStateFlow(SettingsSource.DEFAULTS)
     val settingsSource: StateFlow<SettingsSource> = _settingsSource.asStateFlow()
@@ -175,11 +191,15 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private val _tleUpdating = MutableStateFlow(false)
     val tleUpdating: StateFlow<Boolean> = _tleUpdating.asStateFlow()
 
-    private val _satForecastHours = MutableStateFlow(24)
+    private val _satForecastHours = MutableStateFlow(prefs.getInt("sat_hours", 24))
     val satForecastHours: StateFlow<Int> = _satForecastHours.asStateFlow()
 
-    private val _satMinElevationDeg = MutableStateFlow(10.0)
+    private val _satMinElevationDeg = MutableStateFlow(prefs.getFloat("sat_min_el", 10f).toDouble())
     val satMinElevationDeg: StateFlow<Double> = _satMinElevationDeg.asStateFlow()
+
+    /** NORAD numbers of the satellites the user does not want to see. */
+    private val _satHidden = MutableStateFlow((prefs.getStringSet("sat_hidden", null) ?: emptySet()).mapNotNull { it.toIntOrNull() }.toSet())
+    val satHidden: StateFlow<Set<Int>> = _satHidden.asStateFlow()
 
     // Calibration & Logs
     private val _calibrationBackup = MutableStateFlow<ByteArray?>(null)
@@ -193,7 +213,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     // Phone location. Shanghai only centres the map until there is a fix: hasPhoneFix says whether
     // the position is real, nothing else may leave the phone.
-    private var hasPhoneFix = false
+    var hasPhoneFix = false
+        private set
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) = takeLocation(location)
         override fun onProviderEnabled(provider: String) {}
@@ -209,6 +230,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _phoneAlt = MutableStateFlow(20.0)
     val phoneAlt: StateFlow<Double> = _phoneAlt.asStateFlow()
+
+    val storage = StorageModel(this, application)
+    val shortwave = ShortwaveModel(this, application)
 
     private var pollingJob: Job? = null
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -242,7 +266,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             refreshTlesIfOld()
         },
         audioFlows = { ble.hasRecentAudioTraffic },
-        satTakesTone = { ble.satTakesTone }
+        satTakesTone = { ble.satTakesTone },
+        hasFix = { hasPhoneFix }
     )
 
     init {
@@ -250,6 +275,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         ble.onAudioStatus = { audio.onStatusPacket(it) }
         ble.onRadioAudioFrame = { cmd, body, ts -> audio.onRadioFrame(cmd, body, ts) }
         ble.onAudioFrame = { data, ts -> audio.onLegacy12BitFrame(data, ts) }
+        audio.place = { if (hasPhoneFix) _phoneLat.value to _phoneLon.value else null }
         audio.onStatusCallback = { viewModelScope.launch { tracker.tick() } }
         ble.onAprsFrameReceived = { ax25 ->
             val pkt = Ax25Aprs.decodeAX25(ax25, AprsDirection.RX)
@@ -265,6 +291,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { onRadioConnected() }
         }
         ble.onDisconnected = {
+            aprsOwn = null; _aprsTx.value = null
+            storage.linkDown()
+            shortwave.linkDown()
             audio.resetSession()
             if (audio.wanted.value) audio.setStreamState(AudioStreamState.Waiting)
             else audio.setStreamState(AudioStreamState.Off)
@@ -283,17 +312,56 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             addPacket(pkt)
         }
 
+        loading = viewModelScope.launch { loadKept() }
         refreshPhoneLocation()
         loadCachedTles()
+        RadioService.onStop = {
+            val armed = tracker.capture.value != null
+            tracker.disarm()
+            viewModelScope.launch { if (armed) delay(1500L); ble.disconnect(); background() }       // the radio is told first
+        }
+        RadioService.onWake = { background(); tracker.tick() }
+        viewModelScope.launch {
+            while (true) { delay(2000L); background() }
+        }
         viewModelScope.launch {
             tracker.refreshAmsatStatus()
             recomputePasses()
         }
     }
 
+    private var upAt = 0L
+    /** What the app has to go on with when it is not on the screen. */
+    private fun background() {
+        val app = getApplication<Application>()
+        val up = ble.state.value.isConnected
+        val c = tracker.capture.value
+        val now = System.currentTimeMillis()
+        if (up) upAt = now
+        // a link that broke may come back by itself: ten minutes, then the radio is taken for switched off
+        val back = !up && now - upAt < 10 * 60_000L && !ble.leftByUser && ble.autoReconnect.value && audio.wanted.value
+        if (!up && c == null && !back) { RadioService.update(app, null); return }
+        // in the app's language: before Android 13 the application itself does not have it
+        val l = androidx.appcompat.app.AppCompatDelegate.getApplicationLocales()
+        val t = if (l.isEmpty) app else app.createConfigurationContext(android.content.res.Configuration(app.resources.configuration).apply { setLocale(l[0]) })
+        val near = c != null && now > c.startMs - 20 * 60_000L
+        val text = when {
+            c == null -> if (audio.wanted.value) t.getString(R.string.audio_receive_title) else ""
+            c.phase == SatelliteTracker.CapturePhase.ACTIVE -> t.getString(R.string.sat_watch_recording, c.sat.shortName)
+            else -> c.sat.shortName + " · AOS " + SimpleDateFormat("HH:mm", Locale.US).format(Date(c.aosMs))
+        }
+        RadioService.update(app, RadioService.Need(
+            t.getString(if (up) R.string.bg_connected else R.string.bg_waiting), text,
+            wake = near || back || (up && audio.wanted.value),
+            wakeAt = if (c != null && !near) c.startMs - 15 * 60_000L else 0L,
+            stop = t.getString(R.string.bg_stop), channel = t.getString(R.string.tab_radio)
+        ))
+    }
+
     fun setShowBleSheet(show: Boolean) { _showBleSheet.value = show }
     fun setChannelScanLimit(limit: Int) { _channelScanLimit.value = limit }
     fun clearLogs() { _logs.value = emptyList() }
+    private fun fail(e: Exception) = uiError(R.string.st_failed, e.message ?: "")
     fun clearBanner() { _statusBanner.value = null }
 
     fun appendLog(msg: String) {
@@ -331,6 +399,20 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun addPacket(pkt: AprsPacket) {
         _packets.value = (listOf(pkt) + _packets.value).take(300)
+        if (pkt.direction != AprsDirection.NET) keepPackets()
+    }
+
+    /** What was heard on the air and sent stays on the phone. */
+    private val keptPackets get() = File(getApplication<Application>().filesDir, "aprs-packets.txt")
+    private var keeping: Job? = null
+    private fun keepPackets() {
+        keeping?.cancel()
+        keeping = viewModelScope.launch {
+            delay(1000)
+            loading?.join()                             // else what was kept would be written over
+            val l = _packets.value.filter { it.direction != AprsDirection.NET }.map { AprsKept.line(it) }
+            withContext(Dispatchers.IO) { try { keptPackets.writeText(l.joinToString("\n")) } catch (_: Exception) { } }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -378,6 +460,17 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) {
             appendLog("Handshake warning: ${e.message}")
         }
+        // before anything is read: every firmware slot of 2.0 may have settings of its own
+        K10MemoryMap.bank = K10MemoryMap.BANK_BASES[0]
+        if (ble.radioIs2.value) {
+            try {
+                K10MemoryMap.BANK_BASES.getOrNull(RadioStorage(ble).bank())?.let { K10MemoryMap.bank = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appendLog("Settings bank: ${e.message}")
+            }
+        }
 
         // Request high-priority BLE connection interval (11.25–15 ms) directly from Android
         // instead of injecting the 0x07E4 RAM patch into the BLE module.
@@ -405,6 +498,88 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         // Initial read of settings & telemetry (this firmware has no APRS config command: APRS is in the apps)
         readRadioSettingsInternal(silent = true)
         refreshTelemetryOnce(includeVfo = true)
+        if (ble.radioIs2.value) try { readAprsOwn() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+    }
+
+    // MARK: - APRS written here, sent by the radio
+
+    /** How the frame given to the radio is getting on; null: none yet. */
+    data class AprsTxNote(val text: UiText, val busy: Boolean = false)
+    private val _aprsTx = MutableStateFlow<AprsTxNote?>(null)
+    val aprsTx: StateFlow<AprsTxNote?> = _aprsTx.asStateFlow()
+    private var nextMessage = 1
+    /** The radio's callsign and station data. With the app APRS open it does not tell: read when it connects. */
+    private var aprsOwn: Pair<String, K10Station?>? = null
+    fun forgetAprsOwn() { aprsOwn = null }
+    private suspend fun readAprsOwn(): Pair<String, K10Station?> {
+        aprsOwn?.let { return it }
+        val r = RadioStorage(ble)
+        val own = r.myCall() to r.station()
+        aprsOwn = own
+        if (own.first.isNotEmpty()) _aprsConfig.value = _aprsConfig.value.copy(callsign = own.first, ssid = own.second?.ssid ?: 0)
+        return own
+    }
+    private class NotSent(val text: UiText) : Exception()
+
+    fun sendAprsMessage(to: String, text: String, done: (Boolean) -> Unit) {
+        val id = nextMessage; nextMessage = id % 999 + 1
+        sendAprs(done) { Ax25Aprs.buildMessageInfo(to.trim(), text.trim(), "$id") }
+    }
+    fun sendAprsBeacon() = sendAprs { s ->
+        val a = if (hasPhoneFix) _phoneLat.value to _phoneLon.value else s?.let { it.lat to it.lon }?.takeIf { it.first != 0.0 || it.second != 0.0 } ?: throw NotSent(uiError(R.string.atx_no_position))
+        val sym = s?.let { K10Station.SYMBOLS[it.symbol] } ?: "/["
+        Ax25Aprs.buildPositionInfo(a.first, a.second, sym.take(1), sym.drop(1), s?.comment ?: "")
+    }
+    fun sendAprsObject(name: String, lat: Double, lon: Double, symbol: String, comment: String, alive: Boolean) = sendAprs { AprsTx.objectInfo(name, lat, lon, symbol, comment, alive) }
+
+    fun sendAprsInfo(info: String) = sendAprs { info }
+
+    /** To the radio, then until it says that it was sent, or given up. */
+    private fun sendAprs(done: (Boolean) -> Unit = {}, info: (K10Station?) -> String) {
+        if (_aprsTx.value?.busy == true) return
+        _aprsTx.value = AprsTxNote(ui(R.string.atx_giving), true)
+        viewModelScope.launch {
+            var ok = false
+            try {
+                val (call, station) = readAprsOwn()
+                if (call.isEmpty()) { aprsOwn = null; throw NotSent(uiError(R.string.atx_no_call)) }
+                val ssid = station?.ssid ?: 0
+                val f = Ax25Aprs.encodeAX25(if (ssid > 0) "$call-$ssid" else call, path = station?.let { K10Station.PATHS[it.path] } ?: "", info = info(station))
+                if (f.size > AprsTx.LONGEST) throw NotSent(uiError(R.string.atx_too_long, f.size, AprsTx.LONGEST))
+                when (ble.aprsFrame(f).code) {
+                    0 -> Unit
+                    2 -> throw NotSent(uiError(R.string.atx_busy))
+                    3 -> throw NotSent(uiError(R.string.atx_off))
+                    4 -> throw NotSent(uiError(R.string.sta_no_app, K10Station.APP))
+                    5 -> { aprsOwn = null; throw NotSent(uiError(R.string.atx_call)) }
+                    6 -> throw NotSent(uiError(R.string.atx_no_tx))
+                    7 -> throw NotSent(uiError(R.string.st_in_app))
+                    8 -> throw NotSent(uiError(R.string.atx_frame))
+                    else -> throw NotSent(uiError(R.string.atx_old))
+                }
+                _aprsTx.value = AprsTxNote(ui(R.string.atx_waiting), true)
+                var state = AprsTx.State.WAITING
+                for (i in 0 until 40) {
+                    delay(1000)
+                    if (!ble.isUp) throw NotSent(uiError(R.string.st_connect))
+                    // no answer in the second in which it transmits
+                    try { state = ble.aprsFrame().state } catch (e: TimeoutCancellationException) { } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+                    if (state != AprsTx.State.WAITING) break
+                }
+                if (state != AprsTx.State.SENT) throw NotSent(uiError(R.string.atx_dropped))
+                Ax25Aprs.decodeAX25(f, AprsDirection.TX)?.let { p ->
+                    _tncTxCount.value += 1
+                    addPacket(p)
+                    if (p.type == AprsPacketType.OBJECT && p.latitude != null) _isStations.value = _isStations.value + (p.mapDisplayName to p)
+                }
+                _aprsTx.value = AprsTxNote(ui(R.string.atx_sent)); ok = true
+            } catch (e: NotSent) {
+                _aprsTx.value = AprsTxNote(e.text)
+            } catch (e: Exception) {
+                _aprsTx.value = AprsTxNote(uiError(R.string.st_failed, e.message ?: ""))
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            } finally { done(ok) }
+        }
     }
 
     private suspend fun waitForQuietLink() {
@@ -432,7 +607,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
         audio.setStreamState(AudioStreamState.Starting)
         try {
-            val rep = ble.startAudio()
+            val rep = ble.startAudio(audio.fourBit.value)
             if (rep.hooked) audio.setHooked(true)
             if (rep.status == 0) {
                 audio.setStreamState(AudioStreamState.On)
@@ -449,9 +624,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             refreshPhoneLocation()
             try {
                 val fw = shakeHands()
-                _statusBanner.value = if (hasPhoneFix) "Synced RTC & GPS ($fw)" else "Synced RTC, no phone position yet ($fw)"
+                _statusBanner.value = ui(if (hasPhoneFix) R.string.bn_synced else R.string.bn_synced_time, fw)
             } catch (e: Exception) {
-                _statusBanner.value = "Sync failed: ${e.message}"
+                _statusBanner.value = fail(e)
             }
         }
     }
@@ -460,9 +635,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 ble.rebootRadio()
-                _statusBanner.value = "Reboot command sent"
+                _statusBanner.value = ui(R.string.bn_reboot)
             } catch (e: Exception) {
-                _statusBanner.value = "Reboot failed: ${e.message}"
+                _statusBanner.value = fail(e)
             }
         }
     }
@@ -484,7 +659,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             }
             audio.setStreamState(AudioStreamState.Starting)
             try {
-                val rep = ble.startAudio()
+                val rep = ble.startAudio(audio.fourBit.value)
                 if (rep.hooked) audio.setHooked(true)
                 if (rep.status == 0) {
                     audio.setStreamState(AudioStreamState.On)
@@ -495,6 +670,13 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 audio.setStreamState(AudioStreamState.Failed(e.message ?: "Audio error"))
             }
         }
+    }
+
+    /** Changed while it runs: the radio goes on in the new form, no need to stop. */
+    fun setAudioFourBit(on: Boolean) {
+        if (on == audio.fourBit.value) return
+        audio.setFourBit(on)
+        if (audio.streamState.value == AudioStreamState.On) viewModelScope.launch { startAudioStreamNow() }
     }
 
     fun setAudioBoost(enabled: Boolean) {
@@ -622,9 +804,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 ble.liveTune(rxHz = rxHz, txHz = txHz, txCtcssTenths = txCt, rxCtcssTenths = rxCt, noAck = noAck,
                     modulation = modulation, bandwidth = bandwidth, squelch = squelch)
                 _currentTuneMHz.value = rxMHz
-                if (!noAck) _statusBanner.value = String.format(Locale.US, "Tuned %.5f MHz", rxMHz)
+                if (!noAck) _statusBanner.value = ui(R.string.bn_tuned, String.format(Locale.US, "%.5f", rxMHz))
             } catch (e: Exception) {
-                _statusBanner.value = "Tune failed: ${e.message}"
+                _statusBanner.value = fail(e)
             }
         }
     }
@@ -633,9 +815,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     // meet, and only a new connection helps. Nor during a pass: that would interrupt it.
     private var audioHeld = false
 
-    private suspend fun beginTransfer(): Boolean {
+    internal suspend fun beginTransfer(): Boolean {
         if (tracker.hush) {
-            _statusBanner.value = "A satellite is being received: read or write the radio after the pass"
+            _statusBanner.value = uiError(R.string.st_later)
             return false
         }
         _isBusy.value = true
@@ -647,7 +829,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    private fun endTransfer() {
+    internal fun endTransfer() {
         _isBusy.value = false
         if (!audioHeld) return
         audioHeld = false
@@ -661,7 +843,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!beginTransfer()) return@launch
             _progress.value = 0f
-            _statusBanner.value = "Reading channels..."
+            _statusBanner.value = ui(R.string.bn_ch_reading)
             try {
                 val count = _channelScanLimit.value
                 val recData = ble.readFlash(K10MemoryMap.CHANNELS_BASE, count * 16) { _progress.value = it * 0.45f }
@@ -677,11 +859,12 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 _channels.value = list
                 readSlots = list.indices.toHashSet()
                 editedSlots.clear()
+                keepChannels()
                 val used = list.count { !it.isEmpty }
-                _statusBanner.value = "Read $used active channels ($count scanned)"
+                _statusBanner.value = ui(R.string.bn_ch_read, used, count)
                 appendLog("Read $used/$count channels from radio")
             } catch (e: Exception) {
-                _statusBanner.value = "Read channels failed: ${e.message}"
+                _statusBanner.value = fail(e)
                 appendLog("Read channels error: ${e.message}")
             } finally {
                 endTransfer()
@@ -694,17 +877,15 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!beginTransfer()) return@launch
             _progress.value = 0f
-            _statusBanner.value = "Writing channels..."
+            _statusBanner.value = ui(R.string.bn_ch_writing)
             try {
                 // Only slots read from the radio or edited here; the ones between are placeholders
                 val list = _channels.value.filter { it.index in readSlots || it.index in editedSlots }
-                check(list.isNotEmpty()) { "read the channels from the radio first" }
+                if (list.isEmpty()) throw NotSent(uiError(R.string.ch_read_first))
                 for (ch in list.filter { it.index !in readSlots }) {
                     val there = ble.readFlash(K10MemoryMap.CHANNELS_BASE + ch.index * 16L, 16)
                     val attr = ble.readFlash(K10MemoryMap.CHANNEL_ATTR_BASE + ch.index * 2L, 2).readU16LE(0)
-                    check(K10Channel.decode(ch.index, there, null, attr).isEmpty) {
-                        "CH-${ch.index + 1} is in use on the radio, read the channels first"
-                    }
+                    if (!K10Channel.decode(ch.index, there, null, attr).isEmpty) throw NotSent(uiError(R.string.ch_in_use, ch.index + 1))
                 }
                 val runs = consecutiveRuns(list)
                 var done = 0
@@ -730,10 +911,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 ble.reloadConfig()
                 readSlots.addAll(list.map { it.index })
                 editedSlots.clear()
+                keepChannels()
                 _progress.value = 1f
-                _statusBanner.value = "Wrote ${list.size} channel slots & hot-reloaded"
+                _statusBanner.value = ui(R.string.bn_ch_written, list.size)
             } catch (e: Exception) {
-                _statusBanner.value = "Write channels failed: ${e.message}"
+                _statusBanner.value = (e as? NotSent)?.text ?: fail(e)
                 appendLog("Write channels error: ${e.message}")
             } finally {
                 endTransfer()
@@ -749,33 +931,71 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         list[updated.index] = updated
         editedSlots.add(updated.index)
         _channels.value = list
+        keepChannels()
     }
 
-    fun exportChannelsCsv(): String {
-        val sb = StringBuilder("Channel,Name,RxMHz,OffsetMHz,OffsetDir,Power,Bandwidth,Modulation,RxCTCSS,TxCTCSS,BCL,TxLock\n")
-        for (ch in _channels.value) {
-            if (ch.isEmpty) continue
-            sb.append(
-                String.format(
-                    Locale.US,
-                    "%d,%s,%.5f,%.5f,%s,%s,%s,%s,%.1f,%.1f,%d,%d\n",
-                    ch.index + 1,
-                    ch.name.replace(",", " "),
-                    ch.rxFreqMHz,
-                    ch.txOffsetMHz,
-                    ch.offsetDir.name,
-                    ch.txPower.name,
-                    ch.bandwidth.name,
-                    ch.modulation.name,
-                    ch.rxCtcssTenths / 10.0,
-                    ch.txCtcssTenths / 10.0,
-                    if (ch.busyLock) 1 else 0,
-                    if (ch.txLock) 1 else 0
-                )
+    // MARK: - Kept on the phone, and files
+
+    private val keptChannels get() = File(getApplication<Application>().filesDir, "channels.bin")
+    private val keptSettings get() = File(getApplication<Application>().filesDir, "settings.json")
+
+    /** With which slots are the radio's and which were changed here: after a restart it goes on as before. */
+    private fun keepChannels() {
+        try { keptChannels.writeBytes(K10Backup.channels(_channels.value)) } catch (_: Exception) { return }
+        prefs.edit().putString("ch_read", readSlots.joinToString(",")).putString("ch_edited", editedSlots.joinToString(",")).apply()
+    }
+    private fun keepSettings(s: K10StockSettings) {
+        try { keptSettings.writeText(K10Backup.settings(s, _aprsConfig.value, ble.firmwareVersion.value, System.currentTimeMillis())) } catch (_: Exception) { }
+    }
+    private suspend fun loadKept() {
+        val (ch, set, heard) = withContext(Dispatchers.IO) {
+            Triple(
+                try { K10Backup.channelsFrom(keptChannels.readBytes()) } catch (_: Exception) { null },
+                try { K10Backup.settingsFrom(keptSettings.readBytes()) } catch (_: Exception) { null },
+                try { keptPackets.readLines().mapNotNull { AprsKept.packet(it) } } catch (_: Exception) { emptyList() }
             )
         }
-        return sb.toString()
+        // the radio itself, or the user, may have been quicker
+        if (ch != null && _channels.value.isEmpty()) {
+            fun slots(k: String) = (prefs.getString(k, "") ?: "").split(',').mapNotNull { it.toIntOrNull() }
+            _channels.value = ch; readSlots = slots("ch_read").toHashSet(); editedSlots.addAll(slots("ch_edited"))
+        }
+        // as the radio had them when it was last read: only what is changed from here on is written
+        if (set != null && _settingsSource.value == SettingsSource.DEFAULTS && !_settingsDirty.value) {
+            _stockSettings.value = set; syncedSettings = set; _settingsSource.value = SettingsSource.SAVED
+        }
+        _packets.value = (_packets.value + heard).take(300)
     }
+
+    fun channelsFile(): ByteArray = K10Backup.channels(_channels.value)
+    fun settingsFile(): ByteArray = K10Backup.settings(_stockSettings.value, _aprsConfig.value, ble.firmwareVersion.value, System.currentTimeMillis()).toByteArray()
+    fun wrote(ok: Boolean) { _statusBanner.value = if (ok) ui(R.string.file_saved) else uiError(R.string.file_not_saved) }
+    fun unreadable() { _statusBanner.value = uiError(R.string.file_unreadable) }
+
+    /** Into the list here; "Write to the radio" then takes them over. */
+    fun importChannels(name: String, d: ByteArray) {
+        val head = String(d, 0, minOf(d.size, 12), Charsets.UTF_8).removePrefix("\uFEFF").trimStart('"').lowercase(Locale.US)
+        val table = name.lowercase(Locale.US).let { it.endsWith(".csv") || it.endsWith(".txt") } || head.startsWith("index") || head.startsWith("channel")
+        val new = (if (table) null else K10Backup.channelsFrom(d)) ?: K10Backup.fromCsv(String(d, Charsets.UTF_8), _channels.value)
+        if (new.none { !it.isEmpty }) { _statusBanner.value = uiError(R.string.ch_file_bad); return }
+        _channels.value = K10Backup.merge(_channels.value, new)
+        editedSlots.addAll(new.filter { !it.isEmpty }.map { it.index })
+        keepChannels()
+        _statusBanner.value = ui(R.string.ch_imported, new.count { !it.isEmpty })
+    }
+
+    fun importSettings(d: ByteArray) {
+        val s = K10Backup.settingsFrom(d)
+        if (s == null) { _statusBanner.value = uiError(R.string.set_file_bad); return }
+        // where it may transmit is for the radio's own hidden menu to say, not for a file
+        _stockSettings.value = s.copy(fLock = _stockSettings.value.fLock)
+        syncedSettings = null
+        _settingsSource.value = SettingsSource.FILE
+        _settingsDirty.value = true
+        _statusBanner.value = ui(R.string.set_imported)
+    }
+
+    fun exportChannelsCsv(): String = K10Backup.csv(_channels.value)
 
     // MARK: - Settings Read / Write / Calibration Backup
 
@@ -793,7 +1013,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         if (!silent) {
             if (!beginTransfer()) return
             _progress.value = 0f
-            _statusBanner.value = "Reading radio settings..."
+            _statusBanner.value = ui(R.string.bn_set_reading)
         }
         try {
             val raw = ble.readFlash(K10MemoryMap.SETTINGS_BASE, K10MemoryMap.SETTINGS_SIZE) {
@@ -804,12 +1024,16 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 K10MemoryMap.decodeTimeZone(ble.readFlash(K10MemoryMap.TZ_FLASH_ADDR, 3))?.let { tz = it }
             } catch (_: Exception) {
             }
-            _stockSettings.value = K10StockSettings.decode(raw, tz)
+            val read = K10StockSettings.decode(raw, tz)
+            if (silent && _settingsDirty.value) return          // changed here or from a file, and not written yet
+            _stockSettings.value = read
+            syncedSettings = read
+            keepSettings(read)
             _settingsSource.value = SettingsSource.RADIO
             _settingsDirty.value = false
-            if (!silent) _statusBanner.value = "Radio settings loaded"
+            if (!silent) _statusBanner.value = ui(R.string.bn_set_read)
         } catch (e: Exception) {
-            if (!silent) _statusBanner.value = "Read settings failed: ${e.message}"
+            if (!silent) _statusBanner.value = fail(e)
         } finally {
             if (!silent) endTransfer()
         }
@@ -820,19 +1044,50 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!beginTransfer()) return@launch
             _progress.value = 0f
-            _statusBanner.value = "Writing radio settings..."
+            _statusBanner.value = ui(R.string.bn_set_writing)
             try {
                 // Onto the sector as it is now: the radio keeps other things there too (VFO state)
                 val now = ble.readFlash(K10MemoryMap.SETTINGS_BASE, K10MemoryMap.SETTINGS_SIZE)
-                val data = _stockSettings.value.copy(rawBytes = now).encode()
+                val mine = _stockSettings.value
+                val data = mine.copy(fLock = K10StockSettings.decode(now).fLock).merged(now, syncedSettings)
                 ble.writeFlash(K10MemoryMap.SETTINGS_BASE, data) { _progress.value = it * 0.85f }
-                ble.writeFlash(K10MemoryMap.TZ_FLASH_ADDR, K10MemoryMap.encodeTimeZone(_stockSettings.value.timeZoneIndex))
+                if (mine.timeZoneIndex != syncedSettings?.timeZoneIndex) ble.writeFlash(K10MemoryMap.TZ_FLASH_ADDR, K10MemoryMap.encodeTimeZone(mine.timeZoneIndex))
                 ble.reloadConfig()
                 _progress.value = 1f
-                _settingsDirty.value = false
-                _statusBanner.value = "Settings saved & hot-reloaded"
+                val saved = K10StockSettings.decode(data, mine.timeZoneIndex)
+                syncedSettings = saved
+                keepSettings(saved)
+                _settingsSource.value = SettingsSource.RADIO
+                if (_stockSettings.compareAndSet(mine, saved)) _settingsDirty.value = false      // else changed here meanwhile
+                _statusBanner.value = ui(R.string.bn_set_written)
             } catch (e: Exception) {
-                _statusBanner.value = "Write settings failed: ${e.message}"
+                _statusBanner.value = fail(e)
+            } finally {
+                endTransfer()
+            }
+        }
+    }
+
+    /** The factory calibration from a file, in place of what is there. Read again after it: written wrong, the radio is off frequency. */
+    fun restoreCalibration(d: ByteArray) {
+        if (d.size != K10MemoryMap.CALIBRATION_SIZE || d.all { it == d[0] }) { _statusBanner.value = uiError(R.string.cal_file_bad, K10MemoryMap.CALIBRATION_SIZE, d.size); return }
+        if (!ble.state.value.isConnected || _isBusy.value) return
+        viewModelScope.launch {
+            if (!beginTransfer()) return@launch
+            _progress.value = 0f
+            _statusBanner.value = ui(R.string.bn_cal_writing)
+            try {
+                ble.writeFlash(K10MemoryMap.CALIBRATION_BASE, d, allowCalibration = true) { _progress.value = it * 0.6f }
+                val back = ble.readFlash(K10MemoryMap.CALIBRATION_BASE, d.size) { _progress.value = 0.6f + it * 0.4f }
+                if (!back.contentEquals(d)) throw NotSent(uiError(R.string.st_read_back))
+                _calibrationBackup.value = d
+                _calibrationSha256.value = MessageDigest.getInstance("SHA-256").digest(d).joinToString("") { "%02x".format(it) }
+                try { ble.reloadConfig() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+                readBatteryCalibration()
+                _statusBanner.value = ui(R.string.bn_cal_written)
+                appendLog("Calibration restored from a file, SHA-256=${_calibrationSha256.value.take(16)}...")
+            } catch (e: Exception) {
+                _statusBanner.value = (e as? NotSent)?.text ?: fail(e)
             } finally {
                 endTransfer()
             }
@@ -844,7 +1099,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!beginTransfer()) return@launch
             _progress.value = 0f
-            _statusBanner.value = "Backing up calibration (0x020000)..."
+            _statusBanner.value = ui(R.string.bn_cal_reading)
             try {
                 val raw = ble.readFlash(K10MemoryMap.CALIBRATION_BASE, K10MemoryMap.CALIBRATION_SIZE) {
                     _progress.value = it
@@ -853,10 +1108,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 val digest = MessageDigest.getInstance("SHA-256").digest(raw)
                 val sha = digest.joinToString("") { "%02x".format(it) }
                 _calibrationSha256.value = sha
-                _statusBanner.value = "Calibration backed up (${raw.size} B)"
+                _statusBanner.value = ui(R.string.bn_cal_read)
                 appendLog("Calibration 0x020000 backed up, SHA-256=${sha.take(16)}...")
             } catch (e: Exception) {
-                _statusBanner.value = "Calibration backup failed: ${e.message}"
+                _statusBanner.value = fail(e)
             } finally {
                 endTransfer()
             }
@@ -865,7 +1120,26 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     // MARK: - APRS Actions
 
+    /** Where stations that moved have been, oldest first, from the packets at hand. */
+    fun aprsWays(): Map<String, List<AprsPacket>> = _packets.value.filter { it.latitude != null && it.longitude != null }
+        .groupBy { it.mapDisplayName }.mapValues { (_, p) -> p.sortedBy { it.timestampMs }.distinctBy { it.latitude to it.longitude } }.filterValues { it.size > 1 }
+    fun aprsExport(): GeoExport {
+        fun at(p: AprsPacket) = GeoExport.Point(p.latitude!!, p.longitude!!, p.timestampMs / 1000)
+        val cut = System.currentTimeMillis() - _mapMaxAgeMinutes.value * 60_000L
+        val last = LinkedHashMap<String, AprsPacket>()
+        (_isStations.value.values + _packets.value.reversed()).filter { it.timestampMs >= cut && it.latitude != null && it.longitude != null }.forEach { last[it.mapDisplayName] = it }
+        return GeoExport("APRS", aprsWays().map { (n, p) -> GeoExport.Track(n, listOf(p.map { at(it) })) }, last.map { (n, p) -> GeoExport.Mark(n, at(p), p.mapText) })
+    }
+
+    private var isCenter: Pair<Double, Double>? = null
+    /** With another server or radius, around the same place; not when it is off. */
+    fun renewAprsIs() {
+        if (aprsIs.state.value == AprsIsState.OFF) return
+        isCenter?.let { connectAprsIs(it.first, it.second) } ?: connectAprsIs()
+    }
+
     fun connectAprsIs(centerLat: Double = _phoneLat.value, centerLon: Double = _phoneLon.value) {
+        isCenter = centerLat to centerLon
         val call = effectiveIgateCallsign()
         val readOnly = call.startsWith("N0CALL")
         aprsIs.connect(_igateServer.value, call, centerLat, centerLon, _aprsIsRadiusKm.value, readOnly)
@@ -876,36 +1150,20 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (!beginTransfer()) return@launch
             _progress.value = 0f
-            _statusBanner.value = "Syncing radio APRS log (0x0E1000)..."
+            _statusBanner.value = ui(R.string.bn_log_reading)
             try {
-                val totalBytes = K10MemoryMap.APRS_LOG_SLOTS * K10MemoryMap.APRS_LOG_SLOT_SIZE
-                val raw = ble.readFlash(K10MemoryMap.APRS_LOG_BASE, totalBytes) { _progress.value = it }
-                val existingKeys = _packets.value.map { "${it.source}|${it.info}|${it.timestampMs / 1000L}" }.toHashSet()
+                val first = (0 until K10AprsLog.SECTORS).map {
+                    _progress.value = 0.2f * it / K10AprsLog.SECTORS
+                    ble.readFlash(K10AprsLog.at(it), 4).readU32LE(0)
+                }
+                val order = K10AprsLog.order(first)
                 val synced = mutableListOf<Pair<Long, AprsPacket>>()
-                for (slot in 0 until K10MemoryMap.APRS_LOG_SLOTS) {
-                    val off = slot * K10MemoryMap.APRS_LOG_SLOT_SIZE
-                    val seq = raw.readU32LE(off)
-                    if (seq == 0L || seq == 0xFFFFFFFFL) continue
-                    val utc = raw.readU32LE(off + 4)
-                    val dirByte = raw[off + 0x14].toInt() and 0xFF
-                    val dir = if (dirByte == 'T'.code) AprsDirection.TX else AprsDirection.RX
-                    var frameEnd = off + 24
-                    val limit = off + K10MemoryMap.APRS_LOG_SLOT_SIZE
-                    while (frameEnd < limit) {
-                        val b = raw[frameEnd].toInt() and 0xFF
-                        if (b == 0x00 || b == 0xFF) break
-                        frameEnd++
-                    }
-                    val frameLen = frameEnd - (off + 24)
-                    if (frameLen < 16) continue
-                    val ax25 = raw.copyOfRange(off + 24, frameEnd)
-                    val parsed = Ax25Aprs.decodeAX25(ax25, dir) ?: continue
-                    val tsMs = if (utc > 1_500_000_000L) utc * 1000L else System.currentTimeMillis()
-                    val pkt = parsed.copy(timestampMs = tsMs)
-                    val key = "${pkt.source}|${pkt.info}|${pkt.timestampMs / 1000L}"
-                    if (existingKeys.add(key)) {
-                        synced.add(seq to pkt)
-                    }
+                for ((k, sector) in order.withIndex()) {        // the newest first, until one has nothing new
+                    val raw = ble.readFlash(K10AprsLog.at(sector), K10AprsLog.SECTOR) { _progress.value = 0.2f + 0.8f * (k + it) / order.size }
+                    val records = K10AprsLog.decode(sector, raw)
+                    val new = records.filter { !K10AprsLog.isKnown(it, _packets.value) }
+                    synced += new.map { it.seq to it.packet }
+                    if (records.isNotEmpty() && new.isEmpty()) break
                 }
                 if (synced.isNotEmpty()) {
                     synced.sortByDescending { it.first }
@@ -913,11 +1171,12 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         .sortedByDescending { it.timestampMs }
                         .take(300)
                     _packets.value = merged
+                    keepPackets()
                 }
-                _statusBanner.value = "Synced ${synced.size} APRS log entries"
+                _statusBanner.value = ui(R.string.bn_log_read, synced.size)
                 appendLog("Synced ${synced.size} APRS log entries from radio flash")
             } catch (e: Exception) {
-                _statusBanner.value = "APRS log sync failed: ${e.message}"
+                _statusBanner.value = fail(e)
                 appendLog("APRS log sync error: ${e.message}")
             } finally {
                 endTransfer()
@@ -972,7 +1231,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setSatFilter(hours: Int, minElDeg: Double) {
+    fun setSatFilter(hours: Int, minElDeg: Double, hidden: Set<Int>) {
+        _satHidden.value = hidden
+        prefs.edit().putInt("sat_hours", hours).putFloat("sat_min_el", minElDeg.toFloat()).putStringSet("sat_hidden", hidden.map { "$it" }.toSet()).apply()
         _satForecastHours.value = hours
         _satMinElevationDeg.value = minElDeg
         recomputePasses()
@@ -980,7 +1241,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun recomputePasses() {
         viewModelScope.launch {
-            val filteredSats = _satellites.value.filter { tracker.isListed(it.noradId) }
+            val filteredSats = _satellites.value.filter { tracker.isListed(it.noradId) && it.noradId !in _satHidden.value }
             val passes = withContext(Dispatchers.Default) {
                 SatelliteEngine.predictPasses(
                     satellites = filteredSats,
@@ -997,6 +1258,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        RadioService.onStop = null; RadioService.onWake = null
+        RadioService.update(getApplication(), null)
         stopAutoPolling()
         tracker.close()
         audio.stopPlaying()

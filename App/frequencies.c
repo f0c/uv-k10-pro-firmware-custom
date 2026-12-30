@@ -159,6 +159,18 @@ uint32_t FREQUENCY_RoundToStep(uint32_t freq, uint16_t step)
     return (freq + (step + 1) / 2) / step * step;
 }
 
+#ifdef ENABLE_K10
+/* never transmit in the aeronautical band 108-137 MHz, whatever F Lock and TxLock say */
+#define AERONAUTICAL(f) ((f) >= 10800000 && (f) < 13700000)
+#else
+#define AERONAUTICAL(f) false
+#endif
+
+bool TX_refused(const uint32_t Frequency, const bool TxLock)
+{
+    return (TxLock || AERONAUTICAL(Frequency)) && TX_freq_check(Frequency) != 0;
+}
+
 int32_t TX_freq_check(const uint32_t Frequency)
 {   // return '0' if TX frequency is allowed
     // otherwise return '-1'
@@ -167,8 +179,7 @@ int32_t TX_freq_check(const uint32_t Frequency)
         return -1;
 
 #ifdef ENABLE_K10
-    /* never transmit in the aeronautical band 108-137 MHz, whatever F Lock says */
-    if (Frequency >= 10800000 && Frequency < 13700000)
+    if (AERONAUTICAL(Frequency))
         return -1;
 #endif
 

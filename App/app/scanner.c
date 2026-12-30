@@ -30,13 +30,15 @@
 
 DCS_CodeType_t    gScanCssResultType;
 uint8_t           gScanCssResultCode;
+bool              gScanUseCssResult;
+
+#ifndef SCANNER_IS_APP
 bool              gScanSingleFrequency; // scan CTCSS/DCS codes for current frequency
 SCAN_SaveState_t  gScannerSaveState;
 uint16_t          gScanChannel;
 uint32_t          gScanFrequency;
 SCAN_CssState_t   gScanCssState;
 uint8_t           gScanProgressIndicator;
-bool              gScanUseCssResult;
 
 STEP_Setting_t    stepSetting;
 uint8_t           scanHitCount;
@@ -622,3 +624,4 @@ bool SCANNER_IsScanning(void)
 {
     return gCssBackgroundScan || (gScreenToDisplay == DISPLAY_SCANNER);
 }
+#endif

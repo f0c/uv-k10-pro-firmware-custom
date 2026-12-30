@@ -83,17 +83,9 @@ fun ChannelsScreen(vm: RadioViewModel) {
     var showEmpty by remember { mutableStateOf(false) }
     var editingChannel by remember { mutableStateOf<K10Channel?>(null) }
 
-    val csvExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        if (uri != null) {
-            try {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(vm.exportChannelsCsv().toByteArray())
-                }
-                vm.appendLog("Exported channels CSV")
-            } catch (_: Exception) {
-            }
-        }
-    }
+    val csvExporter = rememberSave("text/csv", vm) { vm.exportChannelsCsv().toByteArray() }
+    val binExporter = rememberSave("application/octet-stream", vm) { vm.channelsFile() }
+    val importer = rememberOpen(vm) { name, d -> vm.importChannels(name, d) }
 
     val displayed = remember(channels, searchText, showEmpty) {
         channels.filter { ch ->
@@ -125,7 +117,7 @@ fun ChannelsScreen(vm: RadioViewModel) {
             if (isBusy) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Text(banner ?: "...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(banner?.get(context) ?: "...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -185,13 +177,13 @@ fun ChannelsScreen(vm: RadioViewModel) {
                                     Switch(checked = showEmpty, onCheckedChange = { showEmpty = it })
                                 }
 
-                                OutlinedButton(
-                                    onClick = { csvExporter.launch("k10_channels.csv") },
-                                    enabled = channels.isNotEmpty(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(stringResource(R.string.ch_export_csv))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton({ importer.launch(arrayOf("*/*")) }, Modifier.weight(1f), enabled = !isBusy) { Text(stringResource(R.string.ch_import), maxLines = 1) }
+                                    OutlinedButton({ csvExporter.launch("k10_channels.csv") }, Modifier.weight(1f), enabled = channels.isNotEmpty()) { Text(stringResource(R.string.ch_export_csv), maxLines = 1) }
+                                    OutlinedButton({ binExporter.launch("k10_channels.bin") }, Modifier.weight(1f), enabled = channels.isNotEmpty()) { Text(stringResource(R.string.ch_export_bin), maxLines = 1) }
                                 }
+                                Text(stringResource(R.string.ch_file_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (!isBusy) banner?.let { Text(it.get(context), style = MaterialTheme.typography.bodySmall, color = if (it.failed) K10Red else MaterialTheme.colorScheme.onSurfaceVariant) }
                             }
                         }
 

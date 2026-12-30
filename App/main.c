@@ -23,8 +23,13 @@
 #ifdef ENABLE_K10
 #include "app/k10_clock.h"
 #include "app/k10_aprs.h"
+#include "app/k10_rflog.h"
+#include "app/k10_track.h"
+#include "app/uart.h"
 #include "driver/k10_ble.h"
 #include "driver/keyboard.h"
+#include "driver/st7565.h"
+#include "ui/helper.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
@@ -49,6 +54,7 @@
 #endif
 
 #include "app/app.h"
+#include "app/aprs.h"
 #include "app/dtmf.h"
 #ifdef ENABLE_K10
 #include "app/action.h"
@@ -95,6 +101,28 @@ void _putchar(__attribute__((unused)) char c)
 #endif
 
 }
+
+#if defined(ENABLE_K10) && defined(ENABLE_FEAT_F4HWN_FW_ASSETS)
+/* The fonts and menu texts are not in the external flash yet, or belong to
+ * another build: say so and wait for the host to write them. EXIT goes on
+ * without them, the radio then works with little to read. */
+static void AssetsPrompt(void)
+{
+    if (FW_ASSETS_IsValid())
+        return;
+    UI_DisplayClear();
+    GUI_DisplaySmallest("FONTS NOT INSTALLED", 26, 12, false, true);
+    GUI_DisplaySmallest("CONNECT USB AND WRITE THE", 14, 24, false, true);
+    GUI_DisplaySmallest("ASSETS OF THIS FIRMWARE", 18, 32, false, true);
+    GUI_DisplaySmallest("EXIT: GO ON WITHOUT", 26, 46, false, true);
+    ST7565_BlitFullScreen();
+    BACKLIGHT_TurnOn();
+    while (!FW_ASSETS_IsValid() && KEYBOARD_Poll() != KEY_EXIT) {
+        UART_ServiceCommands();
+        SYSTEM_DelayMs(10);
+    }
+}
+#endif
 
 void Main(void)
 {
@@ -147,6 +175,10 @@ void Main(void)
     SETTINGS_InitEEPROM();
 #endif
 
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    APRS_Init();  // AprsRx setting and APRS log, before an app resumes; the main loop starts RX when AprsRx is on
+#endif
+
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     RXTX_LOG_Init();
 #endif
@@ -160,6 +192,9 @@ void Main(void)
 #ifdef ENABLE_K10
     K10_Clock_Init();
     K10_APRS_Init();
+    K10_RFLOG_Init();
+    K10_TRACK_Init();
+    SETTINGS_K10_AdoptMyCall();
 #endif
 
     RADIO_ConfigureChannel(0, VFO_CONFIGURE_RELOAD);
@@ -235,6 +270,10 @@ void Main(void)
             gSubMenuSelection = gSetting_F_LOCK;
         #endif
     }
+
+#if defined(ENABLE_K10) && defined(ENABLE_FEAT_F4HWN_FW_ASSETS)
+    AssetsPrompt();
+#endif
 
     // build the current menu view (Etape 1: vue = All, identite)
     UI_MENU_BuildView();
@@ -409,6 +448,8 @@ void Main(void)
 
     while (true) {
         APP_Update();
+
+        APRS_BgPoll();   /* background Bell 202 APRS decode (no-op unless armed) */
 
         if (gNextTimeslice) {
 

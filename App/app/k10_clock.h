@@ -3,7 +3,6 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "driver/keyboard.h"
 
 typedef struct {
     uint16_t year;
@@ -23,10 +22,5 @@ void     K10_Clock_FromHost(uint32_t t);   /* programming handshake timestamp */
 void     K10_Clock_Split(uint32_t t, k10_tm_t *tm);
 void     K10_Clock_TzText(char *s, uint8_t idx);
 void     K10_Clock_ShortText(char *s, uint32_t utc);
-
-bool     K10_Clock_EditActive(void);
-void     K10_Clock_EditStart(void);
-void     K10_Clock_EditDraw(void);
-bool     K10_Clock_EditKey(KEY_Code_t key, bool pressed, bool held);
 
 #endif

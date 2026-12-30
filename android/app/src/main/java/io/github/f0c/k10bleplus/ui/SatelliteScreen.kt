@@ -1,5 +1,9 @@
 package io.github.f0c.k10bleplus.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,6 +74,7 @@ import io.github.f0c.k10bleplus.sat.SatelliteEngine
 import io.github.f0c.k10bleplus.sat.SatellitePass
 import io.github.f0c.k10bleplus.sat.SatelliteTracker
 import io.github.f0c.k10bleplus.sat.SkyPoint
+import io.github.f0c.k10bleplus.sat.Terrain
 import io.github.f0c.k10bleplus.store.RadioViewModel
 import io.github.f0c.k10bleplus.ui.theme.K10Blue
 import io.github.f0c.k10bleplus.ui.theme.K10Green
@@ -86,7 +91,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SatelliteScreen(vm: RadioViewModel) {
     var selectedPass by remember { mutableStateOf<SatellitePass?>(null) }
@@ -97,6 +102,8 @@ fun SatelliteScreen(vm: RadioViewModel) {
         return
     }
 
+    var takeAlong by remember { mutableStateOf(false) }
+    if (takeAlong) { TakeAlongScreen(vm) { takeAlong = false }; return }
     val passes by vm.upcomingPasses.collectAsState()
     val tleUpdating by vm.tleUpdating.collectAsState()
     val hours by vm.satForecastHours.collectAsState()
@@ -198,6 +205,8 @@ fun SatelliteScreen(vm: RadioViewModel) {
                 )
             }
 
+            TextButton(onClick = { takeAlong = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(stringResource(R.string.take_link)) }
+
             if (passes.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(stringResource(R.string.sat_no_passes), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -277,7 +286,7 @@ fun SatelliteScreen(vm: RadioViewModel) {
                                         PassQuality.Grade.POOR -> Color.Gray
                                     }
                                     Text(
-                                        q.grade.name,
+                                        qualityName(q.grade),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = qColor
@@ -302,21 +311,24 @@ fun SatelliteScreen(vm: RadioViewModel) {
     if (showFilterDialog) {
         var tmpHours by remember { mutableStateOf(hours) }
         var tmpEl by remember { mutableStateOf(minEl) }
+        val hiddenNow by vm.satHidden.collectAsState()
+        var tmpHidden by remember { mutableStateOf(hiddenNow) }
+        val all = remember(satellites) { satellites.distinctBy { it.noradId }.sortedBy { it.satelliteName } }
         var tmpRunning by remember { mutableStateOf(onlyRunning) }
         AlertDialog(
             onDismissRequest = { showFilterDialog = false },
             title = { Text(stringResource(R.string.sat_filter_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(R.string.sat_forecast_window))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(12, 24, 48, 72).forEach { h ->
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(12, 24, 48, 72, 168).forEach { h ->
                             FilterChip(selected = tmpHours == h, onClick = { tmpHours = h }, label = { Text("${h}h") })
                         }
                     }
                     Text(stringResource(R.string.sat_min_el))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(5.0, 10.0, 20.0, 30.0).forEach { e ->
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0.0, 5.0, 10.0, 15.0, 20.0, 30.0, 45.0).forEach { e ->
                             FilterChip(selected = tmpEl == e, onClick = { tmpEl = e }, label = { Text("${e.toInt()}°") })
                         }
                     }
@@ -324,12 +336,21 @@ fun SatelliteScreen(vm: RadioViewModel) {
                         Text(stringResource(R.string.sat_amsat_running_only), modifier = Modifier.weight(1f))
                         Switch(checked = tmpRunning, onCheckedChange = { tmpRunning = it })
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.sat_shown, all.count { it.noradId !in tmpHidden }, all.size), Modifier.weight(1f))
+                        TextButton({ tmpHidden = emptySet() }) { Text(stringResource(R.string.all)) }
+                        TextButton({ tmpHidden = all.map { it.noradId }.toSet() }) { Text(stringResource(R.string.sat_none)) }
+                    }
+                    for (x in all) Row(Modifier.fillMaxWidth().clickable { tmpHidden = if (x.noradId in tmpHidden) tmpHidden - x.noradId else tmpHidden + x.noradId }, verticalAlignment = Alignment.CenterVertically) {
+                        Text(x.satelliteName, Modifier.weight(1f))
+                        Checkbox(x.noradId !in tmpHidden, null, Modifier.padding(8.dp))
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     if (tmpRunning != onlyRunning) vm.tracker.setOnlyRunning(tmpRunning)
-                    vm.setSatFilter(tmpHours, tmpEl)
+                    vm.setSatFilter(tmpHours, tmpEl, tmpHidden)
                     showFilterDialog = false
                 }) { Text(stringResource(R.string.save)) }
             },
@@ -369,6 +390,16 @@ private fun SatellitePassDetailScreen(vm: RadioViewModel, pass: SatellitePass, o
     }
 
     val look = SatelliteEngine.lookAngle(selectedSat, nowMs, phoneLat, phoneLon)
+    val horizon by vm.tracker.horizon.collectAsState()
+    val audioStatus by vm.audio.status.collectAsState()
+    var ar by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) { SatSiteScreen(selectedSat, pass, phoneLat, phoneLon) { choosing = false }; return }
+    val leave = {
+        if (capture?.phase != SatelliteTracker.CapturePhase.ACTIVE) vm.tracker.setTracking(false, selectedSat, pass)
+        onBack()
+    }
+    BackHandler(onBack = leave)
     val isThisWatched = capture != null &&
         capture!!.sat.noradId == pass.satellite.noradId &&
         kotlin.math.abs(capture!!.aosMs - pass.aosMs) < 120_000L
@@ -378,12 +409,7 @@ private fun SatellitePassDetailScreen(vm: RadioViewModel, pass: SatellitePass, o
             TopAppBar(
                 title = { Text(pass.satellite.satelliteName) },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (capture?.phase != SatelliteTracker.CapturePhase.ACTIVE) {
-                            vm.tracker.setTracking(false, selectedSat, pass)
-                        }
-                        onBack()
-                    }) {
+                    IconButton(onClick = leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 }
@@ -417,11 +443,17 @@ private fun SatellitePassDetailScreen(vm: RadioViewModel, pass: SatellitePass, o
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    PolarSkyplot(
+                    if (ar) SatArView(selectedSat, pass, phoneLat, phoneLon, vm.hasPhoneFix, audioStatus?.takeIf { it.open && it.dbm < 0 }?.dbm) { ar = false }
+                    else PolarSkyplot(
                         currentAz = look?.azimuthDeg ?: 0.0,
                         currentEl = look?.elevationDeg ?: -10.0,
-                        track = pass.trackPoints
+                        track = pass.trackPoints,
+                        horizon = horizon
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!ar) OutlinedButton({ ar = true }) { Text(stringResource(R.string.ar_open)) }
+                        OutlinedButton({ choosing = true }) { Text(stringResource(R.string.site_title)) }
+                    }
 
                     if (look != null) {
                         val dl = look.dopplerDownlinkMHz(selectedSat.downlinkMHz)
@@ -562,7 +594,7 @@ private fun formatCountdown(sec: Long): String {
 }
 
 @Composable
-private fun PolarSkyplot(currentAz: Double, currentEl: Double, track: List<SkyPoint>) {
+private fun PolarSkyplot(currentAz: Double, currentEl: Double, track: List<SkyPoint>, horizon: Terrain.Horizon?) {
     Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
@@ -579,6 +611,14 @@ private fun PolarSkyplot(currentAz: Double, currentEl: Double, track: List<SkyPo
             }
             drawLine(Color.Gray.copy(alpha = 0.25f), Offset(center.x - radius, center.y), Offset(center.x + radius, center.y), strokeWidth = 2f)
             drawLine(Color.Gray.copy(alpha = 0.25f), Offset(center.x, center.y - radius), Offset(center.x, center.y + radius), strokeWidth = 2f)
+
+            horizon?.let { h ->         // what the hills hide
+                val hill = Path()
+                for (az in 0..360) project(az.toDouble(), h.el[az % 360].coerceIn(0.0, 90.0)).let { if (az == 0) hill.moveTo(it.x, it.y) else hill.lineTo(it.x, it.y) }
+                for (az in 360 downTo 0) project(az.toDouble(), 0.0).let { hill.lineTo(it.x, it.y) }
+                hill.close()
+                drawPath(hill, Color(0xFF8D6E63).copy(alpha = 0.45f))
+            }
 
             if (track.size > 1) {
                 val path = Path()

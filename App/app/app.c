@@ -27,6 +27,7 @@
     #include "app/beam.h"
 #endif
 #include "app/app.h"
+#include "app/aprs.h"
 #include "app/chFrScanner.h"
 #include "app/dtmf.h"
 #ifdef ENABLE_FLASHLIGHT
@@ -57,6 +58,8 @@ int16_t gK10VfoRssi[2] = { -200, -200 };
 #include "driver/k10_ble.h"
 #include "app/k10_audio.h"
 #include "app/k10_aprs.h"
+#include "app/k10_rflog.h"
+#include "app/k10_track.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     // #include "bsp/dp32g030/pwmplus.h"
@@ -122,7 +125,11 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld);
 void (*const ProcessKeysFunctions[])(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld) = {
     [DISPLAY_MAIN] = &MAIN_ProcessKeys,
     [DISPLAY_MENU] = &MENU_ProcessKeys,
+#ifdef SCANNER_IS_APP
+    [DISPLAY_SCANNER] = &MAIN_ProcessKeys,    /* never shown: an overlay app */
+#else
     [DISPLAY_SCANNER] = &SCANNER_ProcessKeys,
+#endif
 
 #ifdef ENABLE_FMRADIO_EMBEDDED
     [DISPLAY_FM] = &FM_ProcessKeys,
@@ -136,9 +143,6 @@ void (*const ProcessKeysFunctions[])(KEY_Code_t Key, bool bKeyPressed, bool bKey
     [DISPLAY_AIRCOPY] = &AIRCOPY_ProcessKeys,
 #endif
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    [DISPLAY_RXTX_LOG] = &RXTX_LOG_ProcessKeys,
-#endif
 };
 
 static_assert(ARRAY_SIZE(ProcessKeysFunctions) == DISPLAY_N_ELEM);
@@ -1139,8 +1143,7 @@ static void DualwatchAlternate(void)
  * and an SSTV picture would be cut (K1 r51, r73). */
 static bool SquelchHeldOpen(void)
 {
-    return gEeprom.SQUELCH_LEVEL == 0 && K10_AUDIO_IsOn() &&
-           (gSquelchLevelOriginal < 10 || !K10_PROTO_SiActive());   /* not over the SW radio unless the phone set it */
+    return gEeprom.SQUELCH_LEVEL == 0 && K10_AUDIO_IsOn();
 }
 #endif
 
@@ -1592,9 +1595,6 @@ void APP_Update(void)
     if (!SCANNER_IsScanning()
         && gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
         && gScheduleDualWatch
-#ifdef ENABLE_K10
-        && !K10_PROTO_SiActive()   // each switch would cut the Si4732 off the speaker
-#endif
         && gScanStateDir == SCAN_OFF
         && !gPttIsPressed
         && gCurrentFunction != FUNCTION_POWER_SAVE
@@ -1644,7 +1644,10 @@ void APP_Update(void)
             || gCssBackgroundScan
             || gScreenToDisplay != DISPLAY_MAIN
 #ifdef ENABLE_K10
-            || K10_PROTO_SiActive() || K10_AUDIO_IsOn()
+            || K10_AUDIO_IsOn()
+#endif
+#ifdef ENABLE_FEAT_F4HWN_APRS
+            || gAprsRxActive      // power save calls BK4819_Sleep() which kills APRS RX
 #endif
 #ifdef ENABLE_FMRADIO_EMBEDDED
             || gFmRadioMode
@@ -1940,7 +1943,8 @@ void APP_TimeSlice10ms(void)
             gScheduleVfoSave = true;
             SETTINGS_SaveVfoIndicesFlush();
         }
-        if (flagSaveSettings || gRequestSaveSettings) {
+        if (flagSaveSettings || gRequestSaveSettings || gK10SaveDue) {
+            gK10SaveDue = 0;
             flagSaveSettings = false;
             gRequestSaveSettings = false;
             SETTINGS_SaveSettings();
@@ -1976,6 +1980,7 @@ void APP_TimeSlice10ms(void)
                     gK10VfoRssi[v] = (gK10VfoRssi[v] < -199) ? d : (int16_t)((gK10VfoRssi[v] * 3 + d) / 4);
                 }
             }
+            K10_RFLOG_Tick();
             if (++show >= 5) {                   /* redraw twice a second */
                 show = 0;
                 if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF && gScreenToDisplay == DISPLAY_MAIN && !FUNCTION_IsRx())
@@ -1986,10 +1991,16 @@ void APP_TimeSlice10ms(void)
 
     /* K10 Side Key 3 (stock "APRS POS"): short/long press customizable via
      * F3Shrt / F3Long (default: short = APRS beacon, long = APRS history);
-     * F + Side3 opens the GNSS status page. */
+     * F + Side3 opens the GNSS app. */
     {
         static uint8_t beaconHeld;
         const bool beacon = KEYBOARD_K10BeaconDown();
+        /* as the other keys (ProcessKey): out of the deep sleep, or away with the popup, and nothing else */
+        if (beacon && !beaconHeld && (gWakeUp || K10_APRS_PopupOn())) {
+            K10_APRS_PopupClose();
+            BACKLIGHT_TurnOn();
+            beaconHeld = 81;                /* past the long press: this one does nothing more */
+        }
         if (gScreenToDisplay == DISPLAY_MAIN && gCurrentFunction != FUNCTION_TRANSMIT) {
             bool runSide3 = false;
             bool side3Long = false;
@@ -2003,10 +2014,13 @@ void APP_TimeSlice10ms(void)
                 if (beaconHeld < 80) {
                     if (gWasFKeyPressed) {
                         HideFKeyIcon();
-                        K10_GPS_Page();
+                        ACTION_Gnss();
+                        if (gBeepToPlay != BEEP_NONE) {     /* not installed */
+                            AUDIO_PlayBeep(gBeepToPlay);
+                            gBeepToPlay = BEEP_NONE;
+                        }
                         gUpdateStatus  = true;
                         gUpdateDisplay = true;
-                        GUI_DisplayScreen();
                     } else {
                         runSide3 = true;
                         side3Long = false;
@@ -2064,9 +2078,6 @@ void APP_TimeSlice10ms(void)
 
     SETTINGS_SaveVfoIndicesFlush();
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    RXTX_LOG_Task10ms();
-#endif
 
     BACKLIGHT_Update();
 
@@ -2081,9 +2092,9 @@ void APP_TimeSlice10ms(void)
 #endif
 #ifdef ENABLE_K10
     K10_BLE_Service10ms();
-    K10_PROTO_SiTick10ms();
     K10_AUDIO_Service10ms();
     K10_APRS_Service10ms();
+    K10_APRS_AckPoll();
     if (UART_IsCommandAvailable(UART_PORT_BLE))
         UART_HandleCommand(UART_PORT_BLE);
 #endif
@@ -2209,7 +2220,9 @@ void APP_TimeSlice10ms(void)
 #endif
 
 
+#ifndef SCANNER_IS_APP
     SCANNER_TimeSlice10ms();
+#endif
 
 #if defined(ENABLE_SCAN_RANGES) && defined(ENABLE_FEAT_F4HWN_SCAN_SUBAUDIBLE) && ENABLE_FEAT_F4HWN_SCAN_SUBAUDIBLE
     CHFRSCANNER_UpdateCssDetection();
@@ -2251,7 +2264,10 @@ void APP_TimeSlice500ms(void)
     gNextTimeslice_500ms = false;
 #ifdef ENABLE_K10
     K10_Clock_Tick500ms();
+    K10_TRACK_Tick500ms();
     K10_PROTO_Tick500ms();
+    if (gK10SaveDue && gCurrentFunction != FUNCTION_TRANSMIT && !--gK10SaveDue)
+        SETTINGS_SaveSettings();
 #endif
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     if (gActionPickerKey != 0 && gActionPickerTimeout_500ms > 0 &&
@@ -2377,7 +2393,7 @@ void APP_TimeSlice500ms(void)
 
     if(gCurrentFunction != FUNCTION_TRANSMIT && !FUNCTION_IsRx()
     #ifdef ENABLE_K10      /* the phone is listening: sleeping would cut its BLE module off */
-        && !K10_PROTO_SiActive() && !K10_AUDIO_IsOn()
+        && !K10_AUDIO_IsOn()
     #endif
     #ifdef ENABLE_AIRCOPY
         && gScreenToDisplay != DISPLAY_AIRCOPY
@@ -2582,7 +2598,9 @@ void APP_TimeSlice500ms(void)
 #endif
 
     BATTERY_TimeSlice500ms();
+#ifndef SCANNER_IS_APP
     SCANNER_TimeSlice500ms();
+#endif
     UI_MAIN_TimeSlice500ms();
 
 #ifdef ENABLE_DTMF_CALLING
@@ -2641,15 +2659,17 @@ static void TX1750_Off(void)
 static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
 #ifdef ENABLE_K10
-    /* any key ends 0x02C9 / Si4732 / the APRS popup and does nothing else, its release neither;
-     * PTT ends the Si4732 and transmits */
+    /* any key ends 0x02C9 / the APRS popup and does nothing else, its release neither;
+     * left and right turn the pages of the popup, PTT transmits over it */
     static KEY_Code_t endKey = KEY_INVALID;
-    if (K10_PROTO_CalTxActive() || K10_PROTO_SiActive() || K10_APRS_PopupOn()) {
+    if (K10_PROTO_CalTxActive() || K10_APRS_PopupOn()) {
         const bool talk = Key == KEY_PTT && !K10_PROTO_CalTxActive();
         if (bKeyPressed) {
             K10_PROTO_StopTx();
-            K10_PROTO_SiStop();
-            K10_APRS_PopupClose();
+            if (Key != KEY_UP && Key != KEY_DOWN)
+                K10_APRS_PopupClose();
+            else if (!bKeyHeld)
+                K10_APRS_PopupTurn((Key == KEY_UP) == (gEeprom.SET_NAV != 0) ? 1 : -1);
             endKey = talk ? KEY_INVALID : Key;
         }
         if (!talk || !bKeyPressed)
@@ -2660,11 +2680,6 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             endKey = KEY_INVALID;
         if (same)
             return;
-    }
-    /* the set-time screen (menu): digits, left/right, MENU, EXIT */
-    if (gScreenToDisplay == DISPLAY_MAIN && K10_Clock_EditKey(Key, bKeyPressed, bKeyHeld)) {
-        gUpdateDisplay = true;
-        return;
     }
 #endif
 #ifdef ENABLE_FEAT_F4HWN_SLEEP

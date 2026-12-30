@@ -24,6 +24,9 @@
     #include "app/fm.h"
 #endif
 #include "app/uart.h"
+#ifdef ENABLE_K10
+#include "ui/multiboot.h"
+#endif
 #ifdef ENABLE_AIRCOPY_UART
 #include "app/aircopy.h"
 #endif
@@ -43,6 +46,7 @@
 #include "driver/k10_ble.h"
 #include "driver/k10_crash.h"
 #include "stack_usage.h"
+#include "app/k10_aprs.h"
 #include "app/k10_audio.h"
 #include "app/k10_clock.h"
 #include "app/k10_proto.h"
@@ -76,6 +80,7 @@
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     #include "apps/app_overlay.h"
+#include "apps/app_config_proxy.h"
 #include "apps/sat_pass.h"
 #endif
 
@@ -216,12 +221,12 @@ typedef union
 
 #if defined(ENABLE_UART)
     static uint32_t UART_Timestamp;
-    APP_LENT static UART_Command_t UART_Command;
+    APP_LENT_IDLE static UART_Command_t UART_Command;
     static uint16_t gUART_WriteIndex;
 #endif
 #if defined(ENABLE_USB)
     static uint32_t VCP_Timestamp;
-    APP_LENT static UART_Command_t VCP_Command;
+    APP_LENT_IDLE static UART_Command_t VCP_Command;
     uint16_t VCP_ReadIndex;   /* also read by overlay apps (app_overlay.c) */
 #endif
 #if defined(ENABLE_K10)
@@ -240,14 +245,24 @@ typedef union
     {
         return (id >= 0x02BCu && id <= 0x02E1u) || id == 0x05DDu ||
                id == 0x0514u || id == 0x051Bu || id == 0x051Du ||
+               (id >= 0x0720u && id <= 0x076Au) ||    /* firmware slots, app pool: the phone sends them plain */
                id == 0x07A0u || id == 0x07A2u ||
                (id >= 0x07C0u && id <= 0x07E0u) ||
-               id == 0x07E4u                          /* module hook */
+               id == 0x07E4u ||                       /* module hook */
+               id == 0x07EAu                          /* settings of the apps */
 #ifdef ENABLE_K10_BLE_DEBUG
                || id == 0x07E8u                       /* link diagnostics */
 #endif
                ;
     }
+#endif
+
+#if defined(ENABLE_UART) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+void UART_DiscardInput(void)
+{
+    gUART_WriteIndex = sizeof(UART_DMA_Buffer) -
+                       LL_DMA_GetDataLength(DMA1, DMA_CHANNEL);
+}
 #endif
 
 // static bool     bIsEncrypted = true;
@@ -261,7 +276,7 @@ static bool gVcpPlain;
 #endif
 static void SendReply_VCP(void *pReply, uint16_t Size)
 {
-    static uint8_t VCP_ReplyBuf[MAX_REPLY_SIZE + sizeof(Header_t) + sizeof(Footer_t)]
+    APP_LENT_IDLE static uint8_t VCP_ReplyBuf[MAX_REPLY_SIZE + sizeof(Header_t) + sizeof(Footer_t)]
         __attribute__((aligned(4)));
 
     // !!
@@ -424,6 +439,12 @@ static void SendVersion(uint32_t Port)
     REPLY_0514_t Reply;
 
     Reply.Data.Padding[0] = Reply.Data.Padding[1] = 0;
+#ifdef ENABLE_K10
+    /* bit 0: this port, with MyCall and command 0x07EA (the phone apps, the CHIRP driver);
+     * bit 1: the app pool and command 0x072A. Not
+     * 2, 2: that is the author's own UV-K10 Pro firmware, which numbers the key actions otherwise. */
+    Reply.Data.Padding[1] = 3;
+#endif
     Reply.Header.ID = gVersionReplyId;
     gVersionReplyId = 0x0515;
     Reply.Header.Size = sizeof(Reply.Data);
@@ -1112,17 +1133,20 @@ static void k10_reply(uint32_t Port, uint16_t id, uint8_t *r, uint16_t len)
     SendReply(Port, r, (uint16_t)(len + 4u));
 }
 
+#define APRS_FWD_MAX 160u
+static uint8_t sReply[4 + 4 + APRS_FWD_MAX] __attribute__((aligned(4)));     /* k10_reply queues or sends it at once */
+
 /* 0x02E1: every decoded APRS frame goes to the connected phone (stock 0x8003644:
  * u16 length, 2 pad bytes, 128 B of AX.25 without FCS) */
 void UART_K10_ForwardAprs(const uint8_t *f, uint16_t n)
 {
     if (!K10_BLE_IsEnabled() || !K10_BLE_Linked())
         return;
+    uint8_t *const r = sReply;
     /* up to 128 bytes the reply has the stock length. Longer ones as they are, as far as they fit
      * one notification with the frame around them (182 B) */
-    static uint8_t r[4 + 4 + 160] __attribute__((aligned(4)));
-    if (n > 160u) n = 160u;
-    memset(r, 0, sizeof(r));
+    if (n > APRS_FWD_MAX) n = APRS_FWD_MAX;
+    memset(r, 0, 4 + 4 + 128);
     r[4] = (uint8_t)n; r[5] = (uint8_t)(n >> 8);
     memcpy(r + 8, f, n);
     k10_reply(UART_PORT_BLE, 0x02E1, r, n > 128u ? (uint16_t)(n + 4u) : 0x84u);
@@ -1130,15 +1154,17 @@ void UART_K10_ForwardAprs(const uint8_t *f, uint16_t n)
 
 static bool K10_StockCommand(uint32_t Port, uint8_t *b)
 {
-    static uint8_t r[4 + 8 + 128] __attribute__((aligned(4)));
-    const uint16_t id = rd16(b);
+    uint8_t *const r = sReply;
+    const uint16_t id = rd16(b), len = rd16(b + 2);
     memset(r, 0, 16);
 
     switch (id) {
     case 0x02BC:    /* handshake: session, UTC, [phone position] -> 0x02BD version */
+        if (len < 8u)       /* here and below: what a short one lacks is the command before it */
+            return true;
         *k10_ts(Port) = rd32(b + 4);
         K10_Clock_FromHost(rd32(b + 8));
-        if (rd16(b + 2) >= 24 && b[12] == 1)    /* lat/lon ddmm.mmmm x 10000, 13/14 = N/S, E/W */
+        if (len >= 24 && b[12] == 1)    /* lat/lon ddmm.mmmm x 10000, 13/14 = N/S, E/W */
             K10_GPS_SetPhonePos(rd32(b + 16), (char)b[13], rd32(b + 20), (char)b[14]);
         gSerialConfigCountDown_500ms = 12;
         gVersionReplyId = 0x02BD;
@@ -1147,6 +1173,8 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
 
     case 0x02D7:    /* enter remote / calibration session -> 0x02BD. Unlike K5
                      * 0x052F it leaves dual watch / RX mode / VFO choice alone. */
+        if (len < 4u)
+            return true;
         K10_PROTO_StopTx();
         gK10Session = true;
         *k10_ts(Port) = rd32(b + 4);
@@ -1157,7 +1185,7 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
     case 0x02C3: {  /* read external flash, physical: addr, size <= 128, session (whole 4 MiB) */
         const uint32_t addr = rd32(b + 4);
         const uint16_t n    = rd16(b + 8);
-        if (rd32(b + 12) != *k10_ts(Port) || n > 128 || addr >= PY25Q16_TOTAL_SIZE || addr + n > PY25Q16_TOTAL_SIZE)
+        if (len < 12u || rd32(b + 12) != *k10_ts(Port) || n > 128 || addr >= PY25Q16_TOTAL_SIZE || addr + n > PY25Q16_TOTAL_SIZE)
             return true;
         memcpy(r + 4, b + 4, 4);
         r[8] = (uint8_t)n; r[9] = (uint8_t)(n >> 8);
@@ -1169,11 +1197,11 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
     case 0x02C5: {  /* write external flash, physical: addr, size, flag, session, data */
         const uint32_t addr = rd32(b + 4);
         const uint16_t n    = rd16(b + 8);
-        /* below the stock device info, or the free 0x300000-0x3FFFFF (satellite pass
-         * tables, Sat TX picture) */
+        /* below the stock device info, or the fixed blocks from 0x300000 (Sat TX
+         * picture, satellite pass tables, Si4732 channels); the rest is the app pool */
         const bool low = addr < 0x1FF000u && n <= 0x1FF000u - addr;
-        const bool high = addr >= 0x300000u && addr <= PY25Q16_TOTAL_SIZE && n <= PY25Q16_TOTAL_SIZE - addr;
-        if (rd32(b + 12) != *k10_ts(Port) || !(low || high) || n + 12u > rd16(b + 2))
+        const bool high = addr >= MB_K10_FIXED_BASE && addr <= MB_K10_HOST_END && n <= MB_K10_HOST_END - addr;
+        if (n + 12u > len || rd32(b + 12) != *k10_ts(Port) || !(low || high))
             return true;
         if (APP_OverlayRunning()) {
             /* the phone's shortwave stations, with SW Radio open: its code is in the sector
@@ -1224,7 +1252,7 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
 
     case 0x02C7:    /* RX calibration: freq Hz, 6 squelch thresholds, crystal */
     case 0x02DF:    /* the same, frequency only */
-        if (!gK10Session)
+        if (!gK10Session || len < (id == 0x02C7 ? 18u : 4u))
             return true;
         if (id == 0x02C7) {
             const int16_t x = (int16_t)rd16(b + 20);
@@ -1236,7 +1264,7 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
         return true;
 
     case 0x02C9:    /* TX calibration: freq Hz, [bias], crystal, gain -> carrier */
-        if (!gK10Session)
+        if (!gK10Session || len < 9u)
             return true;
         K10_PROTO_CalTx(rd32(b + 4), b[8] == 1 ? (int16_t)b[9] : -1, b[12], (int16_t)rd16(b + 10));
         k10_reply(Port, 0x02CA, r, 0);
@@ -1244,7 +1272,7 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
 
     case 0x02D9:    /* Si4732 (AM) tune + REFCLK_FREQ calibration (u16 at +8) */
     case 0x02E0:    /* tune only */
-        if (!gK10Session)
+        if (!gK10Session || len < (id == 0x02D9 ? 6u : 4u))
             return true;
         {
             const uint16_t ref = rd16(b + 8);
@@ -1254,15 +1282,16 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
         return true;
 
     case 0x02DB:    /* Si4732 RSQ: +4 SNR dB, +5 RSSI dBuV; no reply without the chip */
-        if (!K10_PROTO_SiRsq(&r[5], &r[4]))
+        if (!K10_PROTO_SiActive())
             return true;
+        r[4] = K10_PROTO_Si()->Snr;
+        r[5] = K10_PROTO_Si()->Rssi;
         k10_reply(Port, 0x02DC, r, 4);
         return true;
 
     case 0x02DD: {  /* transmit the phone's AX.25 frame (u16 length, data at +8) */
-        const uint16_t n = rd16(b + 4);
-        (void)n;
-        r[4] = 1;               /* no resident AFSK TX: APRS lives in the apps */
+        const uint16_t n = len >= 4u ? rd16(b + 4) : 0u;    /* 0: what became of the last one */
+        r[4] = n + 4u > len && n ? K10_PHONE_FRAME : K10_APRS_Phone(b + 8, n, &r[5]);
         k10_reply(Port, 0x02DE, r, 4);
         return true;
     }
@@ -1481,6 +1510,23 @@ void UART_HandleCommand(uint32_t Port)
             SendReply(Port, &Reply, sizeof(Reply));
             break;
         }
+
+#ifdef ENABLE_K10
+        case 0x072A: // choose the firmware (ui/multiboot.h): slot, op, u32 session -> slot, status, running slot, its settings bank
+        {
+            if (pUART_Command->Header.Size < 6u) break;
+            gSerialConfigCountDown_500ms = 12;
+            const uint8_t *const d = pUART_Command->Data;
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Slot, Status, Running, Bank;
+            } Reply = { { 0x072B, 4 }, d[0], MB_ERR_AUTH, MB_GetRunningSlot(), MB_GetActiveBank() };
+            if (*k10_ts(Port) == rd32(d + 2))
+                Reply.Status = MB_HostCommand(d[0], d[1]);
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+#endif
 
         case 0x0728: // config reset: wipe the 64 KiB of a config bank (1..4)
         {
@@ -1853,14 +1899,15 @@ void UART_HandleCommand(uint32_t Port)
             const uint8_t op = pUART_Command->Header.Size ? pUART_Command->Data[0] : 0xFF;
             struct __attribute__((packed)) {
                 Header_t Header;
-                uint8_t  Status;        /* 0 ok, 2 no phone linked, 3 the app is too old: op 1 is the format up to 1.3.6 */
+                uint8_t  Status;        /* 0 ok, 2 no phone linked, 3 unknown */
                 uint8_t  Audio[8];      /* on, capturing, seq, waiting, dropped u16, sent u16 */
                 uint8_t  Hooked;        /* the module runs the 15 ms hook */
                 uint8_t  Duplex;        /* 1: a command does not hold the audio up */
                 uint8_t  App;           /* an overlay app runs, no audio until it ends: 1 it transmits, no
                                          * hook now either; 2 the hook is taken, the app stops for 3 s.
-                                         * Sat works with the phone: 0, as on the main screen */
-            } Reply = { { 0x07E1, 12 }, 0, { 0 }, 0, 1, k10_app_state() };
+                                         * Sat and SW Radio work with the phone: 0, as on the main screen */
+                uint8_t  Ops;           /* bit n: op n can be had now. From 2.0.0x12 */
+            } Reply = { { 0x07E1, 13 }, 0, { 0 }, 0, 1, k10_app_state(), 0x0A };
             if (op == 0xFE) {   /* why it restarted last (K10_Crash_t), and the free stack at worst */
                 struct __attribute__((packed)) {
                     Header_t    Header;
@@ -1872,23 +1919,23 @@ void UART_HandleCommand(uint32_t Port)
                 SendReply(Port, &R, sizeof(R));
                 break;
             }
-            if (op == 1)
+            if (op == 0 || op == 1 || op == 3)
+                Reply.Status = K10_AUDIO_Set(op);
+            else if (op != 0xFF)
                 Reply.Status = 3;
-            else if (op == 0 || op == 3)
-                Reply.Status = K10_AUDIO_Set(op == 3);
             K10_AUDIO_Status(Reply.Audio);
             Reply.Hooked = K10_BLE_Hooked();
             SendReply(Port, &Reply, sizeof(Reply));
             break;
         }
 #ifdef ENABLE_K10_BLE_DEBUG
-        case 0x07E8: // K10 BLE link diagnostics -> 0x07EA: BLE commands handled u16, last ID u16, K10_BLE_Diag 32 B
+        case 0x07E8: // K10 BLE link diagnostics -> 0x07EE: BLE commands handled u16, last ID u16, K10_BLE_Diag 32 B
         {
             struct __attribute__((packed)) {
                 Header_t Header;
                 uint16_t Count, LastId;
                 uint8_t  Diag[32];
-            } Reply = { { 0x07EA, 36 }, gBleCmdCount, gBleLastId, { 0 } };
+            } Reply = { { 0x07EE, 36 }, gBleCmdCount, gBleLastId, { 0 } };
             K10_BLE_Diag(Reply.Diag);
             SendReply(Port, &Reply, sizeof(Reply));
             break;
@@ -1905,11 +1952,47 @@ void UART_HandleCommand(uint32_t Port)
             Reply.Header.Size = K10_BLE_InjectCmd(pUART_Command->Data, pUART_Command->Header.Size, Reply.Data, &run);
             SendReply(Port, &Reply, sizeof(Reply));
             if (run) {
-                K10_AUDIO_Set(false);   /* the phone goes away meanwhile */
+                K10_AUDIO_Set(0);       /* the phone goes away meanwhile */
                 K10_BLE_InjectRun();
             }
             break;
         }
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+        case 0x07EA: // K10 settings of the apps and MyCall -> 0x07EB: u8 op (0 read, 1 write), u8 length,
+                     // u32 session, app_config_proxy_t (empty name: MyCall), the bytes of a write
+        {
+            const uint8_t *const d = pUART_Command->Data;
+            const uint16_t size = pUART_Command->Header.Size;
+            if (size < 6u + sizeof(app_config_proxy_t)) break;
+            gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
+            app_config_proxy_t proxy;
+            uint32_t ts;
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t  Status;                /* APP_OK, APP_ERR_*: MAGIC = not installed */
+                uint8_t  Size;                  /* the bytes now stored */
+                uint8_t  Data[APP_CONFIG_PROXY_MAX];
+            } Reply;
+            memset(&Reply, 0, sizeof(Reply));
+            memcpy(&ts, d + 2, sizeof(ts));
+            memcpy(&proxy, d + 6, sizeof(proxy));
+            uint8_t len = d[0] ? d[1] : sizeof(Reply.Data);
+            if (ts != mb_port_timestamp(Port))
+                Reply.Status = APP_ERR_AUTH;
+            else if (len > sizeof(Reply.Data) || (d[0] && size < 6u + sizeof(proxy) + len))
+                Reply.Status = APP_ERR_SIZE;
+            else {
+                if (d[0])
+                    memcpy(Reply.Data, d + 6 + sizeof(proxy), len);
+                Reply.Status = APP_HostConfig(d[0] != 0u, &proxy, Reply.Data, &len);
+            }
+            Reply.Header.ID   = 0x07EB;
+            Reply.Size        = Reply.Status == APP_OK ? len : 0u;
+            Reply.Header.Size = 2u + Reply.Size;
+            SendReply(Port, &Reply, sizeof(Reply.Header) + Reply.Header.Size);
+            break;
+        }
+#endif
         case 0x07D4: // the satellite pass for the Sat app (apps/sat_pass.h) -> 0x07D5 status
         case 0x07D2: // K10 Reload F4HWN Settings & Channels from Flash without reboot
         {
@@ -1928,15 +2011,11 @@ void UART_HandleCommand(uint32_t Port)
         }
         case 0x07D6: // K10 Si4732 Remote Control (FM/AM/LSB/USB, BFO, BW, AGC, Vol, RSQ) -> 0x07D7
         {
-            struct __attribute__((packed)) {
-                Header_t       Header;
-                K10_SiStatus_t Data;
-            } Reply;
-            Reply.Header.ID   = 0x07D7;
-            Reply.Header.Size = sizeof(Reply.Data);
+            const uint16_t id = (uint16_t)(pUART_Command->Header.ID + 1u);
+            K10_SiStatus_t st;
             K10_AUDIO_Hold(false);
-            K10_PROTO_SiRemote(pUART_Command->Data, pUART_Command->Header.Size, &Reply.Data);
-            SendReply(Port, &Reply, sizeof(Reply));
+            if (K10_PROTO_SiRemote(Port, id, pUART_Command->Data, pUART_Command->Header.Size, &st))
+                UART_K10_SiReply(Port, id, &st, sizeof(st));        /* else SW Radio does it first */
             break;
         }
 #endif
@@ -1945,7 +2024,7 @@ void UART_HandleCommand(uint32_t Port)
         // ---- overlay-app slot management ("Apps") -------------------------
         // Parallels the firmware-slot family (0x072x); targets the external-flash
         // Apps region. External flash only, never brick-critical.
-        case 0x0730: // app slot info: read the 64-byte header only
+        case 0x0730: // app slot info: header + persistent logical App Index order
         {
             if (pUART_Command->Header.Size < 1u) break;   // needs Data[0] (slot)
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
@@ -1958,17 +2037,20 @@ void UART_HandleCommand(uint32_t Port)
                 uint8_t  Slot;
                 uint8_t  Status;
                 uint8_t  Hdr[sizeof(app_header_t)];
+                uint8_t  Order;
             } Reply;
             Reply.Header.ID   = 0x0731;
-            Reply.Header.Size = 2 + sizeof(app_header_t);
+            Reply.Header.Size = 3 + sizeof(app_header_t);
             Reply.Slot        = slot;
             Reply.Status      = status;
             memcpy(Reply.Hdr, &hdr, sizeof(hdr));
+            Reply.Order       = APP_SlotOrder(slot);
             SendReply(Port, &Reply, sizeof(Reply));
             break;
         }
 
-        case 0x0732: // app slot erase: Data[1] 0 preserves settings, 1 replaces the exact slot
+        case 0x0732: // app slot erase: Data[1] 0 preserves settings, 1 replaces the exact slot,
+                     // 2 erases the pages the slot's map lists (written just before)
         {
             if (pUART_Command->Header.Size < 6u) break;   // needs Data[0] slot + Data[2..5] timestamp
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
@@ -1981,8 +2063,10 @@ void UART_HandleCommand(uint32_t Port)
             uint8_t status;
             if (ts != mb_port_timestamp(Port))
                 status = APP_ERR_AUTH;
-            else if (flags > 1u)
+            else if (flags > 2u)
                 status = APP_ERR_SIZE;
+            else if (flags == 2u)
+                status = APP_SlotErasePages(slot);
             else
                 status = APP_SlotErase(slot, flags == 0u);
             struct __attribute__((packed)) {
@@ -1998,7 +2082,7 @@ void UART_HandleCommand(uint32_t Port)
             break;
         }
 
-        case 0x0734: // app slot write: program bytes at slot+offset (pre-erased)
+        case 0x0734: // app slot write: program bytes at a logical slot offset (pre-erased)
         {
             if (pUART_Command->Header.Size < 12u)
                 break;
@@ -2040,6 +2124,7 @@ void UART_HandleCommand(uint32_t Port)
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
             uint8_t  slot = pUART_Command->Data[0];
             uint8_t  status = APP_ValidateSlot(slot, NULL);
+            (void)APP_SlotEnsureOrder(slot);
             // Also when refused: an incompatible app is installed and listed all the same.
             APP_NotifySlotChanged();
             struct __attribute__((packed)) {
@@ -2055,7 +2140,37 @@ void UART_HandleCommand(uint32_t Port)
             break;
         }
 
-        case 0x0760: // app slot read: bounded access within one 8 KiB slot
+        case 0x076A: // set one slot's 0-based logical App Index order
+        {
+            if (pUART_Command->Header.Size != 6u) break;
+            gSerialConfigCountDown_500ms = 12;
+            const uint8_t slot  = pUART_Command->Data[0];
+            const uint8_t order = pUART_Command->Data[1];
+            const uint32_t ts = (uint32_t)pUART_Command->Data[2]
+                              | ((uint32_t)pUART_Command->Data[3] << 8)
+                              | ((uint32_t)pUART_Command->Data[4] << 16)
+                              | ((uint32_t)pUART_Command->Data[5] << 24);
+            uint8_t status = ts == mb_port_timestamp(Port)
+                ? APP_SlotSetOrder(slot, order)
+                : APP_ERR_AUTH;
+            if (status == APP_OK)
+                APP_NotifySlotChanged();
+            struct __attribute__((packed)) {
+                Header_t Header;
+                uint8_t Slot;
+                uint8_t Status;
+                uint8_t Order;
+            } Reply;
+            Reply.Header.ID   = 0x076B;
+            Reply.Header.Size = 3u;
+            Reply.Slot        = slot;
+            Reply.Status      = status;
+            Reply.Order       = order;
+            SendReply(Port, &Reply, sizeof(Reply));
+            break;
+        }
+
+        case 0x0760: // app slot read: logical slot offset, through the slot's page map
         {
             if (pUART_Command->Header.Size != 12u) break;
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
@@ -2115,16 +2230,29 @@ void UART_HandleCommand(uint32_t Port)
 }
 
 #if defined(ENABLE_K10)
+void UART_K10_SiReply(uint32_t port, uint16_t id, const void *p, uint8_t n)      /* n up to 64 */
+{
+    struct __attribute__((packed)) { Header_t Header; uint8_t Data[64]; } Reply = { { id, n }, { 0 } };
+    memcpy(Reply.Data, p, n);
+    SendReply(port, &Reply, (uint16_t)(sizeof(Header_t) + n));
+}
+
 /* While an overlay app runs its code sits in the flash sector cache, and the
- * receiver is the app's: only commands that neither write flash (but the passes of
- * the Sat app) nor retune are answered. The others are dropped, not kept for later (the phone's request
+ * receiver is the app's: only commands that neither write flash nor retune are
+ * answered. The others are dropped, not kept for later (the phone's request
  * has timed out by then). The phone reconnects after five silent commands. */
 void UART_K10_AppCommands(void)
 {
     K10_BLE_ModalTick();
     if (APP_PhoneWelcome() == APP_PHONE_SW) {
-        K10_PROTO_SiTick10ms();
-        if (!K10_PROTO_SiActive())      /* stopped, SW Radio is about to end: the main screen answers the rest */
+        /* Not started yet, or about to end: the main screen answers the rest. Not for ever: an app
+         * that hung there made the radio deaf to the phone. seen: it has just been opened */
+        static uint32_t idle, seen;
+        const uint32_t now = SCHEDULER_GetTick10ms();
+        if (K10_PROTO_SiActive() || now - seen > 100u)
+            idle = now;
+        seen = now;
+        if (!K10_PROTO_SiActive() && now - idle < 500u)
             return;
     }
     K10_AUDIO_Service10ms();
@@ -2139,6 +2267,8 @@ void UART_K10_AppCommands(void)
         UART_HandleCommand(UART_PORT_BLE);
         break;
     case 0x02C5:    /* write flash: its stations */
+    case 0x02DB:    /* the stock app's signal and tuning */
+    case 0x02E0:
     case 0x07D6:    /* the Si4732: SW Radio only */
         if (APP_PhoneWelcome() == APP_PHONE_SW)
             UART_HandleCommand(UART_PORT_BLE);
@@ -2148,6 +2278,7 @@ void UART_K10_AppCommands(void)
     case 0x02C3:    /* read flash */
     case 0x02CF:    /* RSSI */
     case 0x02D1:    /* battery */
+    case 0x02DD:    /* an APRS frame: with the app APRS open, that sends it */
     case 0x07E0:    /* receive audio: at once in Sat, else when the app has ended */
         UART_HandleCommand(UART_PORT_BLE);
         break;

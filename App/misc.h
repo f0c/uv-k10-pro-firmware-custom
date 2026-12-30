@@ -333,6 +333,9 @@ extern volatile uint16_t     gDualWatchCountdown_10ms;
 extern bool                  gDualWatchActive;
 
 extern volatile uint8_t      gSerialConfigCountDown_500ms;
+#ifdef ENABLE_K10
+extern uint8_t               gK10SaveDue;     // the settings are saved when it has counted down, 500 ms each
+#endif
 
 extern volatile bool         gNextTimeslice_500ms;
 
@@ -378,7 +381,11 @@ extern uint8_t               gReducedService;
 extern uint8_t               gBatteryVoltageIndex;
 
 // we are searching CTCSS/DCS inside RX ctcss/dcs menu
+#if defined(ENABLE_K10) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+enum { gCssBackgroundScan = 0 };        /* the search for the menu runs in the Freq Scan app */
+#else
 extern bool         gCssBackgroundScan;
+#endif
 
 
 enum

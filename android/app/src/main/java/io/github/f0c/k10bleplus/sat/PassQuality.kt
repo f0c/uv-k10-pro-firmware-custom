@@ -28,6 +28,14 @@ data class PassQuality(
     companion object {
         const val USABLE_EL_DEG = 10.0
 
+        fun rate(v: Terrain.Visibility): PassQuality =
+            PassQuality(v.aboveSec, v.samples.count { it.visible && it.el >= USABLE_EL_DEG } * v.stepSec, v.samples.filter { it.visible }.maxOfOrNull { it.el } ?: 0.0)
+
+        /** With the hills around the place: only what stands above them counts. */
+        fun rate(pass: SatellitePass, obsLat: Double, obsLon: Double, horizon: Terrain.Horizon?): PassQuality =
+            if (horizon == null) rate(pass, obsLat, obsLon)
+            else rate(Terrain.visibility(pass.aosMs, pass.losMs, horizon) { t -> SatelliteEngine.lookAngle(pass.satellite, t, obsLat, obsLon)?.let { it.azimuthDeg to it.elevationDeg } })
+
         fun rate(pass: SatellitePass, obsLat: Double, obsLon: Double): PassQuality {
             val stepMs = 15_000L
             var above = 0.0

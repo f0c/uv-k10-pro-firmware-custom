@@ -1,277 +1,304 @@
 #!/usr/bin/env python3
-"""Run the built SSTV overlay (sstv.elf, Thumb, Cortex-M0+) in Unicorn with a
-stubbed app_api_t and an emulated SysTick and ADC, and check it against
-model.py: the TX tone sequence (REG_71 writes) and the received picture, pixel
-for pixel, for a few channel cases.
+"""Runs the built SSTV overlay (sstv.elf, Thumb) in Unicorn: a stubbed service
+table, a cycle clock, an ADC fed with SSTV audio, and a flash that behaves as the
+radio's (an erase runs on for 45 ms, a page program takes 0.7 ms, programming only
+clears bits). Checks what the app stores in the picture containers against the
+picture sent, and what it sends against the mode's tones.
 
-Time T (48 MHz cycles) advances on every cycle-clock read (K cycles) and on the
-stubbed services that cost time on the radio (key scan, blits, delays), so the
-key/screen slots skip samples as on the radio.
-
-  python3 -m venv venv && venv/bin/pip install unicorn pyelftools
-  venv/bin/python emu.py [DIR]    DIR holds sstv.elf and sstv_assets.bin (default ..)
+  python emu.py            needs unicorn, pyelftools, numpy
 """
-import struct, sys
+import os, struct, sys, zlib
+import numpy as np
 from unicorn import *
 from unicorn.arm_const import *
 from elftools.elf.elffile import ELFFile
+HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.join(HERE, "..")
+sys.dont_write_bytecode = True; sys.path.insert(0, HERE)
+import modes as M
+FS, SIM = 9600, 48000
+W = 320
 
-import os
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-sys.dont_write_bytecode = True
-import model as m
+# ---------------------------------------------------------------- pictures ---
+def photo(h=256):
+    y, x = np.mgrid[0:h, 0:W] / 1.0; y *= 256 / h
+    a = np.stack([128 + 100 * np.sin(x / 40) + 20 * np.sin(y / 9), 128 + 90 * np.sin(y / 50 + x / 90),
+                  128 + 100 * np.cos(x / 70 - y / 45)], 2)
+    s = 256 / h
+    def box(y0, y1, x0, x1, c): a[int(y0 / s):int(y1 / s), x0:x1] = c
+    box(60, 120, 80, 140, [220, 40, 40]); box(100, 180, 180, 260, [30, 60, 210])
+    box(30, 60, 200, 300, [250, 250, 250]); box(190, 230, 40, 120, [10, 10, 10])
+    return np.clip(a, 0, 255)
+def ycc(a):
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]; y = .299 * r + .587 * g + .114 * b
+    return np.stack([y, 128 + .564 * (b - y), 128 + .713 * (r - y)], -1)
+def rgb(y, cb, cr):
+    return np.clip(np.stack([y + 1.402 * (cr - 128), y - .344 * (cb - 128) - .714 * (cr - 128), y + 1.772 * (cb - 128)], -1), 0, 255)
+def psnr(a, b): return 10 * np.log10(255 ** 2 / max(np.mean((a - b) ** 2), 1e-9))
+def blob(a):                             # a picture as a container holds it
+    h = a.shape[0]; c = ycc(a); o = bytearray()
+    q = lambda v: np.clip(np.round(v), 0, 255).astype(np.uint8).tobytes()
+    for p in range(h // 2):
+        o += q(c[2 * p, :, 0]) + q(c[2 * p + 1, :, 0])
+        for k in (1, 2): o += q(c[2 * p:2 * p + 2, :, k].reshape(2, W // 2, 2).mean((0, 2)))
+    return struct.pack("<IHHIII12s32s", 0x5049434B, h, h, 1, 0, 0, b"", b"test card").ljust(256, b"\xff") + bytes(o)
+def stored(d):                           # and back
+    magic, lines, got, seq, utc, freq, mode, title = struct.unpack_from("<IHHIII12s32s", d)
+    if magic != 0x5049434B: return None
+    p = np.frombuffer(d[256:256 + lines // 2 * 960], np.uint8).reshape(-1, 960).astype(float)
+    y = p[:, :640].reshape(-1, W); cb = p[:, 640:800].repeat(2, 0).repeat(2, 1); cr = p[:, 800:].repeat(2, 0).repeat(2, 1)
+    return dict(lines=lines, got=got, seq=seq, freq=freq, mode=mode.split(b"\0")[0].decode(), rgb=rgb(y, cb, cr))
 
-BUILD = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..")
-K = 1500                                  # cycles per SysTick read (< a 5000-cycle sample slot)
-BLIT_PAGE = 72000                         # one LCD page: 128 B x ~11.25 us (1.5 ms)
-
-API_NAMES = """fb display_clear status_clear draw_line draw_rect print_bold print_tiny
-blit_full blit_line blit_status get_key delay_ms play_tone led print_normal
-print_inverse display_freq rssi_dbm bk_read bk_write set_agc set_af audio_path
-prepare_tone play_tone_raw tones_off_rx rx_freq cfg_load cfg_save draw_battery
-battery_sample backlight_on backlight_update audio_scope status_line tx_state
-tx_set_params tx_tone tx_mute tx_end tx_carrier tx_freq boot_callsign print_string
-fm_enter fm_exit fm_set_freq fm_lo fm_hi fm_mute fm_valid fm_channels fm_state
-fm_commit nav_dir beam_prepare beam_leave beam_get beam_save beam_send beam_rx
-beam_rx_poll beam_draw ticks_ms rand32 asset_read idivmod uidivmod sys_edition
-sys_version sys_build_date sys_build_time sys_build_commit sys_flash_end sys_ram_end
-sys_battery_voltage sys_battery_type sys_battery_percent sys_storage_read
-sys_stack_free_now sys_stack_free_min append_i32 af_capture_open af_capture_sample
-af_capture_close cycles_48mhz draw_frequency append_u32 handoff handoff_read
-tx_prepare serial_read serial_write serial_ctl blit_page lcd_feed viewer_update""".split()
-API_SIZE = 4 + 4 * len(API_NAMES)
-assert API_SIZE == 392
-
-RAM, RAM_SZ = 0x20000000, 0x40000
-API = 0x20030000
-STUB = 0x20031000
-FB = 0x20032000          # 7 x 128
-SL = 0x20032400          # 128
-MAGIC = 0x20033000       # return address of app_main
-
-class Emu:
-    def __init__(self, adc=None, keys=None, logo=None):
-        self.adc = adc or []
-        self.keys = keys or (lambda emu: 19)
-        self.logo = logo or bytes(1024)
-        self.T = 0
-        self.writes = []        # (T, reg, value)
-        self.cfg = b"\xff\xff\xff\xff"   # erased: no saved picture
-        self.saved = None
-        self.assets = open(BUILD + "/sstv_assets.bin", "rb").read()
-        self.blits = 0
-        u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
-        u.mem_map(RAM, RAM_SZ)
-        for base in (0x40007000, 0x40012000, 0x40013000, 0x40021000, 0x50000000, 0xE000E000):
-            u.mem_map(base, 0x1000)
-        u.mem_write(0xE000E014, struct.pack("<I", 479999))
-        u.mem_write(0x40013008, struct.pack("<I", 3))  # SPI1 TXE | RXNE
-        with open(BUILD + "/sstv.elf", "rb") as f:
-            elf = ELFFile(f)
-            for seg in elf.iter_segments():
-                if seg["p_type"] == "PT_LOAD" and seg["p_filesz"]:
-                    u.mem_write(seg["p_paddr"], seg.data())
-            self.sym = {s.name: s["st_value"] for s in elf.get_section_by_name(".symtab").iter_symbols()}
-        tab = bytearray(struct.pack("<BBH", 1, 3, API_SIZE))
-        self.stubs = {}
-        for i, name in enumerate(API_NAMES):
-            if name == "fb":
-                tab += struct.pack("<I", FB)
-            elif name == "status_line":
-                tab += struct.pack("<I", SL)
+# ------------------------------------------------------------------- audio ---
+def transmit(mi, img, ppm=0, snr=None, seed=1, cut=None):
+    """ADC samples (9.6 kHz) of picture img(h) in mode mi through an FM audio path."""
+    name, vis, segs, w, periods, pre = M.MODES[mi]
+    pd = any(k == M.K_Y1 for k, _ in segs); H = periods * (2 if pd else 1)
+    a = img(H); c = ycc(a); f, d = [], []
+    def seg(fr, ms): f.append([fr]); d.append([ms])
+    seg(0, 300); seg(1900, 300); seg(1200, 10); seg(1900, 300); seg(1200, 30)
+    for i in range(8): seg(1100 if M.vis_byte(vis) >> i & 1 else 1300, 30)
+    seg(1200, 30)
+    if pre: seg(1200, pre)
+    for p in range(periods):
+        r = p * (2 if pd else 1)
+        for k, ms in segs:
+            if k >= M.K_ALT: seg((2300 if p & 1 else 1500) if k == M.K_ALT else k, ms); continue
+            if k in (M.K_Y, M.K_Y1): v = c[r + (k == M.K_Y1), :, 0]
+            elif k in (M.K_R, M.K_G, M.K_B): v = a[r, :, {M.K_R: 0, M.K_G: 1, M.K_B: 2}[k]]
             else:
-                a = STUB + 4 * i
-                u.mem_write(a, b"\x70\x47\x00\xbf")     # bx lr; nop
-                self.stubs[a] = name
-                tab += struct.pack("<I", a | 1)
-        u.mem_write(API, bytes(tab))
-        u.mem_write(MAGIC, b"\x00\xbf\x00\xbf")
-        u.hook_add(UC_HOOK_CODE, self.on_stub, begin=STUB, end=STUB + 4 * len(API_NAMES))
-        u.hook_add(UC_HOOK_MEM_READ, self.on_syst, begin=0xE000E018, end=0xE000E01B)
-        u.hook_add(UC_HOOK_MEM_READ, self.on_adc, begin=0x40012400, end=0x40012453)
-        u.hook_add(UC_HOOK_MEM_WRITE, self.on_spi, begin=0x4001300C, end=0x4001300F)
+                ch = {M.K_CR: 2, M.K_CB: 1, M.K_RB: 1 if p & 1 else 2}[k]; q = r & ~1
+                v = c[q:q + 2, :, ch].mean(0) if pd or k == M.K_RB else c[r, :, ch]
+            f.append(1500 + np.clip(v, 0, 255) * 800 / 255); d.append(np.full(W, ms / W))
+        if cut and p >= cut: break
+    seg(0, 1200)
+    f, e = np.concatenate(f), np.cumsum(np.concatenate(d)) * (1 + ppm * 1e-6)
+    n = int(e[-1] * SIM / 1000); fr = f[np.minimum(np.searchsorted(e, (np.arange(n) + .5) * 1000 / SIM), len(f) - 1)]
+    x = np.sin(2 * np.pi * np.cumsum(fr) / SIM) * 3000 * (fr > 0)
+    rnd = np.random.default_rng(seed)
+    if snr is not None: x = x + rnd.normal(0, 3000 / 2 ** .5 / 10 ** (snr / 20), n)
+    def iir(b, a, x):
+        try:
+            from scipy.signal import lfilter; return lfilter(b, a, x)
+        except ImportError:
+            y = np.empty(len(x)); z = [0.0] * (len(b) - 1)
+            for i, v in enumerate(x.tolist()):
+                o = b[0] * v + z[0]
+                for j in range(1, len(b)): z[j - 1] = b[j] * v - a[j] * o + (z[j] if j < len(z) else 0.0)
+                y[i] = o
+            return y
+    g = np.exp(-2 * np.pi * 300 / SIM); x = iir([g, -g], [1, -g], x)
+    k = 1 - np.exp(-1 / (SIM * 750e-6)); x = iir([k, 0], [1, k - 1], x) * np.sqrt(1 + (2 * np.pi * .75) ** 2)
+    t = np.tan(np.pi * 3000 / SIM); s = 1 / 2 ** .5; m = 1 / (1 + t / s + t * t)
+    x = iir([t * t * m, 2 * t * t * m, t * t * m], [1, 2 * (t * t - 1) * m, (1 - t / s + t * t) * m], x)
+    return np.clip(np.round(2048 + .065 * x[::5] + rnd.normal(0, 1, len(x[::5]))), 0, 4095).astype(int), a
 
-    def on_syst(self, u, access, addr, size, value, data):
-        self.T += K                         # the app's busy-wait loops advance time
-        u.mem_write(0xE000E018, struct.pack("<I", 479999 - self.T % 480000))
-
-    def on_adc(self, u, access, addr, size, value, data):
-        off = addr - 0x40012400
-        if off == 0x00:
-            u.mem_write(addr, struct.pack("<I", 2))
-        elif off == 0x50:
-            i = self.T // 5000
-            v = self.adc[i] if i < len(self.adc) else 2048
-            u.mem_write(addr, struct.pack("<I", v))
-
-    def on_spi(self, u, access, addr, size, value, data):
-        self.T += 512                       # one byte at SPI 750 kHz
-
-    def r(self, n):
-        return self.u.reg_read((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)[n])
-
-    def ret(self, v):
-        self.u.reg_write(UC_ARM_REG_R0, v & 0xFFFFFFFF)
-
-    def on_stub(self, u, addr, size, data):
-        name = self.stubs.get(addr)
-        if name is None:
-            return
-        if name == "get_key":
-            self.T += 19200
-            self.ret(self.keys(self))
-        elif name in ("blit_full",):          # 7 x 128 B at SPI 750 kHz (DIV64)
-            self.T += BLIT_PAGE * 7; self.blits += 1
-        elif name in ("blit_status", "blit_line", "blit_page"):
-            self.T += BLIT_PAGE
-        elif name == "delay_ms":
-            self.T += self.r(0) * 48000
-        elif name == "bk_write":
-            self.writes.append((self.T, self.r(0), self.r(1) & 0xFFFF))
-        elif name == "tx_tone":
-            self.writes.append((self.T, 0x71, m.reg71(self.r(0))))
-            self.T += 50 * 48000
-        elif name in ("display_clear",):
-            u.mem_write(FB, bytes(896))
-        elif name in ("status_clear",):
-            u.mem_write(SL, bytes(128))
-        elif name == "cycles_48mhz":          # the resident cycle clock (level 3)
-            self.T += K                       # the app's busy-wait loops advance time
-            self.ret(self.T)
-        elif name == "af_capture_sample":     # the resident PA4 capture (level 3)
-            i = self.T // 5000
-            self.ret(self.adc[i] if i < len(self.adc) else 2048)
-        elif name in ("append_i32", "append_u32"):
-            v = self.r(1)
-            if name == "append_i32":
-                v = struct.unpack("<i", struct.pack("<I", v))[0]
-            t = str(v).encode()
-            u.mem_write(self.r(0), t)
-            self.ret(self.r(0) + len(t))
-        elif name == "ticks_ms":              # the 10 ms SysTick interrupt count
-            self.ret(self.T // 480000 * 10)
-        elif name == "rx_freq":
-            self.ret(14450000)
-        elif name == "tx_state":
-            self.ret(0)
-        elif name == "cfg_load":
-            u.mem_write(self.r(0), self.cfg[: self.r(1)])
-        elif name == "cfg_save":
-            self.saved = bytes(u.mem_read(self.r(0), self.r(1)))
-        elif name == "asset_read":
-            off, buf, n = self.r(0), self.r(1), self.r(2)
-            d = self.assets[off:off + n]
-            u.mem_write(buf, d)
-            self.ret(len(d))
-        elif name == "idivmod":
-            n = struct.unpack("<i", struct.pack("<I", self.r(0)))[0]
-            d = struct.unpack("<i", struct.pack("<I", self.r(1)))[0]
-            q = m.cdiv(n, d)
-            rem = n - q * d if d else n
-            u.reg_write(UC_ARM_REG_R0, q & 0xFFFFFFFF)
-            u.reg_write(UC_ARM_REG_R1, rem & 0xFFFFFFFF)
-        elif name == "sys_storage_read":
-            a, buf, n = self.r(0), self.r(1), self.r(2)
-            flash = bytearray(0x12000)
-            flash[0x11008:0x11008 + 1024] = self.logo
-            u.mem_write(buf, bytes(flash[a:a + n]))
-        elif name in ("print_bold", "print_normal", "print_tiny", "print_inverse",
-                      "display_freq", "draw_battery", "battery_sample", "backlight_on",
-                      "backlight_update", "set_af", "audio_path", "tx_set_params",
-                      "tx_mute", "tx_end", "af_capture_open", "af_capture_close",
-                      "draw_frequency"):
-            pass
-        else:
-            raise RuntimeError("unexpected API call " + name)
-
+# ---------------------------------------------------------------- emulator ---
+def api_names():
+    """the function/pointer members of app_api_t, in order (App/apps/app_api.h)"""
+    import re
+    s = open(os.path.join(APP, "..", "app_api.h")).read()
+    s = re.sub(r"/\*.*?\*/", "", s, flags=re.S); s = s[s.index("struct app_api {"):]; s = s[s.index("{") + 1:s.index("\n}")]
+    s = re.sub(r"^#.*$", "", s, flags=re.M)
+    out = []
+    for m in s.split(";"):
+        m = " ".join(m.split())
+        if not m: continue
+        f = re.search(r"\(\*\s*(?:const\s+)?(\w+)\)\s*\(", m) or re.search(r"\(\*\s*(\w+)\)", m)
+        out.append(f.group(1) if f else re.search(r"(\w+)(?:\[\d*\])*$", m).group(1))
+    return out[out.index("api_size") + 1:]
+API_NAMES = api_names()
+RAM, API, STUB, FB, SL, END = 0x20000000, 0x20030000, 0x20031000, 0x20032000, 0x20032400, 0x20033000
+VMA = 0x20000280
+class Emu:
+    def __init__(self, adc=(), keys=None, boxes=(("TX1", 0), ("RX1", 1), ("RX2", 1), ("RX3", 1)), cfg=b"\xff" * 4, passes=()):
+        self.adc, self.keys, self.T = adc, keys or (lambda e: 19), 0
+        self.names = [b[0] for b in boxes]; self.rx = [b[1] for b in boxes]
+        self.box = [bytearray(os.urandom(4) + b"\0" * 0x1EFFC) for _ in boxes]     # old rubbish, no magic
+        self.tones, self.cfg, self.busy, self.late, self.waits, self.leaf = [], cfg, 0, 0, 0, None
+        self.shots, self.bad = [], 0
+        self.assets = open(APP + "/sstv_assets.bin", "rb").read()
+        self.leaves = [open(f"{APP}/leaf{i}.bin", "rb").read() for i in range(6)]
+        self.list = b"".join(struct.pack("<I", 0x31475053) + p for p in passes).ljust(1024, b"\xff"); self.tuned, self.reg, self.vfo, self.texts = [], {}, 14580000, []
+        u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS); u.mem_map(RAM, 0x40000)
+        elf = ELFFile(open(APP + "/sstv.elf", "rb"))
+        self.sym = {s.name: s["st_value"] for s in elf.get_section_by_name(".symtab").iter_symbols()}
+        u.mem_write(VMA, open(APP + "/sstv.bin", "rb").read())
+        self.win = VMA + 4096 - int(next(l for l in open(APP + "/build.sh") if l.startswith("LEAF_WIN_SIZE")).split("=")[1].split()[0], 16)
+        tab, self.stub = bytearray(struct.pack("<BBH", 17, 5, 4 + 4 * len(API_NAMES))), {}
+        for i, n in enumerate(API_NAMES):
+            if n in ("fb", "status_line"): tab += struct.pack("<I", FB if n == "fb" else SL); continue
+            a = STUB + 4 * i; u.mem_write(a, b"\x70\x47\x00\xbf"); self.stub[a] = n; tab += struct.pack("<I", a | 1)
+        u.mem_write(API, bytes(tab)); u.mem_write(END, b"\0\xbf\0\xbf")
+        u.hook_add(UC_HOOK_CODE, self.call, begin=STUB, end=STUB + 4 * len(API_NAMES))
+        self.next = self.sym["g"] + 140         # g.next, what the busy waits wait for (sstv.h)
+    def flash(self):                            # any flash access waits for a running erase
+        if self.T < self.busy: self.waits += 1; self.late = max(self.late, self.busy - self.T); self.T = self.busy
+    def rd(self, a, n): return bytes(self.u.mem_read(a, n))
+    def call(self, u, addr, size, data):
+        n = self.stub.get(addr)
+        if n is None: return
+        r = [u.reg_read(x) for x in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)]
+        i32 = lambda v: v - (1 << 32) if v >> 31 else v
+        ret = None
+        if n == "cycles_48mhz":                 # straight to the time waited for
+            w = i32((struct.unpack("<I", self.rd(self.next, 4))[0] - self.T) & 0xFFFFFFFF)
+            self.T += w - 1 if 60 < w < 48_000_000 * 3 else 60; ret = self.T   # - 1: the catch-up loop ends there
+        elif n == "af_capture_sample":
+            self.T += 900; i = self.T // 5000; ret = int(self.adc[i]) if i < len(self.adc) else 2048
+        elif n in ("idivmod", "uidivmod"):
+            a, b = (i32(r[0]), i32(r[1])) if n == "idivmod" else r[:2]
+            q = 0 if b == 0 else abs(a) // abs(b) * (1 if (a >= 0) == (b >= 0) else -1)
+            self.T += 180; u.reg_write(UC_ARM_REG_R1, (a - q * b) & 0xFFFFFFFF); ret = q
+        elif n == "get_key": self.T += 19200; ret = self.keys(self)
+        elif n == "ticks_ms": ret = self.T // 480000 * 10
+        elif n in ("blit_page", "blit_line", "blit_status"): self.T += 72000
+        elif n == "blit_full": self.T += 504000; self.shots.append(self.rd(SL, 128) + self.rd(FB, 896))
+        elif n == "delay_ms": self.T += r[0] * 48000
+        elif n == "asset_read": self.flash(); self.T += 1200 + r[2] * 20; u.mem_write(r[1], self.assets[r[0]:r[0] + r[2]]); ret = r[2]
+        elif n == "leaf_load":
+            self.flash()
+            if self.leaf != r[0]:
+                b = self.leaves[r[0]]; self.T += len(b) * 90; u.mem_write(self.win, b); u.ctl_remove_cache(self.win, self.win + 0x800); self.leaf = r[0]
+            ret = 1
+        elif n == "k10_pic":
+            op, at, buf, ln = r; s = at if op == 0 else at >> 24; off = at & 0xFFFFFF; ret = 0
+            if op == 0:
+                self.flash(); self.T += 3000 * max(1, len(self.box) - s)
+                if s >= len(self.box): ret = -1
+                else:
+                    ret = s
+                    if buf: u.mem_write(buf, bytes([self.rx[s]]) + self.names[s].encode().ljust(7, b"\0"))
+            elif s >= len(self.box) or off + ln > 0x1F000: ret = -1
+            elif op == 1: self.flash(); self.T += 6000 + ln * 20; u.mem_write(buf, bytes(self.box[s][off:off + ln]))
+            elif op == 2:
+                self.flash(); d = self.rd(buf, ln)
+                for j in range(ln):
+                    v = self.box[s][off + j] & d[j]; self.bad += v != d[j]; self.box[s][off + j] = v
+                self.T += 20000 + 4000 + ln * 20 + ((off + ln - 1) // 256 - off // 256 + 1) * 33600
+            else: self.flash(); self.T += 4000; k = off & ~4095; self.box[s][k:k + 4096] = b"\xff" * 4096; self.busy = self.T + 45 * 48000
+        elif n == "bk_write":
+            self.reg[r[0]] = r[1] & 0xFFFF
+            if r[0] == 0x71: self.tones.append((self.T, r[1] & 0xFFFF))
+            if r[0] == 0x39: self.tuned.append((self.T, self.reg[0x38] | self.reg[0x39] << 16))
+            self.T += 400
+        elif n == "bk_read": ret = 0xBFF1; self.T += 400
+        elif n == "k10_tune":
+            rx, tx, tone, am, op = struct.unpack("<IIHBB", self.rd(r[0], 12)); self.T += 480000; ret = 1; self.vfo = rx // 10; self.tuned.append((self.T, self.vfo)); assert not op
+        elif n == "tx_tone": self.tones.append((self.T, M.reg71(r[0]))); self.T += 50 * 48000
+        elif n == "tx_state": ret = 0
+        elif n == "rx_freq": ret = self.vfo
+        elif n == "k10_aprs": u.mem_write(r[1], struct.pack("<II", 1800000000 + self.T // 48000000, 0)); ret = 1
+        elif n == "cfg_load": u.mem_write(r[0], self.cfg[:r[1]])
+        elif n == "cfg_save": self.cfg = self.rd(r[0], r[1])
+        elif n == "display_clear": u.mem_write(FB, bytes(896))
+        elif n == "status_clear": u.mem_write(SL, bytes(128))
+        elif n == "sys_storage_read":
+            self.flash(); self.T += 6000 + r[2] * 20; o = r[0] - 0x321000
+            u.mem_write(r[1], self.list[o:o + r[2]] if 0 <= o < 1024 else b"\xff" * r[2] if r[0] == 0x320000 else bytes(r[2]))
+        elif n == "print_tiny": self.texts.append(self.rd(r[0], 40).split(b"\0")[0].decode("latin1")); self.T += 2000
+        elif n in ("print_bold", "print_normal", "print_inverse", "draw_battery", "battery_sample", "backlight_on",
+                   "backlight_update", "set_af", "audio_path", "tx_set_params", "tx_mute", "tx_end", "af_capture_open",
+                   "af_capture_close", "draw_frequency"): self.T += 2000
+        else: raise RuntimeError("unexpected service " + n)
+        if ret is not None: u.reg_write(UC_ARM_REG_R0, ret & 0xFFFFFFFF)
     def run(self):
-        u = self.u
-        u.reg_write(UC_ARM_REG_SP, RAM + 0x30000 - 16)
-        u.reg_write(UC_ARM_REG_R0, API)
-        u.reg_write(UC_ARM_REG_LR, MAGIC | 1)
-        u.emu_start(self.sym["app_main"] | 1, MAGIC)
-        return self
+        u = self.u; u.reg_write(UC_ARM_REG_SP, RAM + 0x2FFF0); u.reg_write(UC_ARM_REG_R0, API); u.reg_write(UC_ARM_REG_LR, END | 1)
+        u.emu_start(self.sym["app_main"] | 1, END); return self
 
-    def screen(self):
-        sl = bytes(self.u.mem_read(SL, 128))
-        fb = bytes(self.u.mem_read(FB, 896))
-        pages = sl + fb
-        return [[pages[(y >> 3) * 128 + x] >> (y & 7) & 1 for x in range(128)] for y in range(64)]
+def receive(mi, want, **kw):
+    adc, sent = transmit(mi, photo, **kw); end = len(adc) * 5000
+    e = Emu(adc, keys=lambda e: 13 if e.T > end and (e.T // 4800000) & 1 else 19).run()
+    got = [stored(bytes(b)) for b in e.box]; p = next((x for x in got if x), None); name = M.MODES[mi][0]
+    if not p: return f"{name:10s} {kw} NOTHING STORED", False, None
+    n = p["got"]; ref = photo(p["lines"])
+    q = psnr(p["rgb"][2:n - 2], ref[2:n - 2])
+    ok = p["mode"] == name and n == p["lines"] and q >= want and not e.bad and sum(x is not None for x in got) == 1
+    return (f"{name:10s} {str(kw):22s} {n}/{p['lines']} lines, {q:.1f} dB, erase waits {e.waits}, "
+            f"programmed over data {e.bad}", ok, p)
 
-def tx_test(logo, mode):
-    """MENU at once in TX mode `mode`; quit once the TX is over."""
-    ev = m.tx_events(logo, mode)
-    secs = sum(c for _, c in ev) / m.CPU + 2
-    state = {"n": 0}
+def send(mi):
+    """MENU with the test card in TX1: the tones the app keys against the mode's"""
+    st = {"n": 0}
     def keys(e):
-        state["n"] += 1
-        if state["n"] == 1:
-            return 10                      # MENU
-        if e.T > 48_000_000 * secs:
-            return 13                      # EXIT
-        return 19
-    e = Emu(keys=keys, logo=logo)
-    e.cfg = bytes([1, mode, 0])
+        st["n"] += 1
+        return 10 if st["n"] == 2 else 13 if len(e.tones) > 1000 and st["n"] % 2 else 19
+    e = Emu(keys=keys, cfg=bytes([0, mi, 0, 0])); e.box[0][:] = (blob(photo(240)) + b"\xff" * 0x1F000)[:0x1F000]
+    done = {"t": None}; st2 = {"q": False}
+    total = sum(ms for _, ms in M.MODES[mi][2]) * M.MODES[mi][4] + 2300
+    e.keys = lambda x: (10 if x.T < 60_000_000 and st.setdefault("m", 0) == 0 and not st.update(m=1) else
+                        13 if x.T > (total + 1500) * 48000 and (x.T // 4800000) & 1 else 19)
     e.run()
-    tones = [(t, v) for t, reg, v in e.writes if reg == 0x71]
-    # expected: model events with the same consecutive frequency merged
-    exp, last = [], None
-    t = 0
-    for f, cyc in ev:
-        if f != last:
-            exp.append((t, m.reg71(f)))
-            last = f
-        t += cyc
-    t0 = tones[0][0] + 50 * 48000          # the tx_tone settle, then clkStart()
-    got = [(tt - t0, v) for tt, v in tones[1:]]
-    exp = exp[1:]                          # the first 1900 Hz is tx_tone's
-    assert [v for _, v in got] == [v for _, v in exp], (len(got), len(exp))
-    lag = [g[0] - x[0] for g, x in zip(got, exp)]
-    print(f"TX {m.M.MODES[mode][0]:10s}: {len(got)} REG_71 writes, sequence == model; write lag "
-          f"{min(lag)}..{max(lag)} cycles (constant: no drift); LCD blits {e.blits}")
+    t0 = e.tones[0][0] + 50 * 48000
+    # what a receiver measures: the tone at each moment, against the ideal line
+    T = np.array([t - t0 for t, _ in e.tones[1:]]); V = np.array([v for _, v in e.tones[1:]])
+    c = ycc(photo(240)); a = photo(240); name, vis, segs, w, periods, pre = M.MODES[mi]
+    t = (1000 + 300 + 10 + 300 + 30 + 240 + 30 + pre) * 48000.; err = []; lpp = 2 if any(k == M.K_Y1 for k, _ in segs) else 1
+    for p in range(periods):
+        ln = p * 240 // periods if lpp == 1 else p * 240 // periods & ~1
+        for k, ms in segs:
+            d = ms * 48000.
+            if k < M.K_ALT:
+                x = np.arange(4, 316, 8); at = t + (x + .5) * d / 320; got = V[np.searchsorted(T, at, "right") - 1]
+                f = got * 131072 / 1353245
+                if k in (M.K_Y, M.K_Y1): v = c[ln + (k == M.K_Y1), :, 0]
+                elif k <= M.K_B: v = a[ln, :, {M.K_R: 0, M.K_G: 1, M.K_B: 2}[k]]
+                else: ch = {M.K_CR: 2, M.K_CB: 1, M.K_RB: 1 if p & 1 else 2}[k]; v = c[ln & ~1, :, ch]
+                err.append(f - 1500 - np.clip(v[x], 0, 255) * 800 / 255)
+            t += d
+    err = np.concatenate(err); mae = np.median(np.abs(err))
+    drift = (e.tones[-1][0] - t0 - t) / 48000
+    return f"TX {name:10s} median tone error {mae:.1f} Hz, {np.mean(np.abs(err) > 60) * 100:.1f} % beyond 60 Hz, end {drift:+.1f} ms", mae < 12 and abs(drift) < 20
 
-def rx_test(logo, sstv, name, sk, ck, mode=1):
-    """sstv: the mode sent; mode: the saved rendering, 0 dither, 1 1-bit (default)."""
-    m.THR = [b * 16 + 8 for b in m.BAYER] if mode == 0 else [128] * 16
-    adc = m.channel(m.synth(m.tx_events(logo, sstv), **sk), **ck)
-    ref = m.Rx().run(adc)
-    end_T = len(adc) * 5000
-    def keys(e):
-        return 13 if e.T > end_T else 19
-    e = Emu(adc=adc, keys=keys, logo=logo)
-    e.cfg = bytes([mode, 0, 0])
-    e.run()
-    scr = e.screen()
-    diff = sum(scr[y][x] != ref.screen[y][x] for y in range(64) for x in range(128))
-    err = sum(scr[y][x] != m.logo_px(logo, x, y) for y in range(64) for x in range(128))
-    print(f"RX {m.M.MODES[sstv][0]:10s} {name:8s} {('dither', '1-bit')[mode]}: C vs model {diff} px, C vs logo {err} px, model vs logo "
-          f"{m.compare(logo, ref)} px, cfg saved {e.saved}")
-
-def key_test(press_ms=120):
-    """Receiver noise only; key 2 pressed press_ms at 5 s, EXIT at 8 s: the
-    rendering saved must have toggled (1-bit -> dither)."""
-    adc = m.channel([0.0] * (48000 * 10), snr_db=-20, seed=3)
-    t3 = 5 * 48_000_000
-    def keys(e):
-        if t3 <= e.T < t3 + press_ms * 48000:
-            return 2
-        return 13 if e.T > 8 * 48_000_000 else 19
-    e = Emu(adc=adc, keys=keys)
-    e.cfg = bytes([1, 0, 0])
-    e.run()
-    print(f"keys: {press_ms} ms press of 2 on receiver noise -> rendering saved "
-          f"{e.saved[0]} ({'toggled' if e.saved[0] == 0 else 'MISSED'})")
+# ---------------------------------------------------------------- passes ---
+sys.path.insert(0, os.path.join(APP, "../../../tools"))
+def a_pass(aos, mhz, name, flags=0x14):
+    """an invented pass (tools/k10_sat.py): its record and the range rate at each second"""
+    import k10_sat as ks
+    _, geo, _ = ks.demo(0); p = bytearray(ks.page(name, aos, geo, mhz)); p[0] |= flags
+    return bytes(p), [g[2] for g in geo]
+def followed(at, mhz=437.55, mode="Robot 36"):
+    """a picture `at` seconds into a pass: stored as well as without one, on the frequency all the time"""
+    T0 = 1800000000; rec, rate = a_pass(T0 - at, mhz, "SONATE-2"); mi = [m[0] for m in M.MODES].index(mode)
+    adc, _ = transmit(mi, photo); end = len(adc) * 5000
+    e = Emu(adc, keys=lambda e: 13 if e.T > end and (e.T // 4800000) & 1 else 19, passes=[rec]).run()
+    p = next((x for x in (stored(bytes(b)) for b in e.box) if x), None)
+    if not p: return f"pass +{at} s: NOTHING STORED", False
+    q = psnr(p["rgb"][2:-2], photo(p["lines"])[2:-2]); tr = [(t, f) for t, f in e.tuned if t > 48000 * 1500]
+    off = [abs(f * 10 - mhz * 1e6 * (1 - rate[min(599, int(at + t / 48e6))] / 299792.458)) for t, f in tr]
+    gaps = max(b - a for (a, _), (b, _) in zip(tr, tr[1:])) / 48e6 if len(tr) > 1 else 99
+    return f"pass +{at} s, {mode}: {p['got']}/{p['lines']} lines, {q:.1f} dB, {len(tr)} tunings, off by {max(off):.0f} Hz at most, kept as {p['freq'] / 1e5:.4f} MHz", \
+        p["got"] == p["lines"] and q >= 17.5 and max(off) < 700 and p["freq"] == round(mhz * 1e5) and not e.bad
+def chosen():
+    """key 5: the list; another pass by hand; MENU on the one taken leaves it"""
+    T0 = 1800000000; ps = [a_pass(T0 - 100, 145.88, "ONE")[0], a_pass(T0 + 8000, 437.625, "TWO")[0], a_pass(T0 - 9000, 145.9, "OLD")[0]]
+    K = {"R": 12, "M": 10, "E": 13, "5": 5}; out = []
+    for keys, want in (("", 14588000), ("5RM", 43762500), ("5M", 14580000), ("5E", 14588000), ("5RRM", 14588000)):
+        ev = [(60_000_000 + i * 24_000_000, K[k]) for i, k in enumerate(keys)] + [(60_000_000 + (len(keys) + 2) * 24_000_000 + j * 24_000_000, 13) for j in range(4)]
+        last = {}
+        def key(e, ev=ev, last=last):
+            for t, k in ev:
+                if t <= e.T < t + 9_600_000: last.setdefault("f", {})[t] = e.vfo; return k
+            return 19
+        e = Emu(keys=key, passes=ps).run(); f = [v for t, v in sorted(last["f"].items())][len(keys)]
+        out.append(f == want and (not keys or any("TWO" in t and "12" not in t[:2] for t in e.texts)))
+    return f"choosing from the list: {out}", all(out)
 
 if __name__ == "__main__":
-    logo = m.test_logo()
-    key_test()
-    idx = m.mode_index
-    for name in ("Robot 36", "Scottie S1", "PD120"):
-        tx_test(logo, idx(name))
-    for sstv, name, sk, ck in [("Robot 36", "std", {}, {}), ("PD120", "std", {}, {}),
-                               ("PD120", "tx +1%", dict(ppm=10000), {}),
-                               ("PD120", "snr 12", {}, dict(snr_db=12)),
-                               ("Martin M1", "std", {}, {}), ("Scottie S1", "std", {}, {})]:
-        rx_test(logo, idx(sstv), name, sk, ck)
-    rx_test(logo, idx("Robot 36"), "snr 20", {}, dict(snr_db=20), mode=0)
+    from concurrent.futures import ProcessPoolExecutor
+    ix = {m[0]: i for i, m in enumerate(M.MODES)}
+    rx = [("Robot 36", 18, {}), ("Robot 72", 20, {}), ("Martin M1", 22, {}), ("Martin M2", 19, {}), ("Scottie S1", 21, {}),
+          ("Scottie S2", 19, {}), ("PD50", 20, {}), ("PD90", 22, {}), ("PD120", 21, {}), ("PD160", 22, {}),
+          ("Robot 36", 17, dict(snr=12)), ("PD120", 20, dict(snr=12)), ("Martin M1", 19, dict(ppm=8000)), ("PD120", 19, dict(ppm=-8000)),
+          ("Scottie DX", 21, {}), ("PD180", 21, {}), ("PD240", 21, {}), ("PD290", 21, {})]
+    if len(sys.argv) > 1: rx = [r for r in rx if r[0].startswith(sys.argv[1])]
+    bad = 0
+    with ProcessPoolExecutor(max(2, (os.cpu_count() or 4) - 2)) as ex:
+        a = [ex.submit(receive, ix[n], w, **k) for n, w, k in rx]
+        b = [ex.submit(send, ix[n]) for n in ("Robot 36", "Martin M2", "PD50")] if len(sys.argv) < 2 else []
+        if len(sys.argv) < 2 or sys.argv[1] == "pass": b += [ex.submit(followed, t) for t in (30, 280, 560)] + [ex.submit(followed, 270, 145.88, "PD120"), ex.submit(chosen)]
+        for f in a + b:
+            r = f.result(); print("ok  " if r[1] else "FAIL", r[0], flush=True); bad += not r[1]
+            if len(r) > 2 and r[2] and os.environ.get("OUT"):
+                p = r[2]; h = p["lines"]; n = p["mode"].replace(" ", "")
+                open(f"{os.environ['OUT']}/{n}.ppm", "wb").write(b"P6 320 %d 255\n" % h + p["rgb"].astype(np.uint8).tobytes())
+    sys.exit(bad)

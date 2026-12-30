@@ -14,34 +14,41 @@ if IS_K10:
         "STOCK DATA", "CALIBRATION", "STOCK FW/UI", "SI4732 SSB",
         "CONFIG 1", "CONFIG 0", "SHARED", "K10 DATA", "CONFIG 2",
         "STATE A", "STATE B", "CONFIG 3", "CONFIG 4", "FREE", "DEVICE INFO",
-        "FREE", "SAT TX PIC", "SAT PASSES", "FREE",
-        "SECURITY 1", "SECURITY 2", "SECURITY 3",
+        "POOL 96-255", "SAT TX PIC", "SAT PASSES", "SW CHANNELS", "FREE",
+        "FW ASSETS", "POOL 256-427", "SECURITY 1", "SECURITY 2", "SECURITY 3",
     ])
     a.table("T_DESC", [
-        "Stock settings + APRS",
+        "Stock settings + APRS",            # 0
         "Stock radio calibration",
         "Stock firmware data",
         "Si4732 SSB patch",
-        "Main channels + settings",
+        "Main channels + settings",         # 4
         "Cal mirror / logo / log",
-        "Multiboot slot, 128 KB",
+        "Blank, all bytes FF",
         "Private channels + settings",
-        "Overlay app slot",
-        "TZ / Si4732 / APRS log",
+        "TZ / Si4732 / APRS log",           # 8
         "Unallocated flash space",
         "Stock device info",
-        "Blank, all bytes FF",
         "Satellite TX picture",
-        "Satellite pass tables",
+        "Satellite pass for Sat",           # 12
+        "Si4732 channels",
+        "App pages: code, assets, logs",
+        "App pages, numbered downward",
+        "Firmware fonts + UI data",         # 16
+        "Multiboot slot, 128 KB",
+        "Free, or another app's page",
+        "Picture container, transmit",
+        "Picture container, receive",       # 20
     ])
-    a.table("T_TYPE", ["CONF", "CAL", "LOGO", "FREE", "LOG", "FW", "MB", "APP", "STK",
-                       "DATA", "LIVE", "SEC", "LOCK"])
+    a.table("T_TYPE", ["CONF", "CAL", "DATA", "FREE", "LOG", "FW", "MB", "APP", "STK",
+                       "ASSET", "LIVE", "SEC", "LOCK", "PIC"])
     a.text("T_FW_MAX", "/120 KB")
 else:
     a.table("T_ZONE", [
-        "CONFIG 0", "CALIBRATION", "CAL RESERVE", "BOOT LOGO", "FREE", "RX/TX LOG",
+        "CONFIG 0", "CALIBRATION", "CAL RESERVE", "BOOT LOGO", "FREE",
+        "AIRCOPY WORK", "RX/TX LOG",
         "CONFIG 1", "CONFIG 2", "CONFIG 3", "CONFIG 4",
-        "STATE A", "STATE B", "APP RESERVE",
+        "STATE A", "STATE B", "POOL 96-127", "FREE", "APRS LOG", "POOL 128-191",
         "FW0 ASSETS", "FW1 ASSETS", "FW2 ASSETS", "FW3 ASSETS", "FW4 ASSETS",
         "SONIC 4K", "SECURITY 1", "SECURITY 2", "SECURITY 3",
     ])
@@ -51,20 +58,23 @@ else:
         "Unused calibration space",
         "128 x 64 startup bitmap",
         "Unallocated flash space",
+        "AirCopy transaction sector",
         "RX/TX log, 1024 records",
         "Multiboot slot, 128 KB",
         "Private channels + settings",
-        "Overlay app slot",
-        "Reserve for 36 app slots",
+        "Free, or another app's page",
+        "Resident APRS RX log",
         "Firmware fonts + UI data",
         "Sonic 4K interop area",
         "Blank, all bytes FF",
+        "App pages: code, assets, logs",
+        "App pages, numbered downward",
     ])
     a.table("T_TYPE", ["CONF", "CAL", "LOGO", "FREE", "LOG", "FW", "MB", "APP", "4K",
-                       "ASSET", "LIVE", "SEC", "LOCK"])
+                       "ASSET", "LIVE", "SEC", "LOCK", "WORK"])
     a.text("T_FW_MAX", "/118 KB")
 
-a.table("T_HEADER_STATE", ["EMPTY", "BAD HEADER", "UNNAMED"])
+a.table("T_HEADER_STATE", ["EMPTY", "NO HEADER", "UNNAMED"])
 
 # Multiboot state sector verdicts, indexed by MARK_* in flashmap_app.c.
 a.table("T_STATE", ["Erased", "Corrupt record", "Legacy", "Gen "])

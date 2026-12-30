@@ -1,7 +1,7 @@
 name: Publish Docs to Pages
 
 # Automatically republishes GitHub Pages (keeping the current release's
-# firmware, apps and manifest.json intact for the web flasher) whenever docs/
+# firmware, apps and manifest-v2.json, and those of the last 1.x, intact for the web flasher) whenever docs/
 # changes on main.
 on:
   push:
@@ -59,11 +59,14 @@ jobs:
 
     - name: Lay out site with updated docs
       if: steps.ver.outputs.version != ''
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: |
         v=${{ steps.ver.outputs.version }}
         python3 tools/release_manifest.py --version "$v" \
           --fw build/K10/f4hwn.k10.bin --apps build/Apps-K10 --out site
         (cd "site/v$v/apps" && zip -q "../k10pro-apps.v$v.zip" *.app)
+        tools/release_keep_1x.sh site
 
     - uses: actions/configure-pages@v5
       if: steps.ver.outputs.version != ''

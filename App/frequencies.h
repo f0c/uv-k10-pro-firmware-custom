@@ -17,6 +17,7 @@
 #ifndef FREQUENCIES_H
 #define FREQUENCIES_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define _1GHz_in_KHz 100000000
@@ -89,6 +90,8 @@ STEP_Setting_t   FREQUENCY_GetStepIdxFromSortedIdx(uint8_t sortedIdx);
 uint32_t         FREQUENCY_GetSortedIdxFromStepIdx(uint8_t step);
 
 int32_t          TX_freq_check(uint32_t Frequency);
+/* a channel with its TxLock off may leave the F Lock plan, never enter the aeronautical band (K10) */
+bool             TX_refused(uint32_t Frequency, bool TxLock);
 int32_t          RX_freq_check(uint32_t Frequency);
 
 #endif

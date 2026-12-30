@@ -23,6 +23,7 @@
 #include "ui/helper.h"
 #include "ui/scanner.h"
 
+#ifndef SCANNER_IS_APP
 void UI_DisplayScanner(void)
 {
     char String[16];
@@ -73,3 +74,4 @@ void UI_DisplayScanner(void)
 
     ST7565_BlitFullScreen();
 }
+#endif

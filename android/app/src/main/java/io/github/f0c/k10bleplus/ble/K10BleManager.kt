@@ -1,5 +1,8 @@
 package io.github.f0c.k10bleplus.ble
 
+import io.github.f0c.k10bleplus.store.StorageException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -19,7 +22,12 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import io.github.f0c.k10bleplus.protocol.AprsTx
 import io.github.f0c.k10bleplus.protocol.K10AprsConfig
+import io.github.f0c.k10bleplus.protocol.SiMode
+import io.github.f0c.k10bleplus.protocol.SiProtocol
+import io.github.f0c.k10bleplus.protocol.SiStatus
+import io.github.f0c.k10bleplus.store.RadioLink
 import io.github.f0c.k10bleplus.protocol.K10AudioReply
 import io.github.f0c.k10bleplus.protocol.K10Protocol
 import io.github.f0c.k10bleplus.protocol.readCString
@@ -76,7 +84,7 @@ data class RssiReading(
 )
 
 @SuppressLint("MissingPermission")
-class K10BleManager(private val context: Context) {
+class K10BleManager(private val context: Context) : RadioLink {
     private val prefs = context.getSharedPreferences("k10_ble_prefs", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
@@ -116,6 +124,15 @@ class K10BleManager(private val context: Context) {
     val recentLogs: StateFlow<List<String>> = _recentLogs.asStateFlow()
 
     val hasSavedDevice: Boolean get() = _lastDeviceAddress.value.isNotEmpty()
+
+    /** Firmware 2.0: the app pool, the settings of the apps, tracks. */
+    private val _radioIs2 = MutableStateFlow(false)
+    val radioIs2: StateFlow<Boolean> = _radioIs2.asStateFlow()
+    /** An overlay app runs on the radio: most commands are dropped until it ends. */
+    @Volatile var radioInApp: Boolean = false
+        private set
+    /** RSSI and SNR that came with the audio while the Si4732 plays. */
+    @Volatile var frameSignal: Pair<Int, Int> = 0 to 0
 
     @Volatile var radioGpsOn: Boolean = false
     @Volatile var radioGpsFix: Boolean = false
@@ -287,6 +304,9 @@ class K10BleManager(private val context: Context) {
         connectDevice(device, name)
     }
 
+    /** Not connected because the user wanted so. */
+    val leftByUser: Boolean get() = userInitiatedDisconnect
+
     fun attemptAutoReconnect() {
         if ((!_autoReconnect.value && !fastReconnect) || userInitiatedDisconnect) return
         val bt = adapter ?: return
@@ -353,6 +373,8 @@ class K10BleManager(private val context: Context) {
         writeChar = null
         notifyChar = null
         _firmwareVersion.value = ""
+        _radioIs2.value = false
+        radioInApp = false; swOpen = null
         audioOn = false
         lastAudioFrameUptimeMs = 0L
         parser.reset()
@@ -509,6 +531,10 @@ class K10BleManager(private val context: Context) {
                 K10Protocol.IND_ADPCM, K10Protocol.IND_LINEAR -> {
                     if (audioOn) {
                         lastAudioFrameUptimeMs = nowMs
+                        if (f.body.size > 1) {
+                            val v = (f.body[1].toInt() and 0xFF) shr 1
+                            frameSignal = if (f.body[0].toInt() and 1 == 0) v to frameSignal.second else frameSignal.first to v
+                        }
                         onRadioAudioFrame?.invoke(f.cmd, f.body, nowMs)
                     }
                 }
@@ -596,6 +622,7 @@ class K10BleManager(private val context: Context) {
             radioGpsOn = (flags and 1) != 0
             radioGpsFix = (flags and 2) != 0
         }
+        _radioIs2.value = fw.startsWith("F4HWN") && rep.body.size > 19 && (rep.body[19].toInt() and 3) == 3
         if (latDeg != null && lonDeg != null) {
             val ns = if (latDeg >= 0) "N" else "S"
             val ew = if (lonDeg >= 0) "E" else "W"
@@ -616,6 +643,7 @@ class K10BleManager(private val context: Context) {
         if (rep.body.size >= 8) {
             val a = rep.body.readS16LE(4)
             val b = rep.body.readS16LE(6)
+            radioInApp = a == -201 && b == -201
             if (a in -189..19) aDbm = a
             if (b in -189..19) bDbm = b
         }
@@ -658,7 +686,7 @@ class K10BleManager(private val context: Context) {
         val end = address + data.size
         if ((!allowCalibration && address < 0x021000L && end > 0x020000L) ||
             (address < 0x0A6000L && end > 0x0A0000L) ||
-            end > K10Protocol.MAX_FLASH_ADDR
+            (end > K10Protocol.MAX_FLASH_ADDR && !(address >= 0x300000L && end <= 0x340000L))   // the upper half: the firmware takes some blocks
         ) {
             throw SecurityException("Protected flash region 0x${address.toString(16)}")
         }
@@ -710,6 +738,36 @@ class K10BleManager(private val context: Context) {
         if (st != 0) throw IllegalStateException("Live tune rejected (status=$st)")
     }
 
+    // MARK: - Si4732 (0x07D6) and storage (firmware 2.0)
+
+    private suspend fun si(body: ByteArray, timeoutMs: Long): ByteArray =
+        sendCommand(K10Protocol.packFrame(0x07D6, body), 0x07D7, timeoutMs).body
+
+    suspend fun siQuery(): SiStatus = (SiStatus.decode(si(SiProtocol.QUERY, 3000L)) ?: throw IllegalStateException("0x07D7")).also { swOpen = it.active }
+    suspend fun siStop(): SiStatus = (SiStatus.decode(si(SiProtocol.STOP, 3000L)) ?: throw IllegalStateException("0x07D7")).also { swOpen = it.active }
+    suspend fun siTune(mode: SiMode, hz: Long, bfo: Int, bw: Int, agc: Int, volume: Int, flags: Int): SiStatus =
+        (SiStatus.decode(si(SiProtocol.tune(mode, hz, bfo, bw, agc, volume, flags), if (mode.isSsb) 14_000L else 5000L))
+            ?: throw IllegalStateException("0x07D7")).also { swOpen = it.active }
+    /** null: the radio's firmware or its app SW Radio is too old. */
+    suspend fun siScan(mode: SiMode, startHz: Long, stepKHz: Int, count: Int): List<SiProtocol.Point>? =
+        SiProtocol.points(si(SiProtocol.scan(mode, startHz, stepKHz, count), 9000L), startHz, stepKHz)
+
+    override val session: Long get() = sessionId
+    override val isUp: Boolean get() = _state.value.isConnected
+    override suspend fun ask(id: Int, body: ByteArray, timeoutMs: Long): ByteArray {
+        refuseIfSwOpen()
+        return sendCommand(K10Protocol.packFrame(id, body), id + 1, timeoutMs).body
+    }
+
+    /** SW Radio open: the sound goes on, but apps, slots and station data get no answer. Not known yet just after connecting. */
+    @Volatile private var swOpen: Boolean? = null
+    private suspend fun refuseIfSwOpen() {
+        if (swOpen == null) try { siQuery() } catch (e: TimeoutCancellationException) { swOpen = false } catch (e: CancellationException) { throw e } catch (_: Exception) { swOpen = false }
+        if (swOpen != true) return
+        if (!hasRecentAudioTraffic) try { if (!siQuery().active) return } catch (e: TimeoutCancellationException) { } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        throw StorageException(StorageException.Kind.IN_APP)
+    }
+
     suspend fun reloadConfig() {
         sendCommand(K10Protocol.makeReloadConfig(), K10Protocol.REP_RELOAD_CFG, 3000L)
         log("Hot-reloaded radio settings & channels (0x07D2)")
@@ -731,10 +789,11 @@ class K10BleManager(private val context: Context) {
     /**
      * Receive audio on. Firmware 1.3.7 has its own command for it (op 3, IND_LINEAR frames); older
      * firmware takes that for a question and answers "off": then as before (op 1, IND_ADPCM frames).
+     * [four]: the user wants op 1, 4 bit at 8 kHz.
      */
-    suspend fun startAudio(): K10AudioReply {
-        val rep = audio(3)
-        return if (rep.status == 0 && !rep.on) audio(1) else rep
+    suspend fun startAudio(four: Boolean): K10AudioReply {
+        val rep = audio(if (four) 1 else 3)
+        return if (rep.status == 3 || rep.status == 0 && !rep.on) audio(if (four) 3 else 1) else rep
     }
 
     /** 0x07E0: 0 off, 3 / 1 on (startAudio), anything else only asks. */
@@ -756,11 +815,12 @@ class K10BleManager(private val context: Context) {
     }
 
 
-    suspend fun sendAprsFrame(ax25: ByteArray) {
-        val rep = sendCommand(K10Protocol.makeSendAprs(ax25), K10Protocol.REP_SEND_APRS, 4000L)
-        val st = if (rep.body.isNotEmpty()) rep.body[0].toInt() and 0xFF else 0
-        if (st != 0) throw IllegalStateException("TX busy or rejected (status=$st)")
-        log("TX AX.25 frame (${ax25.size} B)")
+    /** A frame for the radio to send; an empty one only asks what became of the last. */
+    suspend fun aprsFrame(ax25: ByteArray = ByteArray(0)): AprsTx.Reply {
+        val rep = sendCommand(K10Protocol.makeSendAprs(ax25), K10Protocol.REP_SEND_APRS, if (ax25.isEmpty()) 1500L else 4000L)
+        val r = AprsTx.Reply.decode(rep.body) ?: throw IllegalStateException("0x02DE")
+        if (ax25.isNotEmpty()) log("APRS frame to the radio (${ax25.size} B): code ${r.code}")
+        return r
     }
 
     suspend fun readAprsConfig(): K10AprsConfig {

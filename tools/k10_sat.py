@@ -3,10 +3,11 @@
 
   k10_sat.py PORT show | clear
   k10_sat.py PORT set sats.json --lat 0.0 --lon 0.0 [--alt 0] [--min-el 10] [--hours 24]
+  k10_sat.py PORT list sats.json --lat 0.0 --lon 0.0 [--hours 72]    # the next 8 passes, to take along (Sat, SSTV)
   k10_sat.py PORT demo                     # an invented pass in 2 minutes, to try the screen
 
 sats.json: [{"name": "ISS", "tle": ["1 25544U ...", "2 25544 ..."], "down": 437.800, "up": 145.990}]
-MHz; leave "up" out for a pass to listen to. The TLE are yours to fetch and must be recent. The next
+MHz; leave "up" out for a pass to listen to, add "sstv": true when it sends pictures. The TLE are yours to fetch and must be recent. The next
 pass above --min-el goes to the radio, on its main screen. The CTCSS comes from the phone only.
 Nothing is sent anywhere but to the radio. Needs pyserial; set needs sgp4 (pip install sgp4).
 """
@@ -105,6 +106,7 @@ class Radio:
         return data[:16].split(b"\x00")[0].decode("ascii", "replace")
 
 BASE, MAGIC, POINTS, BYTES, RXONLY, CLEAR = (pa.cdefine("sat_pass.h", "SAT_PASS_" + n) for n in ("BASE", "MAGIC", "POINTS", "BYTES", "RXONLY", "CLEAR"))
+LIST, LIST_MAX, SSTV = (pa.cdefine("sat_list.h", n) for n in ("SAT_LIST_BASE", "SAT_LIST_MAX", "SAT_PASS_SSTV"))
 MAX_N = 5399
 H = struct.Struct("<BBHIIII8s")
 C, RE, F, W = 299792.458, 6378.137, 1 / 298.257223563, 7.2921159e-5      # km/s, km, -, rad/s
@@ -176,22 +178,32 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("port"); sub = ap.add_subparsers(dest="cmd", required=True)
     for c in ("show", "clear", "demo"): sub.add_parser(c)
-    p = sub.add_parser("set"); p.add_argument("sats")
-    for a, d in (("--lat", None), ("--lon", None), ("--alt", 0), ("--min-el", 10), ("--hours", 24)): p.add_argument(a, type=float, default=d, required=d is None)
+    for c in ("set", "list"):
+      p = sub.add_parser(c); p.add_argument("sats")
+      for a, d in (("--lat", None), ("--lon", None), ("--alt", 0), ("--min-el", 10), ("--hours", 24)): p.add_argument(a, type=float, default=d, required=d is None)
     a = ap.parse_args()
     new = bytes([CLEAR]) + bytes(H.size - 1) if a.cmd == "clear" else None
     if a.cmd == "demo": new = demo(time.time())[2]
-    if a.cmd == "set":
+    if a.cmd in ("set", "list"):
         now = int(time.time()); found = []
         for s in json.load(open(a.sats)):
             look = looker(s["tle"], a.lat, a.lon, a.alt)
             found += [(aos, n, s, look) for aos, n in passes(look, now, now + int(a.hours * 3600), a.min_el)]
         if not found: sys.exit("no pass in this time; the radio is as it was")
-        aos, n, s, look = min(found, key=lambda x: x[0])
-        new = page(s["name"], aos, [look(aos + i)[:4] for i in range(n)], s["down"], s.get("up"))
+        made = []
+        for aos, n, s, look in sorted(found, key=lambda x: x[0])[:LIST_MAX if a.cmd == "list" else 1]:
+            p = bytearray(page(s["name"], aos, [look(aos + i)[:4] for i in range(n)], s["down"], s.get("up"))); p[0] |= SSTV if s.get("sstv") else 0
+            made.append(bytes(p))
+        if a.cmd == "set": new = made[0]
     radio = Radio(a.port); print(f"radio: {radio.hello()}")
     radio.command(0x02BC, struct.pack("<II", radio.ts, int(time.time())), 0x02BD, 3.0)      # the app runs by the radio's clock
     if new: radio.command(0x07D4, new, 0x07D5, 3.0)
+    if a.cmd == "list":
+        d = b"".join(struct.pack("<I", MAGIC) + p for p in made).ljust(LIST_MAX * BYTES, b"\xff")
+        for o in range(0, len(d), 128): radio.command(0x02C5, struct.pack("<IHHI", LIST + o, 128, 0, radio.ts) + d[o:o + 128], 0x02C6, 3.0)
+        if b"".join(read(radio, LIST + o, 128) for o in range(0, len(d), 128)) != d: sys.exit("it does not read back as written")
+        for p in made: print(p[20:28].split(bytes(1))[0].decode(), time.strftime("%m-%d %H:%M", time.localtime(struct.unpack_from("<I", p, 4)[0])))
+        return
     b = read(radio, BASE, BYTES)
     if struct.unpack_from("<I", b)[0] != MAGIC: print("no pass"); return
     fl, n, _, aos, los, d, u, name = H.unpack_from(b, 4)

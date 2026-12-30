@@ -39,6 +39,26 @@ uint8_t MB_BootResolveState(void);
 uint8_t MB_GetRunningSlot(void);
 uint8_t MB_GetActiveBank(void);
 
+#ifdef ENABLE_K10
+/* The phone and the computer choose the firmware to run (command 0x072A):
+ *   0  only tell            1  run the slot: 0 = as a flashed update (settings of Main),
+ *   2  open slot 0 to write     1..4 = as the boot menu does (each its own settings)
+ *   3  slot 0 = the running firmware again
+ * Answers MB_OK or MB_ERR_*. 1 happens in MB_HostTick500ms, once the answer has left. */
+enum { MB_HOST_ASK = 0, MB_HOST_RUN = 1, MB_HOST_OPEN = 2, MB_HOST_BACKUP = 3 };
+uint8_t MB_HostCommand(uint8_t slot, uint8_t op);
+void    MB_HostTick500ms(void);
+#endif
+
+#ifdef ENABLE_FEAT_F4HWN_CPY_CFG
+/* CpyCfg choice `index` (0..MB_BANK_COUNT-2) to its destination bank: every
+ * bank but the active one, the source of the copy. */
+static inline uint8_t MB_CopyTarget(uint8_t index)
+{
+    return index < MB_GetActiveBank() ? index : (uint8_t)(index + 1u);
+}
+#endif
+
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
 /* Switch the live external-flash mapping after MB_SetActiveBank() has safely
  * committed the persistent marker. The caller must then reload all settings. */

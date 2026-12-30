@@ -2,37 +2,37 @@
 
 F4HWN custom firmware for the **Quansheng UV-K10 Pro**, ported from
 [armel/uv-k1-k5v3-firmware-custom](https://github.com/armel/uv-k1-k5v3-firmware-custom)
-(v7.0, by [@muzkr](https://github.com/muzkr) and [@armel](https://github.com/armel)).
+(v8.0, by [@muzkr](https://github.com/muzkr) and [@armel](https://github.com/armel)).
 The port follows the upstream design: the radio runs F4HWN, and the optional
 features are overlay apps loaded from external flash.
 
 用于**泉盛 UV-K10 Pro** 的 F4HWN 自定义固件，从 armel 的
-uv-k1-k5v3-firmware-custom（v7.0）移植而来，保持上游的做法：电台本体是 F4HWN，
+uv-k1-k5v3-firmware-custom（v8.0）移植而来，保持上游的做法：电台本体是 F4HWN，
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Version 1.3.8** keeps Bluetooth connected through a satellite pass: Sat 2.3 follows the Doppler by itself.
-> It needs **BLE Asst Plus 1.3.1 or later, or the Android app of this release**; phone apps before 1.3 get no audio.
-> Update the phone app first, then the firmware, then Sat to 2.3.
-> Since 1.3.6: apps built for the upstream F4HWN firmware (v7.0 and
-> earlier) run again. SSTV reception during a satellite pass no longer stops
-> half-way; the radio never transmits in the air band. Apps of 1.3.3 to 1.3.5
-> keep working; update older ones of ours with the firmware.
-> Back up the external flash (calibration at 0x020000) before flashing, and
-> keep the stock firmware at hand. Use it at your own risk.
+> **Version 2.0.0. Back up the whole external flash first, and install all the apps again:** they are
+> stored in a new way, and those of 1.x are not started. Channels, settings and calibration stay
+> where they are. Then check your callsign in the menu `MyCall`.
+> Install it with the [web flasher for 2.0](https://f0c.github.io/uv-k10-pro-flasher-v2/); steps, and the older page for 1.x: [below](#flash-it--刷机).
+> What is new, and what has not been tried on a radio yet: [release notes](release-notes/v2.0.0.md).
+> Keep the stock firmware at hand. Use it at your own risk.
 >
-> **1.3.8 版** 卫星过境中蓝牙不再反复断开：由 Sat 2.3 自己跟踪多普勒。需要 **BLE Asst Plus 1.3.1 以上或本版的安卓客户端**；1.3 以前的手机 App 没有音频。请先更新手机 App，再刷固件，然后把 Sat 更新到 2.3。1.3.6 起：上游 F4HWN（v7.0 及更早）的小程序又可以直接用了；收卫星过境的 SSTV 不再中途断掉；航空波段始终禁止发射。
-> 1.3.3–1.3.5 的小程序可直接使用，我们更早的小程序请与固件一并更新。刷机前请先备份外置 flash（校准在 0x020000），并保留原厂固件。风险自负。
+> **2.0.0 版。请先备份整片外置 Flash，装完后所有小程序要重装一遍**：小程序换了存放方式，1.x 的不会启动。
+> 信道、设置和校准都保留在原处。装完请在菜单 `MyCall` 里核对呼号。
+> 用 [2.0 刷机网页](https://f0c.github.io/uv-k10-pro-flasher-v2/)安装，步骤和 1.x 的历史网页见[下文](#flash-it--刷机)；新内容和还没上机试过的部分见[更新说明](release-notes/v2.0.0.md)。
+> 请保留原厂固件。风险自负。
 
-## User Manual / 使用说明 (v1.3.8)
+## User Manual / 使用说明
 
 Interactive multilingual user manual (简体中文 / English / 繁體中文 / 日本語)
 with UV-K10 Pro LCD screen illustrations, complete keybindings, flashing &
-recovery guide, K10 overlay app guides, and a searchable 50-app catalog:
+recovery guide, K10 overlay app guides, and a searchable app catalog. Its first section is about 2.0; the
+chapters after it were written for 1.3.8:
 
 - **Online User Manual / 在线使用说明网页**: [https://f0c.github.io/uv-k10-pro-firmware-custom/docs/](https://f0c.github.io/uv-k10-pro-firmware-custom/docs/)
 
-交互式多语言使用说明网页（支持简体中文、English、繁體中文、日本語切换，含 10 张电台点阵截屏配图、完整按键对照、刷机与恢复步骤、K10 核心小程序详解及全部 50 个小程序速查）：直接点击上方 GitHub Pages 链接在线打开网页。
+交互式多语言使用说明网页（支持简体中文、English、繁體中文、日本語切换，含 10 张电台点阵截屏配图、完整按键对照、刷机与恢复步骤、K10 核心小程序详解及小程序速查；第一节讲 2.0，后面各章按 1.3.8 写成）：直接点击上方 GitHub Pages 链接在线打开网页。
 
 ## Companion iOS App / 配套 iOS 蓝牙应用 — BLE Asst Plus for UV-K10 Pro
 
@@ -80,7 +80,7 @@ Bluetooth companion app built for this custom firmware: stream receive audio to 
 
 ## Branches
 
-`main` is the UV-K10 Pro port, on top of upstream v7.0 (armel's `main`).
+`main` is the UV-K10 Pro port, on top of upstream v8.0 (armel's `main`).
 
 ## Transmit frequencies / 发射频率限制
 
@@ -113,15 +113,35 @@ Bluetooth companion app built for this custom firmware: stream receive audio to 
 > 等）。航空波段 108–137 MHz 无论怎么设都禁止发射。放宽后仍可能在海事、公共安全等禁止发射的频率上发射，也可能在 K10 发射电路未校准的
 > 频率上产生杂散或损坏功放，是否放宽由你决定，后果由你负责。
 
+## Flash it / 刷机
+
+In Chrome, Edge or Opera on a computer, over USB. Each page installs one generation of the firmware; their
+apps do not mix.
+用电脑上的 Chrome、Edge 或 Opera，经 USB 安装。每个网页对应一代固件，两代的小程序不能混用。
+
+| Firmware / 固件 | Web flasher / 刷机网页 | |
+|---|---|---|
+| **2.0 (current / 当前)** | **[uv-k10-pro-flasher-v2](https://f0c.github.io/uv-k10-pro-flasher-v2/)** | the latest 2.x and its apps / 最新 2.x 固件和小程序 |
+| 1.x (older / 历史版本) | [uv-k10-pro-flasher](https://f0c.github.io/uv-k10-pro-flasher/) | stays with 1.3.8, the last 1.x / 停在 1.x 最后一版 1.3.8 |
+
+**To 2.0 / 安装 2.0**
+
+1. Coming from 1.x, make a full backup first: tab **Backup & Restore**, about 30 minutes, radio switched on normally.
+   从 1.x 升级，先在**备份与恢复**页做一次整片备份（约 30 分钟，电台正常开机）。
+2. Switch the radio off, hold **PTT** and switch it on. Tab **Flash FW**: **Install latest firmware**.
+   关机，按住 **PTT** 开机，在**烧录固件**页点**安装最新固件**。
+3. Switch it off and on. Tab **Apps**: tick what you want, **Download & install selected**. All apps of 1.x have to be replaced.
+   关机再正常开机，在**小程序**页勾选并安装。1.x 的小程序要全部换成 2.0 版。
+
+**Back to 1.x / 退回 1.x**: flash 1.3.8 with the page for 1.x, then install the apps there again (or restore the full backup
+made before). / 用 1.x 的网页刷回 1.3.8，再在那里重装小程序（或恢复升级前的整片备份）。
+
 ## Releases / 发布
 
-Built firmware and apps are published for every version tag `v<version>`:
-the [GitHub releases](https://github.com/f0c/uv-k10-pro-firmware-custom/releases)
-and the [web flasher](https://f0c.github.io/uv-k10-pro-flasher/), which installs
-them over USB.
-每个版本标签 `v<版本>` 都会由 GitHub 编译并发布固件和小程序：见
-[发布页](https://github.com/f0c/uv-k10-pro-firmware-custom/releases)，或用
-[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)经 USB 直接安装。
+Every version tag `v<version>` is built and published by GitHub: firmware, apps and the Android app are on the
+[releases page](https://github.com/f0c/uv-k10-pro-firmware-custom/releases), older versions too.
+每个版本标签 `v<版本>` 都由 GitHub 编译并发布，固件、小程序和安卓客户端都在
+[发布页](https://github.com/f0c/uv-k10-pro-firmware-custom/releases)，历史版本也在那里。
 
 ## UV-K10 Pro specifics
 
@@ -132,28 +152,64 @@ them over USB.
   channel 9, 13.2 kHz) goes through an AFSK 1200 demodulator; the last
   stations show on the main screen and every frame is kept in a 240-entry log
   (stock record format). Each frame received on the main screen pops up at once
-  (source, distance, position, text) for 6 s; the next frame takes its place,
-  any key closes it, and reception and the phone's audio go on under it. The
+  (source, distance, position, text) for 6 s; left / right turn its pages (the rest of a
+  long text, then path, time and signal), any other key closes it; the next frame takes
+  its place unless its pages are being read, and reception and the phone's audio go on under it. The
   **APRS Log** app (K10 only) shows the log on the APRS RX screen, from the
-  side key. APRS RX's own frames go into the same log.
-- **APRS TX** is the APRS TX app (also on side key 3): the position comes from
+  side key.
+- **APRS** is upstream's app in one piece: receive, beacon, messages with ACK, the station and
+  a fill-in digipeater (A/B: next screen, BAND: the station, V/M: digipeater). It receives with the
+  firmware's demodulator (frames up to 160 bytes) and shows the received part of the same log;
+  what it sends goes in there too. While it receives, no audio goes to the phone.
+- **RF log** (menu `RfLog`, off by default): time, frequency, channel, duration and signal or power
+  of what was received and sent, the last thousand or so, shown by the **RF Log** app.
+- **Automatic APRS ACK** (menu `AprsAk`) **and background beacon** (menu `AprsBn`), both off by
+  default: a message addressed to your callsign and SSID that carries an identifier is answered
+  `ackNNNNN`, also when an iGate relayed it from the Internet; the beacon goes out at the interval
+  set on the APRS TX screen. **The radio then transmits by itself**: only from the main screen or the
+  app, on an FM channel where transmitting is allowed, once the squelch has been closed for
+  300 ms; an ACK only on a simplex channel and once per message in 30 s. They need `MyCall`, the
+  app APRS and a squelch level above 0.
+- **APRS from the phone** (menu `AprsPh`, off by default): messages, beacons and objects written in
+  the phone app (0x02DD) go out through the app **APRS**, on the main channel's frequency, once the
+  squelch has been closed for 300 ms; given up after 30 s. Only frames with the callsign of `MyCall`,
+  from the main screen or with the app APRS open. The switch is in the radio's menu alone.
+- **One callsign**: every app that sends one reads the menu `MyCall`; the app APRS
+  edits that one. The computer and the phone read and write it, the APRS station
+  and the CW Mem messages with command 0x07EA (`tools/k10_appcfg.py`).
+- **Beacon by key**: side key 3 sends one without opening the app. The position comes from
   the GNSS fix, a fixed position or the phone (menu `APRSPs`), and sent frames
-  go into the same log. The other upstream apps (Beacon, Digi, KISS TNC) take
+  go into the same log. The other upstream apps (Beacon, KISS TNC) take
   their receive audio from PB1 as well; apps that read the PTT pin use PC13,
   EPIRB 406 and Scan 406 are not in this fork (their alarm drives a flashlight
   the K10 does not have), and the BEAM bridge (beam_get, vfo_stage) is built
   in for Sig Finder, Tone Call and Beam.
-- **GNSS**: the built-in receiver, with a status page and a GPS on/off setting.
+- **GNSS**: the built-in receiver, with a GPS on/off setting and the **GNSS** app (`#`
+  then side key 3): the receiver is on while the app is open, `*` changes the setting.
+  Left / right turn its pages: fix (2D / 3D), time, position, altitude, HDOP, speed and
+  course; the signal of the satellites; where they stand in the sky.
   Apps get its fix through the app API (`gps_position`); without a fix they get
   the position the phone sent over BLE.
-- **Si4732**: the **SW Radio** app (FM / AM / LSB / USB on the SW antenna, SSB
-  patch read from the stock data at external 0x0A0000). Broadcast FM on the
-  BK1080 (main antenna) is the upstream FM app.
+- **Clock** app: the time and date, large, and setting them by hand (menu `Clock`). The
+  clock itself is in the firmware and is set by the phone, the programming software and
+  the GNSS too.
+- **Si4732**: the **SW Radio** app (AM / LSB / USB on the SW antenna, SSB
+  patch read from the stock data at external 0x0A0000). Left / right tune a step;
+  held, they search for the previous / next station: AM through the broadcast bands, FM every 100 kHz. Its FM
+  is the BK1080 (main antenna), as in the stock firmware; BroadcastFM is the upstream app for it.
+  The app works the chip: without it there is no shortwave, from the phone neither.
 - **BLE**: the radio's own BLE module (transparent UART, service 0xFF12 /
   FFF2 / FFF3) carries the K10 protocol, including receive audio for the
-  phone (6.6 kHz, 5 bits a sample, 27 frames/s; App/app/k10_audio.h).
-- **Multiboot** as upstream 7.0 (hold MENU at power-on), on a K10 external-flash
+  phone (8 kHz at 4 bits or 6.6 kHz at 5 bits a sample, chosen on the phone; App/app/k10_audio.h).
+- **Multiboot** as upstream (hold MENU at power-on), on a K10 external-flash
   map that leaves the stock data untouched.
+
+- **Freq Scan** app: the frequency counter and the CTCSS / DCS search (`#` 4, `#` 5, and
+  `*` in the `RxCTCS` / `RxDCS` menus). MENU stores the result: in the VFO, or, when the
+  radio is on a memory, in the one chosen with left / right or four digits. 0 offers the
+  first free memory, `*` searches again.
+- These screens, the spectrum and the FM radio are apps: without the app installed, the
+  key says which one to install.
 
 ### Keys (main screen)
 
@@ -167,16 +223,20 @@ on a long press of the digit:
 | 1 | squelch 0-9 | frequency step |
 | 2 | APRS log (APRS Log app) | dual watch on / off |
 | 3 | RX modulation | VOX |
-| 4 | frequency counter | talkaround |
-| 5 | CTCSS / DCS scan | save channel |
-| 6 | apps menu | apps menu |
+| 4 | frequency counter (Freq Scan app) | talkaround |
+| 5 | CTCSS / DCS scan (Freq Scan app) | save channel |
+| 6 | apps menu (PTT leaves it and transmits) | apps menu |
 | 7 | TX power | channel display mode |
 | 8 | spectrum | same as `#` 8 |
 | 9 | call channel | same as `#` 9 |
 | # | F (press a digit next) | keypad lock |
 | A/B, V/M, BAND | F4HWN F+2, F+3, F+1 | |
 
-To open the apps menu: `#` then 6, or hold 6.
+To open the apps menu: `#` then 6, or hold 6. PTT leaves it and transmits. A side key can open it
+too (`APPS`).
+
+An `A` in the status line: an APRS frame was received and nobody has looked at it yet. It goes when
+a key closes the popup, or when APRS Log or APRS has shown the log.
 
 Install our apps of the same release as the firmware. From 1.3.3 on, firmware and
 apps carry a K10 interface number (`APP_ABI_K10`): an app that does not fit is not
@@ -212,11 +272,14 @@ are in the `GNSS/BLE` menu category.
 | 0x182000, 0x192000 | config banks 3, 4 |
 | 0x1A2000-0x1FEFFF | not used (the app slots of 1.1.x and earlier) |
 | 0x1FF000 | stock device info, untouched |
-| 0x200000-0x27FFFF | 64 overlay app slots (8 KiB each), upper 2 MiB of the 4 MiB flash |
-| 0x280000-0x2FFFFF | not used |
-| 0x300000-0x31FFFF | SSTV colour picture (320 x 240, YCbCr 4:2:0, used by SSTV; upload via web flasher) |
+| 0x200000-0x2FFFFF | app pool, pages 0-255 of 4 KiB (the headers of 96 apps or picture containers are pages 0-95) |
+| 0x300000-0x31FFFF | SSTV colour picture of 1.3.x, still sent when there is no other |
 | 0x320000-0x320FFF | satellite pass for Sat (4 KiB) |
-| 0x330000-0x3FFFFF | not used |
+| 0x321000-0x321FFF | up to 8 satellite passes taken along, for Sat and SSTV |
+| 0x330000 | Si4732 channels |
+| 0x331000-0x33FFFF | not used |
+| 0x340000-0x353FFF | firmware fonts and texts (builds that keep them outside) |
+| 0x354000-0x3FFFFF | app pool, pages 256-427, numbered downward |
 
 ## Building
 
@@ -235,7 +298,7 @@ and APRS calls, and the receive audio is on PB1.
 The K10 bootloader is entered by holding PTT while switching the radio on. It
 speaks the K5 bootloader protocol with command IDs offset by -0x258 and a
 CRC-16 0x8408 checksum, so the UV-K1 / UV-K5 flashers (UV Studio, k5prog,
-the web flashers) do not work with it. Use a K10-aware flasher such as the [web flasher](https://f0c.github.io/uv-k10-pro-flasher/).
+the web flashers) do not work with it. Use a K10-aware flasher such as the [web flasher](https://f0c.github.io/uv-k10-pro-flasher-v2/).
 
 The radio's power switch is a soft switch: the firmware itself resets into the
 bootloader. If the radio no longer enters it, remove the battery and USB for
@@ -243,7 +306,7 @@ bootloader. If the radio no longer enters it, remove the battery and USB for
 
 ## Upstream documentation
 
-Everything not listed above works as in F4HWN v7.0: see the
+Everything not listed above works as in F4HWN v8.0: see the
 [upstream README](https://github.com/armel/uv-k1-k5v3-firmware-custom#readme)
 for the menus, Fusion features, overlay apps, multiboot and the build options.
 

@@ -1,0 +1,24 @@
+name: Host tests
+
+# The firmware's code compiled for the computer, and tools/k10-vectors-test: the bytes this firmware,
+# the Android app and the iPhone app have to agree on. The app tests in the emulator need the built
+# firmware and are run by hand.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: |
+          fail=0
+          for t in vectors gps rflog tune rx misc slot; do
+            echo "::group::$t"
+            python3 tools/k10-$t-test/test.py || { fail=1; echo "::error::k10-$t-test failed"; }
+            echo "::endgroup::"
+          done
+          exit $fail

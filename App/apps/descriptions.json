@@ -11,37 +11,29 @@
   "en": "Spectrum and sonogram of the received audio, the two main peaks and their level difference (DTMF, FSK, Bell 202). MENU switches to AF Scope.",
   "zh": "接收音频的频谱和声谱图，显示两个主峰及电平差（DTMF、FSK、Bell 202）。按 MENU 切到 AF Scope。"
  },
+ "AirCopy.app": {
+  "en": "Copies channels and settings to another radio of the same kind by radio (434.5 MHz, lowest power) or by cable; by cable also the whole external flash. Each radio keeps its own calibration.",
+  "zh": "把信道和设置复制到另一台同型号电台：无线（434.5 MHz，最低功率）或用线；用线还能复制整片外置 Flash。各自的校准数据保留不动。"
+ },
  "AISRX.app": {
   "en": "Receives ship AIS on AIS1 or AIS2 and shows class A/B position and static reports.",
   "zh": "接收船舶 AIS（AIS1 或 AIS2 信道），显示 A/B 类船位和静态报告。"
  },
- "APRSDIGI.app": {
-  "en": "Small WIDE1-1 fill-in APRS digipeater with duplicate suppression and channel-busy protection.",
-  "zh": "简易 WIDE1-1 补点 APRS 中继，带重复帧抑制和忙信道保护。"
- },
- "APRSEdit.app": {
-  "en": "Edits the APRS beacon profile used by APRS TX: callsign, SSID, path, position, symbol and comment.",
-  "zh": "编辑 APRS TX 用的信标资料：呼号、SSID、路径、位置、符号和注释。"
+ "APRS.app": {
+  "en": "APRS in one app: receive, position beacon, messages with ACK, station settings and a WIDE1-1 fill-in digipeater (A/B changes the screen, BAND settings, V/M digipeater). Side key 3 sends one beacon; menus AprsAk and AprsBn answer messages and send beacons in the background.",
+  "zh": "合一版 APRS：接收、位置信标、带回执的消息、台站资料编辑和 WIDE1-1 补点中继（A/B 换页，BAND 改资料，V/M 中继）。侧键 3 发一次信标；菜单 AprsAk、AprsBn 可在后台自动回执和定时发信标。"
  },
  "APRSLog.app": {
   "en": "The radio's APRS log on the APRS RX screen: the frames received and sent, newest first (side key APRS log).",
   "zh": "用 APRS RX 的界面显示电台的 APRS 日志：收发记录，最新的在前，用侧键「APRS 日志」打开。"
  },
- "APRSRX.app": {
-  "en": "Stand-alone APRS receiver (1200 baud AFSK) showing positions and Mic-E with a five-frame history; its frames also go into the radio's APRS log. The firmware already decodes APRS on the main screen.",
-  "zh": "独立的 APRS 接收程序（1200 波特 AFSK），显示位置和 Mic-E，保留最近五帧，收到的帧也记入电台的 APRS 日志。固件主界面本身已能解 APRS。"
- },
- "APRSTX.app": {
-  "en": "APRS transmit: position from the GNSS, a fixed position or the phone; side key 3 sends one frame.",
-  "zh": "APRS 发射：位置来自 GNSS、固定位置或手机；侧键 3 一键发送。"
- },
- "ATISDSCRX.app": {
-  "en": "Receives marine VHF Digital Selective Calling on channel 70 and keeps the last six calls.",
-  "zh": "接收海事 VHF 70 信道的数字选择呼叫（DSC），保留最近六条。"
- },
  "ATISRX.app": {
   "en": "Receives the ATIS identification sent by inland-waterway radios after each transmission and keeps the last eight stations.",
   "zh": "接收内河船台每次发射结束时发出的 ATIS 识别码，保留最近八个台。"
+ },
+ "BadApple.app": {
+  "en": "The Bad Apple!! animation, a demonstration of a large app.",
+  "zh": "Bad Apple!! 动画，大体积小程序的演示。"
  },
  "Beacon.app": {
   "en": "Turns the radio into a fox-hunt (ARDF) beacon that keys up periodically with a CW identifier.",
@@ -58,6 +50,18 @@
  "BroadcastFM.app": {
   "en": "Broadcast FM radio.",
   "zh": "FM 广播收音机。"
+ },
+ "ChannelBook.app": {
+  "en": "Browses the memory channels by scan list, name or number and puts the chosen one on the current VFO.",
+  "zh": "按扫描列表、名称或编号浏览频道，把选中的放到当前 VFO。"
+ },
+ "Clock.app": {
+  "en": "Shows the time and date in large digits and sets them by hand. Opened from the menu entry Clock.",
+  "zh": "大字显示时间和日期，可手动设置。从菜单 Clock 打开。"
+ },
+ "Cube3D.app": {
+  "en": "Rotating 3D cube demo.",
+  "zh": "旋转三维立方体演示。"
  },
  "CWDecode.app": {
   "en": "Morse decoder that follows the signal strength of a nearby keyed carrier.",
@@ -87,13 +91,9 @@
   "en": "CW keyer driven from a computer over USB.",
   "zh": "由电脑经 USB 控制的 CW 电键。"
  },
- "ChannelBook.app": {
-  "en": "Browses the memory channels by scan list, name or number and puts the chosen one on the current VFO.",
-  "zh": "按扫描列表、名称或编号浏览频道，把选中的放到当前 VFO。"
- },
- "Cube3D.app": {
-  "en": "Rotating 3D cube demo.",
-  "zh": "旋转三维立方体演示。"
+ "DSCRX.app": {
+  "en": "Receives marine VHF Digital Selective Calling on channel 70 and keeps the last six calls.",
+  "zh": "接收海事 VHF 70 信道的数字选择呼叫（DSC），保留最近六条。"
  },
  "FlashMap.app": {
   "en": "Read-only map of the external flash: firmware slots, apps and data areas.",
@@ -103,9 +103,17 @@
   "en": "Fox-hunt receiver: big signal-strength readout, S-meter, peak hold and trend to find a hidden transmitter.",
   "zh": "猎狐接收：大字信号强度、S 表、峰值保持和趋势，用来找隐藏的发射机。"
  },
+ "FreqScan.app": {
+  "en": "Counts the frequency of a radio transmitting nearby and finds its CTCSS or DCS tone, then stores it in the VFO or a memory. The K10 firmware opens it for F + 4 (frequency) and F + 5 (tone).",
+  "zh": "测出旁边正在发射的电台频率，再查 CTCSS 或 DCS 亚音，存入 VFO 或信道。K10 固件的 F+4 测频和 F+5 查亚音都用它。"
+ },
  "GeoNav.app": {
   "en": "Bearing and distance from your APRS position to a target handed over by a radiosonde app.",
   "zh": "从你的 APRS 位置到探空仪程序交来的目标的方位和距离。"
+ },
+ "GNSS.app": {
+  "en": "The built-in GNSS receiver: fix, UTC, position, altitude, speed; satellite signal bars; sky view. Left / right turn the pages. Opened with F + side key 3.",
+  "zh": "内置 GNSS：定位状态、UTC、经纬度、海拔、速度；卫星信号柱状图；天空图。左右键翻页，按 F+侧键 3 打开。"
  },
  "HellMaze.app": {
   "en": "First-person maze shooter game.",
@@ -119,13 +127,21 @@
   "en": "Minesweeper game.",
   "zh": "扫雷游戏。"
  },
- "POCSAGRX.app": {
-  "en": "Receives POCSAG pager messages (512 and 1200 baud, e.g. DAPNET) and keeps the last ten.",
-  "zh": "接收 POCSAG 寻呼（512 和 1200 波特，如 DAPNET），保留最近十条。"
+ "NAV.app": {
+  "en": "The recorded track on a map and the way to a waypoint: distance, bearing, arrow, time. No phone needed; the phone app fetches tracks and waypoints later. MENU marks a place, * records.",
+  "zh": "在地图上看记录的轨迹，并导航到航点：距离、方位、箭头和所需时间。不需要手机，之后可用手机 App 取走轨迹和航点。MENU 标记当前位置，* 开始或停止记录。"
  },
  "Plasma.app": {
   "en": "Plasma graphics demo.",
   "zh": "等离子图形演示。"
+ },
+ "PMR446.app": {
+  "en": "The 16 analogue PMR446 channels in one screen: scan, listen, talk, CTCSS / DCS per channel.",
+  "zh": "一个界面管 16 个 PMR446 模拟信道：扫描、收听、通话，每个信道可设 CTCSS / DCS。只在当地允许时发射。"
+ },
+ "POCSAGRX.app": {
+  "en": "Receives POCSAG pager messages (512 and 1200 baud, e.g. DAPNET) and keeps the last ten.",
+  "zh": "接收 POCSAG 寻呼（512 和 1200 波特，如 DAPNET），保留最近十条。"
  },
  "QRMap.app": {
   "en": "Shows a position handed over by another app (APRS, radiosonde…) as a QR code that a phone scans to open it on a map.",
@@ -139,13 +155,13 @@
   "en": "Resistor colour-code calculator.",
   "zh": "电阻色环计算器。"
  },
- "SSTV.app": {
-  "en": "Receives and transmits SSTV pictures in 14 modes (Robot, Martin, Scottie, PD): sends the uploaded 320x240 colour picture, or falls back to the boot logo.",
-  "zh": "收发 14 种模式的 SSTV 图片（Robot、Martin、Scottie、PD）：优先发送已上传的 320x240 彩色图片，未上传时回退发送开机图。"
+ "RFLog.app": {
+  "en": "The log of what was received and sent: time, frequency, channel, duration, signal or power (menu RfLog turns it on).",
+  "zh": "收发记录：时间、频率、信道、时长、信号强度或功率（先在菜单 RfLog 打开）。"
  },
- "SWRadio.app": {
-  "en": "Shortwave / AM / SSB receiver on the Si4732 (SW antenna) with station search, together with the shortwave page of the phone app.",
-  "zh": "Si4732 短波 / 中波 / 单边带收音（短波天线），可自动搜台，和手机 App 的短波页联动。"
+ "Sat.app": {
+  "en": "Satellite pass screen: sky plot, countdown, Doppler on both frequencies and voice PTT, with the satellite page of the phone app or a list of up to 8 passes sent ahead.",
+  "zh": "卫星过境界面：天空图、倒计时、收发频率自动多普勒修正、话音 PTT。可与手机 App 的卫星页联动，也可从预先存好的最多 8 次过境里选。"
  },
  "SigFinder.app": {
   "en": "Direction finding of any carrier with a directional antenna: beeps get faster as you turn towards the strongest direction (receive only).",
@@ -158,6 +174,10 @@
  "Sokoban.app": {
   "en": "Sokoban puzzle game.",
   "zh": "推箱子游戏。"
+ },
+ "Sonde.app": {
+  "en": "Weather balloons (radiosondes) in one app: Vaisala RS41, Meteomodem M10 and M20, MRZ-N1 / MP3-H1.",
+  "zh": "探空气球合一：Vaisala RS41、Meteomodem M10 和 M20、MRZ-N1 / MP3-H1。"
  },
  "SondeM10.app": {
   "en": "Decodes Meteomodem M10 weather balloons (radiosondes).",
@@ -179,9 +199,21 @@
   "en": "Space Impact shooter game.",
   "zh": "太空射击游戏。"
  },
+ "Spectrum.app": {
+  "en": "The F4HWN spectrum analyser, now an app.",
+  "zh": "F4HWN 频谱仪，从固件里挪成了小程序。"
+ },
  "Spectrum3D.app": {
   "en": "3D waterfall view of the band spectrum.",
   "zh": "频段频谱的三维瀑布图。"
+ },
+ "SSTV.app": {
+  "en": "Receives and transmits SSTV pictures in 14 modes (Robot, Martin, Scottie, PD): keeps received pictures in the radio, sends an uploaded one, and follows a satellite pass by itself without a phone.",
+  "zh": "收发 14 种模式的 SSTV 图片（Robot、Martin、Scottie、PD）：收到的图存在电台里，可发送已写入的图片；不带手机也能照存好的过境跟踪卫星收图。"
+ },
+ "SWRadio.app": {
+  "en": "Shortwave / AM / SSB / FM receiver on the Si4732 (SW antenna): hold left / right to search for stations, RDS name and text on FM. Works together with the shortwave page of the phone app.",
+  "zh": "Si4732 短波 / 中波 / 单边带 / 调频收音（短波天线）：按住左右键自动搜台，调频显示 RDS 台名和文字。和手机 App 的短波页联动。"
  },
  "SystemInfo.app": {
   "en": "Shows firmware, memory and hardware information.",
@@ -194,9 +226,5 @@
  "ToneCall.app": {
   "en": "Sends sequential tone calls (ZVEI, CCIR) from your presets on the current channel.",
   "zh": "在当前频道发送你预设的选呼音（ZVEI、CCIR）。"
- },
- "Sat.app": {
-  "en": "Working a satellite pass: sky plot, countdown, azimuth, elevation, distance, Doppler on both frequencies, and PTT to talk through FM satellites. The passes come from the satellite page of the phone app.",
-  "zh": "卫星过境界面：天空图、倒计时、方位、仰角、距离，收发频率自动修正多普勒，按 PTT 可经 FM 卫星通话。过境数据由手机 App 的卫星页传来。"
  }
 }

@@ -14,10 +14,16 @@
  * the BLE link or app_get_key uses. */
 #ifdef ENABLE_K10
 #define APP_LENT __attribute__((section(".bss._app_lent")))
+/* the same, next to the stack: an app that receives without the phone's audio takes these alone */
+#define APP_LENT_AUDIO __attribute__((section(".bss._app_lent_audio")))
+/* the nearest to the stack: nothing touches them while an app runs, whatever it does */
+#define APP_LENT_IDLE __attribute__((section(".bss._app_lent_idle")))
 extern uint8_t _app_lent;
 #define STACK_BOTTOM _app_lent
 #else
 #define APP_LENT
+#define APP_LENT_AUDIO
+#define APP_LENT_IDLE
 extern uint8_t _ebss;
 #define STACK_BOTTOM _ebss
 #endif

@@ -25,6 +25,21 @@
 #include "misc.h"
 #include "settings.h"
 
+#if defined(ENABLE_K10) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+#define UI_TEXTS_SCANNER(X)             /* the screen is an overlay app */
+#else
+#define UI_TEXTS_SCANNER(X) \
+    X(UI_TEXT_SCANNER_SAVE_PROMPT,  "Save?") \
+    X(UI_TEXT_SCANNER_SAVE_PREFIX,  "Save:") \
+    X(UI_TEXT_SCANNER_SEARCH_FREQ,  "Search Freq") \
+    X(UI_TEXT_SCANNER_SEARCH_TONE,  "Search Tone") \
+    X(UI_TEXT_SCANNER_COMPLETE,     "Scan Complete") \
+    X(UI_TEXT_SCANNER_FAILED,       "Scan Failed") \
+    X(UI_TEXT_SCANNER_FREQ_UNKNOWN, "Freq:---.-----") \
+    X(UI_TEXT_SCANNER_TONE_UNKNOWN, "Tone:---") \
+    X(UI_TEXT_SCANNER_TONE_NONE,    "Tone:None")
+#endif
+
 #define UI_TEXTS(X) \
     X(UI_TEXT_VFO_NORMAL,           "") \
     X(UI_TEXT_VFO_BUSY,             "BUSY") \
@@ -37,15 +52,7 @@
     X(UI_TEXT_TRIPLE_WATCH,         "TRIPLE WATCH") \
     X(UI_TEXT_QUAD_WATCH,           "QUAD WATCH") \
     X(UI_TEXT_UNLOCK_KEYBOARD,      "UNLOCK KEYBOARD") \
-    X(UI_TEXT_SCANNER_SAVE_PROMPT,  "Save?") \
-    X(UI_TEXT_SCANNER_SAVE_PREFIX,  "Save:") \
-    X(UI_TEXT_SCANNER_SEARCH_FREQ,  "Search Freq") \
-    X(UI_TEXT_SCANNER_SEARCH_TONE,  "Search Tone") \
-    X(UI_TEXT_SCANNER_COMPLETE,     "Scan Complete") \
-    X(UI_TEXT_SCANNER_FAILED,       "Scan Failed") \
-    X(UI_TEXT_SCANNER_FREQ_UNKNOWN, "Freq:---.-----") \
-    X(UI_TEXT_SCANNER_TONE_UNKNOWN, "Tone:---") \
-    X(UI_TEXT_SCANNER_TONE_NONE,    "Tone:None") \
+    UI_TEXTS_SCANNER(X) \
     X(UI_TEXT_APP_TITLE,            "F4HWN APPS") \
     X(UI_TEXT_APP_ERROR,            "APP ERROR") \
     X(UI_TEXT_PRESS_ANY_KEY,        "Press any key") \
@@ -59,7 +66,7 @@
     X(UI_TEXT_NOT_SUPPORTED,        "NOT SUPPORTED") \
     X(UI_TEXT_ERROR,                "ERROR")
 
-#ifdef ENABLE_K10
+#if defined(ENABLE_K10) && !defined(ENABLE_FEAT_F4HWN_FW_ASSETS)
 /* one after the other, each with its NUL: the padded table costs 200 B more */
 #define X(id, s) s "\0"
 static const char gUiText[] = UI_TEXTS(X);
@@ -81,6 +88,15 @@ static const char gUiText[UI_TEXT_COUNT][UI_TEXT_SIZE] FW_ASSET = {
 };
 #endif
 
+#ifdef ENABLE_K10
+const char *UI_NthString(const char *s, uint8_t n)
+{
+    while (n--)
+        s += strlen(s) + 1u;
+    return s;
+}
+#endif
+
 void UI_LoadText(char *buffer, uint32_t size, UI_Text_t text)
 {
     if (size == 0u)
@@ -92,11 +108,8 @@ void UI_LoadText(char *buffer, uint32_t size, UI_Text_t text)
         return;
     }
 
-#ifdef ENABLE_K10
-    const char *p = gUiText;
-    while (text--)
-        p += strlen(p) + 1u;
-    strncpy(buffer, p, size - 1u);
+#if defined(ENABLE_K10) && !defined(ENABLE_FEAT_F4HWN_FW_ASSETS)
+    strncpy(buffer, UI_NthString(gUiText, (uint8_t)text), size - 1u);
     buffer[size - 1u] = '\0';
 #else
     FW_ASSETS_ReadStr(buffer, gUiText[text], MIN(size, sizeof(gUiText[0])));
@@ -137,7 +150,7 @@ void UI_PrintStringBuffer(const char *pString, uint8_t *buffer, const uint8_t *f
     for (size_t i = 0; i < Length; i++) {
         const uint8_t c = (uint8_t)pString[i];
         if (c > ' ' && c <= 127)
-            memcpy(buffer + i * char_spacing, gFontSmallK10[c - 33], 5);
+            FW_ASSETS_Read(gFontSmallK10[c - 33], buffer + i * char_spacing, 5);
     }
     return;
     }
@@ -397,7 +410,7 @@ static void sort(int16_t *a, int16_t *b)
         uint8_t glyph[3];
 
         c -= 0x20;
-        FW_ASSETS_Read(gFont3x5[c], glyph, sizeof(glyph));
+        FONT_3X5_READ(gFont3x5[c], glyph, sizeof(glyph));
         for (int i = 0; i < 3; ++i) {
           pixels = glyph[i];
           for (int j = 0; j < 6; ++j) {

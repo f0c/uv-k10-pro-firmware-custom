@@ -28,10 +28,6 @@
 #include "app/menu.h"
 #include "app/scanner.h"
 
-#ifdef ENABLE_SPECTRUM
-#include "app/spectrum.h"
-#endif
-
 #if defined(ENABLE_FEAT_F4HWN_GAME) && !defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
 #include "app/breakout.h"   // resident game only; the overlay path uses app_menu.h
 #endif
@@ -237,6 +233,10 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
         case KEY_4:
             HideFKeyIcon();
 
+#ifdef SCANNER_IS_APP
+            ACTION_ScanApp(APP_SCAN_FREQ);
+            break;
+#else
             if (gScanStateDir != SCAN_OFF) {
                 // Stop the channel/frequency scan before saving the RX mode for Close Call.
                 gScanKeepResult = false;
@@ -249,6 +249,7 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
             SCANNER_Start(false);
             gRequestDisplayScreen = DISPLAY_SCANNER;
             break;
+#endif
 
         case KEY_5:
             if(!beep) {
@@ -264,9 +265,8 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
                 }
                 gRequestSaveVFO   = true;
                 gVfoConfigureMode = VFO_CONFIGURE_RELOAD;
-#elif defined(ENABLE_SPECTRUM)
-                APP_RunSpectrum();
-                gRequestDisplayScreen = DISPLAY_MAIN;
+#elif defined(ENABLE_SPECTRUM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+                ACTION_Spectrum();
 #endif
             }
             else {
@@ -959,6 +959,9 @@ static void MAIN_Key_STAR(bool bKeyPressed, bool bKeyHeld)
             return;
         }               
 #endif
+#ifdef SCANNER_IS_APP
+        ACTION_ScanApp(APP_SCAN_TONE);
+#else
         if (gScanStateDir != SCAN_OFF) {
             // Stop the channel/frequency scan before saving the RX mode for the CTCSS/DCS scan.
             gScanKeepResult = false;
@@ -971,6 +974,7 @@ static void MAIN_Key_STAR(bool bKeyPressed, bool bKeyHeld)
 
         SCANNER_Start(true);
         gRequestDisplayScreen = DISPLAY_SCANNER;
+#endif
     }
     
     //gPttWasReleased = true; Fixed issue #138
@@ -1119,7 +1123,7 @@ static void k10_digit(KEY_Code_t Key, bool longPress)
         if (!longPress) {                          /* squelch 0..9 */
             gEeprom.SQUELCH_LEVEL = (gEeprom.SQUELCH_LEVEL + 1) % 10;
             gSquelchLevelOriginal = 10;
-            gRequestSaveSettings = 1;
+            gK10SaveDue = 5;                       /* once, 2 s after the last press */
             gVfoConfigureMode = VFO_CONFIGURE;
         } else {                                   /* frequency step */
             uint8_t idx = FREQUENCY_GetSortedIdxFromStepIdx(gTxVfo->STEP_SETTING);
@@ -1167,6 +1171,9 @@ static void k10_digit(KEY_Code_t Key, bool longPress)
         return;
     case KEY_5:
         if (!longPress) {                          /* CTCSS / DCS detection */
+#ifdef SCANNER_IS_APP
+            ACTION_ScanApp(APP_SCAN_TONE);
+#else
             if (gScanStateDir != SCAN_OFF) {
                 gScanKeepResult = false;
                 CHFRSCANNER_Stop();
@@ -1175,6 +1182,7 @@ static void k10_digit(KEY_Code_t Key, bool longPress)
             gEeprom.CROSS_BAND_RX_TX = CROSS_BAND_OFF;
             SCANNER_Start(true);
             gRequestDisplayScreen = DISPLAY_SCANNER;
+#endif
         } else {                                   /* save channel */
             k10_menu_at(MENU_MEM_CH);
         }
@@ -1188,10 +1196,8 @@ static void k10_digit(KEY_Code_t Key, bool longPress)
         return;
     case KEY_8:
         if (!longPress) {                          /* spectrum */
-#ifdef ENABLE_SPECTRUM
-            APP_RunSpectrum();
+            ACTION_Spectrum();                     /* the Spectrum app */
             gRequestDisplayScreen = DISPLAY_MAIN;
-#endif
             return;
         }
         break;

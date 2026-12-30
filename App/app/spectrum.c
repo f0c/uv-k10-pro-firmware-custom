@@ -357,7 +357,7 @@ static void GUI_DisplaySmallest(const char *pString, uint8_t x, uint8_t y,
         uint8_t glyph[3];
 
         c -= 0x20;
-        FW_ASSETS_Read(gFont3x5[c], glyph, sizeof(glyph));
+        FONT_3X5_READ(gFont3x5[c], glyph, sizeof(glyph));
         for (int i = 0; i < 3; ++i)
         {
             pixels = glyph[i];

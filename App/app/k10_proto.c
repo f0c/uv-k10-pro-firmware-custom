@@ -9,6 +9,7 @@
 #include "app/k10_proto.h"
 #include "app/uart.h"
 #include "app/chFrScanner.h"
+#include "apps/app_api.h"
 #include "apps/app_overlay.h"
 #include "driver/bk4819.h"
 #include "driver/k10_ble.h"
@@ -20,10 +21,10 @@
 #include "audio.h"
 #include "driver/py25q16.h"
 #include "driver/si4732.h"
-#include "driver/system.h"
 #include "driver/st7565.h"
 #include "external/printf/printf.h"
 #include "ui/helper.h"
+#include "ui/multiboot.h"
 #include "ui/inputbox.h"
 #include "ui/ui.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
@@ -258,7 +259,9 @@ void K10_PROTO_PaHook(void)
  * Sat app opens, once. Only while the phone wants the audio (armed, not taken back),
  * and never over a transmission, a menu, an entry or the short wave receiver. */
 static uint32_t gSatAos, gSatLos;
-static bool gSiOpen;                        /* the phone has just started the Si4732: SW Radio shows it */
+static uint8_t gSiReq[APP_K10_SI_REQ];      /* what the phone wants of the Si4732, until SW Radio takes it */
+static uint8_t gSiAge;                      /* 500 ms steps a request for the Si4732 waits */
+static void si_due(void);
 static bool open_app(uint8_t shortcut)      /* false: not now */
 {
     if (gScreenToDisplay != DISPLAY_MAIN || gCurrentFunction == FUNCTION_TRANSMIT || gInputBoxIndex)
@@ -281,7 +284,7 @@ static void sat_due(void)
         return;
     }
     const uint32_t los = gSatLos;
-    if (now + 60u < gSatAos || !K10_AUDIO_IsOn() || K10_PROTO_SiActive())
+    if (now + 60u < gSatAos || !K10_AUDIO_IsOn())
         return;
     gSatLos = 0;                            /* first: another may come while Sat runs */
     if (!open_app(APP_SHORTCUT_SAT))
@@ -290,12 +293,13 @@ static void sat_due(void)
 
 void K10_PROTO_Tick500ms(void)
 {
+    MB_HostTick500ms();
     if (gK10ReloadDue)
         UART_K10_Reload();
     if (gSatLos)
         sat_due();
-    if (gSiOpen && !FUNCTION_IsRx() && open_app(APP_SHORTCUT_SWRADIO))
-        gSiOpen = false;
+    if (gSiReq[0])
+        si_due();
     if (gPassLeft) {
         if (gSquelchLevelOriginal == 10) {      /* reloaded, or set in the menu */
             gPassLeft = 0;
@@ -315,30 +319,17 @@ void K10_PROTO_Tick500ms(void)
 }
 
 /* ------------------------------------------------------------------ Si4732
+ * The overlay app SW Radio (App/apps/siradio) works the chip. Here is what has to
+ * be there all the time: the phone's commands (0x07D6), which open the app, wait for
+ * it to take them and are answered with its reply; its state, for the phone and the
+ * audio; and the crystal calibration.
  * Stock 0x02D9 / 0x02E0 tune the Si4732 in AM (stock mode 1); 0x02D9 also sets
  * REFCLK_FREQ (the receiver's crystal calibration, stock settings +0x1E), which
- * we keep at external flash 0xE0F10. 0x02DB reads RSSI / SNR. The chip plays
- * until a key is pressed (PTT also transmits); a VFO reception pauses it. */
+ * we keep at external flash 0xE0F10. 0x02DB reads RSSI / SNR. */
 #define SI_CAL_ADDR  0x0E0F10u
 #define SI_CAL_MAGIC 0x5349u           /* "SI" */
 
-static bool     gSiOn;
-/* The VFO has the audio. Under an app it has not: its state is from before */
-static bool si_vfo_busy(void) { return !APP_OverlayRunning() && (FUNCTION_IsRx() || gCurrentFunction == FUNCTION_TRANSMIT); }
 static uint16_t gSiRef;
-static uint8_t  gSiPowerGroup = 0xFFu;   /* 0 FM, 1 AM, 2 SSB, 0xFF off */
-static uint8_t  gSiMode       = 1u;      /* 0 FM, 1 AM, 2 LSB, 3 USB */
-static uint8_t  gSiBwAm       = 0u;      /* 0..6 (default 6 kHz) */
-static uint8_t  gSiBwSsb      = 2u;      /* 0..5 (default 3.0 kHz) */
-static uint8_t  gSiAgcAtten   = 0u;      /* 0 = AGC on, 1..37 = manual atten + 1 */
-static uint8_t  gSiVol        = 63u;     /* 0..63 */
-static uint32_t gSiFreqHz     = 9650000u;
-static int16_t  gSiBfoHz      = 0;
-static uint8_t  gSiRssi       = 0;
-static uint8_t  gSiSnr        = 0;
-static bool     gSiSpeakerMuted = false;
-static bool     gSiPaused;               /* hard-muted while the VFO receives / transmits */
-static bool     gSiTuned;                /* the last tune command was accepted */
 
 uint16_t K10_PROTO_SiRefclk(void)
 {
@@ -348,29 +339,6 @@ uint16_t K10_PROTO_SiRefclk(void)
         gSiRef = (b.magic == SI_CAL_MAGIC && b.ref >= 31130u && b.ref <= 34406u) ? b.ref : 32768u;
     }
     return gSiRef;
-}
-
-/* Si4732 on the speaker (unless the phone alone listens), the VFO demodulator
- * off: every VFO retune switches that on again */
-static void si_apply_speaker(void)
-{
-    BK4819_SetAF(BK4819_AF_MUTE);
-    if (gSiSpeakerMuted)
-        AUDIO_AudioPathOff();
-    else
-        AUDIO_AudioPathOn();
-    gEnableSpeaker = !gSiSpeakerMuted;
-}
-
-/* After a power-up (which clears the mute): onto the speaker, but a VFO
- * reception or transmission going on keeps the audio */
-static void si_start_audio(void)
-{
-    gSiPaused = si_vfo_busy();
-    if (gSiPaused)
-        SI4732_SetProperty(0x4001u, 3u);            /* RX_HARD_MUTE, see SiTick10ms */
-    else
-        si_apply_speaker();
 }
 
 /* Out of power save, before the Si4732 comes up or the phone listens (neither
@@ -383,381 +351,119 @@ void K10_PROTO_Wake(void)
         FUNCTION_Select(FUNCTION_FOREGROUND);
 }
 
-/* It does not start: the audio to the VFO again, which a mode before may have taken */
-static bool si_failed(void)
+static K10_SiStatus_t gSi;                  /* as the app last told */
+static uint16_t gSiReplyId;                 /* its answer is due, 0 = none */
+static uint32_t gSiPort;
+
+const K10_SiStatus_t *K10_PROTO_Si(void) { return &gSi; }
+bool K10_PROTO_SiActive(void) { return gSi.Active != 0u; }
+
+/* the audio to the VFO again */
+static void si_off(void)
 {
-    gSiOn = true;
-    K10_PROTO_SiStop();
-    return false;
+    K10_AfDac(true);
+    AUDIO_AudioPathOff();
+    gEnableSpeaker = false;
+}
+
+/* the app has ended, however: the chip is off by then unless it broke down */
+void K10_PROTO_SiEnd(void)
+{
+    if (gSi.Active) {
+        SI4732_PowerDown();
+        si_off();
+    }
+    gSi.Active = gSi.Rssi = gSi.Snr = 0u;
+}
+
+int K10_PROTO_SiService(void *p, uint16_t flags)
+{
+    const bool was = gSi.Active;
+    if (flags & APP_K10_SI_SCAN) {
+        if (gSiReplyId && (flags >> 8) <= 64u)
+            UART_K10_SiReply(gSiPort, gSiReplyId, p, (uint8_t)(flags >> 8));
+        gSiReplyId = 0;
+        return 0;
+    }
+    memcpy(&gSi, p, sizeof(gSi));
+    if ((flags & APP_K10_SI_ANSWER) && gSiReplyId) {
+        UART_K10_SiReply(gSiPort, gSiReplyId, &gSi, sizeof(gSi));
+        gSiReplyId = 0;
+    }
+    if (gSi.Active) {
+        const bool muted = gSi.Reserved & 1u;       /* the phone alone listens */
+        K10_AfDac(false);                           /* no write if it is off */
+        if (!was || gEnableSpeaker == muted) {
+            BK4819_SetAF(BK4819_AF_MUTE);
+            if (muted)
+                AUDIO_AudioPathOff();
+            else
+                AUDIO_AudioPathOn();
+            gEnableSpeaker = !muted;
+        }
+    } else if (was) {
+        si_off();
+    }
+    if (!gSiReq[0])
+        return 0;
+    memcpy(p, gSiReq, sizeof(gSiReq));
+    gSiReq[0] = 0;
+    return 1;
+}
+
+bool K10_PROTO_SiRemote(uint32_t port, uint16_t id, const uint8_t *req, uint16_t n, K10_SiStatus_t *out)
+{
+    const uint8_t op = n ? req[0] : 0u;
+    uint8_t st = 0;
+    gSi.Present = SI4732_Detect();
+    if (!gSi.Present) {
+        st = 1;
+    } else if (op == 1u && gCurrentFunction == FUNCTION_TRANSMIT) {
+        st = 3;
+    } else if (op > 3u || (op == 1u && n < 6u) || (op == 3u && (n < 9u || !gSi.Active || req[1] > 1u || req[1] != gSi.Mode))) {
+        st = 2;                                     /* a scan: only of what it plays */
+    } else if ((op & 1u) || (op == 2u && APP_PhoneWelcome() == APP_PHONE_SW)) {
+        memset(gSiReq, 0xFF, sizeof(gSiReq));       /* 0xFF: as it is */
+        gSiReq[6] = gSiReq[7] = 0;                  /* no BFO */
+        memcpy(gSiReq, req, n < sizeof(gSiReq) ? n : sizeof(gSiReq));
+        gSiAge     = 0;
+        gSiPort    = port;
+        gSiReplyId = id;
+        return false;
+    }
+    *out = gSi;
+    out->Status = st;
+    return true;
+}
+
+/* no app has taken the request: it opens now. Not over a menu or an entry: the
+ * request waits a while, the phone asks again. */
+static void si_due(void)
+{
+    if (++gSiAge > 8u) {
+        gSiReq[0] = 0;
+        gSiReplyId = 0;
+        return;
+    }
+    K10_PROTO_Wake();
+    if (!open_app(APP_SHORTCUT_SWRADIO) || !gSiReq[0])
+        return;
+    gSiReq[0] = 0;                                  /* not installed */
+    if (gSiReplyId) {
+        gSi.Status = 4;
+        UART_K10_SiReply(gSiPort, gSiReplyId, &gSi, sizeof(gSi));
+        gSiReplyId = 0;
+    }
 }
 
 uint8_t K10_PROTO_SiTune(uint32_t hz, const uint16_t *refclk)
 {
-    if (!SI4732_Detect())
-        return 1;
     if (refclk && *refclk >= 31130u && *refclk <= 34406u && *refclk != K10_PROTO_SiRefclk()) {
         struct { uint16_t magic, ref; } b = { SI_CAL_MAGIC, *refclk };
         PY25Q16_WriteBuffer(SI_CAL_ADDR, &b, sizeof(b), false);
         gSiRef = *refclk;
     }
-    if (!gSiOn || gSiPowerGroup != 1u) {
-#ifdef ENABLE_FMRADIO_EMBEDDED
-        if (gFmRadioMode)
-            FM_TurnOff();
-#endif
-        K10_PROTO_Wake();
-        if (gSiOn)
-            SI4732_PowerDown();
-        if (!SI4732_PowerUp(1, K10_PROTO_SiRefclk())) {
-            si_failed();
-            return 1;
-        }
-        gSiOn = true;
-        gSiPowerGroup = 1u;
-        gSiMode = 1u;
-        gSiSpeakerMuted = false;
-        SI4732_Tune(hz / 10u + 1000u);          /* si_settle() */
-        SYSTEM_DelayMs(500);
-        si_start_audio();
-    } else if (refclk) {
-        SI4732_SetProperty(0x0201, K10_PROTO_SiRefclk());
-    }
-    gSiFreqHz = hz;
-    gUpdateStatus  = true;
-    gUpdateDisplay = true;
-    gSiTuned = SI4732_Tune(hz / 10u);
-    return gSiTuned ? 0 : 1;
-}
-
-static bool si_remote_rsq(uint8_t *rssi, uint8_t *snr)
-{
-    if (!gSiOn)
-        return false;
-    const uint8_t c[2] = { gSiMode == 0u ? 0x23u : 0x43u, 0x01u };
-    uint8_t r[8];
-    if (!SI4732_Io(c, 2u, r, gSiMode == 0u ? 8u : 6u, 20u))
-        return false;
-    *rssi = r[4];
-    *snr  = r[5];
-    return true;
-}
-
-bool K10_PROTO_SiRsq(uint8_t *rssi, uint8_t *snr)
-{
-    return si_remote_rsq(rssi, snr);
-}
-
-bool K10_PROTO_SiActive(void) { return gSiOn; }
-
-void K10_PROTO_SiStop(void)
-{
-    if (!gSiOn)
-        return;
-    gSiOn = gSiOpen = false;
-    gSiPowerGroup = 0xFFu;
-    gSiSpeakerMuted = false;
-    gSiRssi = 0;
-    gSiSnr  = 0;
-    gSiPaused = false;
-    gSiTuned = false;
-    SI4732_PowerDown();
-    if (gCurrentFunction != FUNCTION_TRANSMIT) {    /* else the end of the transmission does it */
-        K10_AfDac(true);
-        AUDIO_AudioPathOff();
-        gEnableSpeaker = false;
-        RADIO_SetupRegisters(true);
-    }
-    gUpdateStatus  = true;
-    gUpdateDisplay = true;
-}
-
-/* The VFO has the audio while it receives or transmits; the Si4732 comes back
- * 1 s after it went quiet. */
-void K10_PROTO_SiTick10ms(void)
-{
-    static uint8_t quiet;
-    if (!gSiOn)
-        return;
-    if (si_vfo_busy()) {
-        quiet = 0;
-        if (gCurrentFunction != FUNCTION_TRANSMIT)
-            K10_AfDac(true);
-        if (!gSiPaused) {
-            gSiPaused = true;
-            SI4732_SetProperty(0x4001u, 3u);        /* RX_HARD_MUTE, both channels */
-            gUpdateDisplay = true;
-        }
-        if (gSiSpeakerMuted && gEnableSpeaker && gCurrentFunction != FUNCTION_TRANSMIT) {
-            AUDIO_AudioPathOff();                   /* the phone alone listens */
-            gEnableSpeaker = false;
-        }
-    } else if (gSiPaused) {
-        if (++quiet < 100u)
-            return;
-        gSiPaused = false;
-        SI4732_SetProperty(0x4001u, 0u);
-        si_apply_speaker();
-        gUpdateDisplay = true;
-    } else {
-        K10_AfDac(false);                           /* every VFO retune turns it on; no write if it is off */
-        if (gEnableSpeaker == gSiSpeakerMuted)
-            si_apply_speaker();
-    }
-}
-
-void K10_PROTO_SiDrawScreen(void)
-{
-    static const char *const kModeNames[4] = { "FM", "AM", "LSB", "USB" };
-    char buf[24];
-
-    UI_DisplayClear();
-    UI_PrintStringSmallBold("SI4732 BLE", 2, 0, 0);
-    UI_PrintStringSmallNormalInverse(kModeNames[gSiMode & 3u], 98, 0, 0);
-
-    if (gSiMode == 0u) {
-        sprintf(buf, "%u.%02u MHz",
-                (unsigned)(gSiFreqHz / 1000000u),
-                (unsigned)((gSiFreqHz / 10000u) % 100u));
-    } else if (gSiMode >= 2u) {
-        sprintf(buf, "%u.%02u kHz",
-                (unsigned)(gSiFreqHz / 1000u),
-                (unsigned)((gSiFreqHz / 10u) % 100u));
-    } else {
-        sprintf(buf, "%u.%01u kHz",
-                (unsigned)(gSiFreqHz / 1000u),
-                (unsigned)((gSiFreqHz / 100u) % 10u));
-    }
-    UI_PrintString(buf, 0, LCD_WIDTH, 2, 8);
-
-    if (gSiMode >= 2u) {
-        sprintf(buf, "BFO %+dHz VOL:%u", (int)gSiBfoHz, (unsigned)gSiVol);
-    } else if (gSiAgcAtten) {
-        sprintf(buf, "ATT:%udB  VOL:%u", (unsigned)(gSiAgcAtten - 1u), (unsigned)gSiVol);
-    } else {
-        sprintf(buf, "AGC:AUTO  VOL:%u", (unsigned)gSiVol);
-    }
-    UI_PrintStringSmallNormal(buf, 2, 0, 4);
-
-    sprintf(buf, "RSSI:%u  SNR:%u%s", (unsigned)gSiRssi, (unsigned)gSiSnr,
-            gSiPaused ? " RX" : gSiSpeakerMuted ? " MUTE" : "");
-    UI_PrintStringSmallNormal(buf, 2, 0, 5);
-
-    UI_PrintStringSmallNormal("PRESS KEY TO EXIT", 0, LCD_WIDTH, 6);
-    ST7565_BlitFullScreen();
-}
-
-static void si_apply_bw(void)
-{
-    if (gSiMode == 1u)
-        SI4732_SetProperty(0x3102u, (uint16_t)(0x0100u | gSiBwAm));
-    else if (gSiMode >= 2u)
-        SI4732_SetProperty(0x0101u, (uint16_t)(0x9010u | gSiBwSsb));
-}
-
-/* FM / AM_AGC_OVERRIDE */
-static void si_apply_agc(void)
-{
-    const uint8_t dis = gSiAgcAtten ? 1u : 0u;
-    uint8_t att = gSiAgcAtten ? (uint8_t)(gSiAgcAtten - 1u) : 0u;
-    if (gSiMode == 0u && att > 26u) att = 26u;
-    else if (att > 36u) att = 36u;
-    const uint8_t c[3] = { gSiMode == 0u ? 0x28u : 0x48u, dis, att };
-    SI4732_Io(c, 3u, NULL, 0u, 20u);
-}
-
-static bool si_remote_powerup(uint8_t mode)
-{
-    const uint8_t grp = (mode >= 2u) ? 2u : mode;
-    if (gSiOn && gSiPowerGroup == grp)
-        return true;
-
-#ifdef ENABLE_FMRADIO_EMBEDDED
-    if (gFmRadioMode)
-        FM_TurnOff();
-#endif
-    K10_PROTO_Wake();
-    if (gSiOn)
-        SI4732_PowerDown();
-
-    const uint8_t pu[3] = { 0x01u, (mode == 0u) ? 0x10u : (grp == 2u ? 0x31u : 0x11u), 0x05u };
-    if (!SI4732_Io(pu, 3u, NULL, 0u, 800u) || (grp == 2u && !SI4732_LoadSsbPatch()))
-        return si_failed();
-    gSiOn = true;
-    gSiPowerGroup = grp;
-    SI4732_SetProperty(0x4000u, gSiVol);
-    {
-        static const uint8_t ctl[2] = { 0x80u, 0x04u };
-        const uint8_t set[2] = { 0x81u, (mode == 0u) ? 0x00u : 0x04u };
-        SI4732_Io(ctl, 2u, NULL, 0u, 20u);
-        SI4732_Io(set, 2u, NULL, 0u, 20u);
-    }
-    if (mode != 0u) {
-        SI4732_SetProperty(0x3302u, 0u);
-        SI4732_SetProperty(0x3103u, 0x7800u);
-    }
-    SI4732_SetProperty(0x0201u, K10_PROTO_SiRefclk());
-    si_start_audio();
-    return true;
-}
-
-static bool si_remote_tune(void);
-/* The crystal needs 500 ms after a power-up. A tune before that leaves the receiver
- * deaf until it goes to another frequency: so there first, and wait. */
-static void si_settle(void)
-{
-    gSiFreqHz += 10000u;
-    si_remote_tune();
-    gSiFreqHz -= 10000u;
-    SYSTEM_DelayMs(500);
-}
-
-static bool si_remote_tune(void)
-{
-    uint8_t c[6] = { 0x40u, 0x01u, 0u, 0u, 0u, 0u };
-    uint8_t n = 5u;
-    uint16_t v;
-    if (gSiMode == 0u) {
-        v = (uint16_t)(gSiFreqHz / 10000u);
-        c[0] = 0x20u;
-        n = 4u;
-    } else if (gSiMode >= 2u) {
-        const uint32_t k = (gSiFreqHz + 500u) / 1000u;
-        v = (uint16_t)k;
-        c[1] = (gSiMode == 3u) ? 0x80u : 0x40u;
-        c[5] = (k >= 1800u) ? 1u : 0u;
-        n = 6u;
-        int32_t bfo = ((int32_t)gSiFreqHz - (int32_t)(k * 1000u)) + (int32_t)gSiBfoHz;
-        if (bfo > 16000) bfo = 16000;
-        else if (bfo < -16000) bfo = -16000;
-        SI4732_SetProperty(0x0100u, (uint16_t)(int16_t)bfo);
-    } else {
-        v = (uint16_t)(gSiFreqHz / 1000u);
-    }
-    c[2] = (uint8_t)(v >> 8);
-    c[3] = (uint8_t)v;
-    return SI4732_Io(c, n, NULL, 0u, 100u);
-}
-
-static void si_apply_bfo(void)
-{
-    if (gSiMode < 2u)
-        return;
-    const uint32_t k = (gSiFreqHz + 500u) / 1000u;
-    int32_t bfo = ((int32_t)gSiFreqHz - (int32_t)(k * 1000u)) + (int32_t)gSiBfoHz;
-    if (bfo > 16000) bfo = 16000;
-    else if (bfo < -16000) bfo = -16000;
-    SI4732_SetProperty(0x0100u, (uint16_t)(int16_t)bfo);
-}
-
-void K10_PROTO_SiRemote(const uint8_t *req, uint16_t reqLen, K10_SiStatus_t *out)
-{
-    memset(out, 0, sizeof(*out));
-    const bool present = SI4732_Detect();
-    out->Present = present ? 1u : 0u;
-    const uint8_t op = reqLen ? req[0] : 0u;
-
-    if (!present) {
-        out->Status = 1u;
-        return;
-    }
-
-    if (op == 2u) {
-        K10_PROTO_SiStop();
-    } else if (op == 1u) {
-        if (gCurrentFunction == FUNCTION_TRANSMIT) {
-            out->Status = 3u;
-        } else if (reqLen < 6u) {
-            out->Status = 2u;
-        } else {
-            const uint8_t mode = req[1];
-            const uint32_t hz = (uint32_t)req[2] | ((uint32_t)req[3] << 8) |
-                                ((uint32_t)req[4] << 16) | ((uint32_t)req[5] << 24);
-            const uint32_t lo = (mode == 0u) ? 64000000u : 150000u;
-            const uint32_t hi = (mode == 0u) ? 108000000u : 30000000u;
-            if (mode > 3u || hz < lo || hz > hi) {
-                out->Status = 2u;
-            } else {
-                const bool     prevOn    = gSiOn;
-                const uint8_t  prevMode  = gSiMode;
-                const uint32_t prevFreq  = gSiFreqHz;
-                const int16_t  prevBfo   = gSiBfoHz;
-                const uint8_t  prevBw    = (prevMode == 1u) ? gSiBwAm : (prevMode >= 2u ? gSiBwSsb : 0u);
-                const uint8_t  prevAgc   = gSiAgcAtten;
-                const uint8_t  prevVol   = gSiVol;
-                const bool     prevMuted = gSiSpeakerMuted;
-
-                if (reqLen >= 8u)
-                    gSiBfoHz = (int16_t)(req[6] | (req[7] << 8));
-                if (reqLen >= 9u && req[8] != 0xFFu) {
-                    if (mode == 1u && req[8] <= 6u) gSiBwAm = req[8];
-                    else if (mode >= 2u && req[8] <= 5u) gSiBwSsb = req[8];
-                }
-                if (reqLen >= 10u && req[9] != 0xFFu)
-                    gSiAgcAtten = (req[9] <= 37u) ? req[9] : 37u;
-                if (reqLen >= 11u && req[10] != 0xFFu)
-                    gSiVol = (req[10] <= 63u) ? req[10] : 63u;
-                if (reqLen >= 12u && req[11] != 0xFFu)
-                    gSiSpeakerMuted = (req[11] & 0x01u) != 0u;
-
-                gSiMode   = mode;
-                gSiFreqHz = hz;
-
-                const uint8_t targetGrp = (mode >= 2u) ? 2u : mode;
-                const uint8_t newBw     = (mode == 1u) ? gSiBwAm : (mode >= 2u ? gSiBwSsb : 0u);
-                const bool needPowerUp  = !prevOn || gSiPowerGroup != targetGrp;
-                /* SSB tunes in 1 kHz steps, the rest is the BFO: inside the same
-                 * step only that moves, without the pop of a retune */
-                const bool sameStep     = prevFreq == hz ||
-                    (mode >= 2u && (prevFreq + 500u) / 1000u == (hz + 500u) / 1000u);
-                const bool needRetune   = needPowerUp || (prevMode != mode) || !sameStep || !gSiTuned;
-
-                if (needPowerUp && !si_remote_powerup(mode)) {
-                    out->Status = 4u;
-                } else {
-                    if (needPowerUp || prevVol != gSiVol)
-                        SI4732_SetProperty(0x4000u, gSiVol);
-                    if (needPowerUp || prevMode != mode || prevBw != newBw)
-                        si_apply_bw();
-                    if (needPowerUp || prevMode != mode || prevAgc != gSiAgcAtten)
-                        si_apply_agc();
-
-                    if (needPowerUp)
-                        si_settle();
-                    if (needRetune) {
-                        gSiTuned = si_remote_tune();
-                        if (!gSiTuned)
-                            out->Status = 4u;
-                    } else if (mode >= 2u && (prevBfo != gSiBfoHz || prevFreq != hz)) {
-                        si_apply_bfo();
-                    }
-
-                    if (out->Status == 0u) {
-                        gSiOpen |= !prevOn && !APP_OverlayRunning();
-                        if (prevMuted != gSiSpeakerMuted && !gSiPaused)
-                            si_apply_speaker();
-                        gUpdateStatus  = true;
-                        gUpdateDisplay = true;
-                    }
-                }
-            }
-        }
-    } else if (op != 0u) {
-        out->Status = 2u;
-    }
-
-    out->Active   = gSiOn ? 1u : 0u;
-    out->Mode     = gSiMode;
-    out->Bw       = (gSiMode == 1u) ? gSiBwAm : (gSiMode >= 2u ? gSiBwSsb : 0u);
-    out->FreqHz   = gSiFreqHz;
-    out->BfoHz    = gSiBfoHz;
-    out->AgcAtten = gSiAgcAtten;
-    out->Volume   = gSiVol;
-    out->Reserved = gSiSpeakerMuted ? 1u : 0u;
-    if (gSiOn && si_remote_rsq(&out->Rssi, &out->Snr)) {
-        if (out->Rssi != gSiRssi || out->Snr != gSiSnr) {
-            gSiRssi = out->Rssi;
-            gSiSnr  = out->Snr;
-            gUpdateDisplay = true;
-        }
-    }
+    const uint8_t req[6] = { 1, 1, (uint8_t)hz, (uint8_t)(hz >> 8), (uint8_t)(hz >> 16), (uint8_t)(hz >> 24) };
+    K10_SiStatus_t st;
+    return K10_PROTO_SiRemote(0, 0, req, sizeof(req), &st) ? 1u : 0u;
 }

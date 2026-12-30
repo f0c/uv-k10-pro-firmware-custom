@@ -41,16 +41,6 @@ object K10Protocol {
     const val CMD_APRS_CFG_WRITE = 0x07A0
     const val REP_APRS_CFG = 0x07A1
     const val CMD_APRS_CFG_READ = 0x07A2
-    const val CMD_SLOT_ERASE = 0x07C0
-    const val REP_SLOT_ERASE = 0x07C1
-    const val CMD_SLOT_WRITE = 0x07C2
-    const val REP_SLOT_WRITE = 0x07C3
-    const val CMD_SLOT_VALIDATE = 0x07C4
-    const val REP_SLOT_VALIDATE = 0x07C5
-    const val CMD_SLOT_SWITCH = 0x07C6
-    const val REP_SLOT_SWITCH = 0x07C7
-    const val CMD_SLOT_INFO = 0x07C8
-    const val REP_SLOT_INFO = 0x07C9
     const val CMD_LIVE_TUNE = 0x07D0
     const val REP_LIVE_TUNE = 0x07D1
     const val CMD_RELOAD_CFG = 0x07D2
@@ -233,7 +223,7 @@ object K10Protocol {
     fun makeReadBattery(): ByteArray = packFrame(CMD_READ_BATTERY, ByteArray(4))
 
     fun makeSendAprs(ax25Frame: ByteArray): ByteArray {
-        val trimmed = if (ax25Frame.size > 128) ax25Frame.copyOfRange(0, 128) else ax25Frame
+        val trimmed = ax25Frame.copyOf(minOf(ax25Frame.size, AprsTx.LONGEST))
         val body = ByteArrayOutputStream(4 + trimmed.size)
         body.writeU16LE(trimmed.size)
         body.writeU16LE(0)
@@ -274,6 +264,11 @@ object K10Protocol {
     data class SatTrackPoint(val east: Byte, val north: Byte, val km: Int)
 
     fun makeSatPage(
+        flags: Int, aosMs: Long, losMs: Long, down10Hz: Long, up10Hz: Long, name: String, points: List<SatTrackPoint>, toneTenths: Int = 0
+    ): ByteArray = packFrame(CMD_SAT_PAGE, satPage(flags, aosMs, losMs, down10Hz, up10Hz, name, points, toneTenths))
+
+    /** The body of 0x07D4; the list of passes on the radio keeps the same. */
+    fun satPage(
         flags: Int,
         aosMs: Long,
         losMs: Long,
@@ -299,7 +294,7 @@ object K10Protocol {
             body.write(p.north.toInt() and 0xFF)
             body.writeU16LE(p.km)
         }
-        return packFrame(CMD_SAT_PAGE, body.toByteArray())
+        return body.toByteArray()
     }
 
     fun makeReloadConfig(): ByteArray = packFrame(CMD_RELOAD_CFG)

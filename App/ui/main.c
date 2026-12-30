@@ -1284,7 +1284,7 @@ static void UI_MAIN_DrawAprsLines(bool now)
     for (uint8_t k = 0; k < 2; k++) {            /* last stations heard with a position */
         if (!K10_APRS_LastRow(k, call, dist))
             break;
-        UI_PrintStringSmall(call, 2, 0, (uint8_t)(4 + k), k ? gFontSmallPacked : gFontSmallBoldPacked);
+        UI_PrintStringSmall(call, 2, 0, (uint8_t)(4 + k), k ? FONT_SMALL_NORMAL : FONT_SMALL_BOLD);
         const uint8_t n = (uint8_t)strlen(dist);
         if (n)
             UI_PrintStringSmallNormal(dist, (uint8_t)(LCD_WIDTH - n * FONT_SMALL_PITCH), 0, (uint8_t)(4 + k));
@@ -1319,8 +1319,6 @@ void UI_MAIN_TimeSlice500ms(void)
         return;
 #endif
 #ifdef ENABLE_K10
-        if (K10_PROTO_SiActive())
-            return;
         /* single watch: RSSI also refreshed while idle, the time line follows */
         if (!FUNCTION_IsRx() && center_line == CENTER_LINE_RSSI && !gUpdateDisplay)
             DisplayRSSIBar(true);
@@ -1402,7 +1400,7 @@ static void UI_MAIN_DrawFullWatchArrows(uint8_t x, uint8_t phase)
     const uint8_t mask = (uint8_t)(0x1Fu << (FULL_WATCH_ARROW_Y % 8u));
     const uint8_t end = x + FULL_WATCH_ARROW_WIDTH;
 
-    FW_ASSETS_Read(gFont3x5['>' - ' '], glyph, sizeof(glyph));
+    FONT_3X5_READ(gFont3x5['>' - ' '], glyph, sizeof(glyph));
 
     for (uint8_t column = 0; column < FULL_WATCH_ARROW_WIDTH; column++)
         line[x + column] &= (uint8_t)~mask;
@@ -1534,16 +1532,6 @@ void UI_DisplayMain(void)
 
 #ifdef ENABLE_K10
     /* full-screen K10 pages: keep the 0.5 s RSSI / RX-arrow refresh off them */
-    if (K10_Clock_EditActive()) {
-        center_line = CENTER_LINE_IN_USE;
-        K10_Clock_EditDraw();
-        return;
-    }
-    if (K10_PROTO_SiActive()) {
-        center_line = CENTER_LINE_IN_USE;
-        K10_PROTO_SiDrawScreen();
-        return;
-    }
     if (K10_APRS_PopupDraw()) {
         center_line = CENTER_LINE_IN_USE;
         return;
@@ -1866,7 +1854,7 @@ void UI_DisplayMain(void)
 #endif
         }
 
-        if((gScanStateDir == SCAN_OFF || vfo_num != gEeprom.RX_VFO) && TX_freq_check(frequency) != 0 && displayVfo->TX_LOCK == true)
+        if((gScanStateDir == SCAN_OFF || vfo_num != gEeprom.RX_VFO) && TX_refused(frequency, displayVfo->TX_LOCK))
         {
             if (!FUNCTION_IsRx() || RxOnVfofrequency != frequency)
                 FW_ASSETS_COPY(p_line0 + 24, BITMAP_VFO_Lock);

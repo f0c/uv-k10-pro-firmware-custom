@@ -178,6 +178,19 @@ void ARX_Block(const uint16_t *s, uint8_t cnt)
     }
 }
 
+bool ARX_Busy(void)
+{
+    const sl_t *m = &sl[1];
+    if (!m->inframe || !m->n)
+        return false;
+    for (uint8_t i = 0; i < 6u && i < m->n; i++) {
+        const uint8_t c = m->buf[i] >> 1;
+        if ((m->buf[i] & 1u) || !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' '))
+            return false;
+    }
+    return true;
+}
+
 uint16_t ARX_Pending(void)
 {
     return pend_n;

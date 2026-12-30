@@ -3,8 +3,8 @@ set -euo pipefail
 
 APP="$(basename "$PWD")"
 APP_NAME="FlashMap"
-APP_VER="1.3"
-APP_API_MIN=3
+APP_VER="1.6"
+APP_API_MIN=5                       # the app pool and the APRS log
 APP_VMA=${APP_VMA:-0x20000280}
 OUT="${APP_NAME// /}"
 
@@ -12,7 +12,7 @@ CC=/opt/toolchain/bin/arm-none-eabi-gcc
 OBJCOPY=/opt/toolchain/bin/arm-none-eabi-objcopy
 command -v arm-none-eabi-gcc >/dev/null 2>&1 && { CC=arm-none-eabi-gcc; OBJCOPY=arm-none-eabi-objcopy; }
 
-CFLAGS="-mcpu=cortex-m0plus ${APP_EXTRA_CFLAGS:-} -mthumb -Os -std=gnu11 -ffreestanding -fno-builtin -fno-common \
+CFLAGS="-mcpu=cortex-m0plus ${APP_EXTRA_CFLAGS:-} -mthumb -Oz -std=gnu11 -ffreestanding -fno-builtin -fno-common \
   -fomit-frame-pointer -ffunction-sections -fdata-sections -Wall -Wextra \
   -DENABLE_FEAT_F4HWN_OVERLAY_INFO"
 LDFLAGS="-nostdlib -nostartfiles -T app.ld -Wl,--defsym,APP_VMA=${APP_VMA} \
@@ -36,5 +36,5 @@ BYTES=$(wc -c < "${APP}.bin")
 if [ "$BYTES" -gt 4096 ]; then
   printf '\r  🚨 %-13s OVERFLOWS 4 KiB (%d B)     \n' "$APP_NAME" "$BYTES"; exit 1
 fi
-printf '\r  ✅ %-13s %4d B  (%3d%% of 4 KiB)  ->  %s.app   \n' \
-       "$APP_NAME" "$BYTES" "$(( BYTES * 100 / 4096 ))" "$OUT"
+. ../app_report.sh
+app_report "$APP_NAME" "${OUT}.app"

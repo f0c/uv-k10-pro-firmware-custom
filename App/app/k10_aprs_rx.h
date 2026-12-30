@@ -7,6 +7,7 @@
 
 #define ARX_MAX 162u                        /* APRS_FRAME_MAX(160)+ FCS */
 
+bool            ARX_Busy(void);             /* inside a frame that begins like a callsign */
 void            ARX_Reset(void);
 void            ARX_Block(const uint16_t *s, uint8_t n);   /* DMA 中断里:13.2 kHz 的 12 位样本 */
 uint16_t        ARX_Pending(void);          /* 主循环:有解好的帧 = 字节数(含 2 字节 FCS),0 = 没有 */

@@ -22,7 +22,7 @@ enum { CODE_TYPE_OFF, CODE_TYPE_CONTINUOUS_TONE, CODE_TYPE_DIGITAL, CODE_TYPE_RE
 enum { RX_MODE_NONE, RX_MODE_DETECTED, RX_MODE_LISTENING }; enum { BK4819_REG_0C, BK4819_REG_02, BK4819_GPIO6_PIN2_GREEN, CDCSS_POSITIVE_CODE = 1 };
 enum { dual_watch_count_after_rx_10ms = 1000, scan_pause_delay_in_3_10ms = 5, DTMF_RX_live_timeout_500ms = 6 };
 static struct { uint8_t SQUELCH_LEVEL, DUAL_WATCH, TAIL_TONE_ELIMINATION, SCAN_RESUME_MODE; } gEeprom;
-static uint8_t gSquelchLevelOriginal = 10; static bool stream, si; static bool K10_AUDIO_IsOn(void) { return stream; } static bool K10_PROTO_SiActive(void) { return si; }
+static uint8_t gSquelchLevelOriginal = 10; static bool stream; static bool K10_AUDIO_IsOn(void) { return stream; }
 static int gCurrentFunction, gScanStateDir, gCurrentCodeType, gRxReceptionMode, gCDCSSCodeType; static uint16_t gNextMrChannel, gScanPauseDelayIn_10ms, gDualWatchCountdown_10ms, gFoundCTCSSCountdown_10ms, gFoundCDCSSCountdown_10ms, gTailNoteEliminationCountdown_10ms;
 static bool g_SquelchLost, g_CxCSS_TAIL_Found, g_CTCSS_Lost, g_CDCSS_Lost, gFoundCTCSS, gFoundCDCSS, gFlagTailNoteEliminationComplete, gEndOfRxDetectedMaybe, gNextTimeslice40ms, gUpdateDisplay, gUpdateStatus, gScheduleDualWatch, gDualWatchActive, gScheduleScanListen, gEnableSpeaker, gMonitor, gSetting_live_DTMF_decoder;
 static char gDTMF_RX_live[20]; static int gDTMF_RX_live_timeout; static uint16_t irq; static int ends;
@@ -37,7 +37,7 @@ static void RADIO_SetupRegisters(bool fg) { g_SquelchLost = g_CxCSS_TAIL_Found =
 enum { OPEN = 4, CLOSED = 8, TAIL = 1 << 10 };
 static int bad; static void ck(int ok, const char *m) { printf("%s %s\n", ok ? "ok  " : "FAIL", m); bad += !ok; }
 static int away(int n) { int a = 0; while (n--) { slot(); a += gCurrentFunction != FUNCTION_RECEIVE; } return a; }
-static void begin(int sql, int orig, int dw, bool s) { gEeprom.SQUELCH_LEVEL = sql; gSquelchLevelOriginal = orig; gEeprom.DUAL_WATCH = dw; gEeprom.TAIL_TONE_ELIMINATION = 1; stream = s; si = false; gRxReceptionMode = 0; RADIO_SetupRegisters(true); ends = 0; }
+static void begin(int sql, int orig, int dw, bool s) { gEeprom.SQUELCH_LEVEL = sql; gSquelchLevelOriginal = orig; gEeprom.DUAL_WATCH = dw; gEeprom.TAIL_TONE_ELIMINATION = 1; stream = s; gRxReceptionMode = 0; RADIO_SetupRegisters(true); ends = 0; }
 """ + cut(P, "udeg") + cut(P, "parse_axis") + cut(P, "parse_plain") + cut(P, "parse_compressed") + cut(P, "parse_mice") + r"""
 static bool nr(int32_t a, int32_t b, int32_t d) { a -= b; return (a < 0 ? -a : a) <= d; }
 int main(void) {
@@ -50,11 +50,13 @@ int main(void) {
         gCurrentFunction = FUNCTION_TRANSMIT; g_SquelchLost = false; RADIO_SetupRegisters(true); ck(away(500) <= 3, "after a transmission: back");
     }
     puts("ordinary use"); begin(4, 10, 0, true); ck(away(100) == 100, "squelch 4, phone listening: closed stays closed"); irq = OPEN; ck(away(100) <= 2, "opens"); irq = CLOSED; away(3); ck(gCurrentFunction == FUNCTION_FOREGROUND, "and closes");
-    begin(0, 10, 0, false); ck(away(100) == 100, "squelch 0 without the phone: as before, on the chip's word"); begin(0, 10, 0, true); si = true; ck(away(100) == 100, "the SW radio is not pushed aside by the user's own squelch 0");
+    begin(0, 10, 0, false); ck(away(100) == 100, "squelch 0 without the phone: as before, on the chip's word");
     puts("APRS positions"); int32_t a, o; ck(parse_plain("4903.50N/07201.75W", &a, &o) && nr(a, 49058333, 1) && nr(o, -72029166, 1), "plain"); ck(parse_plain("3000.  S/12000.  E", &a, &o) && a == -30000000 && o == 120000000, "spaces");
     ck(!parse_plain("4960.50N/07201.75W", &a, &o) && !parse_plain("4903.50X/07201.75W", &a, &o), "impossible ones refused");
     ck(parse_compressed("/5L!!<*e7>", &a, &o) && nr(a, 49500000, 200) && nr(o, -72750000, 200), "compressed");
     uint8_t d[6]; const char *t = "S32UVT"; for (int i = 0; i < 6; i++) d[i] = (uint8_t)(t[i] << 1); const uint8_t inf[] = "`(_fn\"Oj/"; ck(parse_mice(d, inf, 9, &a, &o) && nr(a, 33427333, 2) && nr(o, -112129000, 2), "Mic-E");
+    { uint8_t w[4] = { '`', 27, '_', 'f' }; bool r = parse_mice(d, (const char *)w, 4, &a, &o); w[1] = '('; w[2] = 5; r |= parse_mice(d, (const char *)w, 4, &a, &o); w[2] = '_'; w[3] = 200; r |= parse_mice(d, (const char *)w, 4, &a, &o);
+      uint8_t e[6]; memcpy(e, d, 6); w[3] = 'f'; e[0] = 'Y' << 1; r |= parse_mice(e, (const char *)w, 4, &a, &o); memcpy(e, d, 6); e[2] = '7' << 1; r |= parse_mice(e, (const char *)w, 4, &a, &o); ck(!r, "Mic-E out of range: no position"); }
     puts(bad ? "FAILED" : "all passed"); return bad != 0; }
 """
 with tempfile.TemporaryDirectory() as d:

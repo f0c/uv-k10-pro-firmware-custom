@@ -2,6 +2,7 @@ package io.github.f0c.k10bleplus.sat
 
 import android.content.Context
 import io.github.f0c.k10bleplus.protocol.K10Protocol
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,7 +42,8 @@ class SatelliteTracker(
     private val onReloadConfig: suspend () -> Unit,
     private val onRecomputePasses: () -> Unit,
     private val audioFlows: () -> Boolean,         // audio frames came in the last 2 s
-    private val satTakesTone: () -> Boolean
+    private val satTakesTone: () -> Boolean,
+    private val hasFix: () -> Boolean = { false }
 ) {
     enum class CapturePhase { ARMED, ACTIVE }
 
@@ -128,7 +130,24 @@ class SatelliteTracker(
                 map[p.id] = PassQuality.rate(p, lat, lon)
             }
             _quality.value = map
+            // again with the hills around: only for a real position, and only once that is known
+            if (!hasFix()) return@launch
+            val h = horizonAt(lat, lon) ?: return@launch
+            _quality.value = passes.associate { it.id to PassQuality.rate(it, lat, lon, h) }
         }
+    }
+
+    private val terrain = TerrainStore(context.applicationContext)
+    private var horizonFor: Pair<Double, Double>? = null
+    private val _horizon = MutableStateFlow<Terrain.Horizon?>(null)
+    /** What the hills hide where the phone is; null: not known. */
+    val horizon: StateFlow<Terrain.Horizon?> = _horizon.asStateFlow()
+    private suspend fun horizonAt(lat: Double, lon: Double): Terrain.Horizon? {
+        horizonFor?.let { (a, o) -> if (abs(a - lat) < 0.003 && abs(o - lon) < 0.003) return _horizon.value }
+        return try {
+            val g = terrain.grid(lat, lon)
+            g.elevation(lat, lon)?.let { Terrain.horizon(lat, lon, it, g::elevation) }?.also { _horizon.value = it; horizonFor = lat to lon }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     }
 
     fun setTarget(sat: AmateurSatellite) {
@@ -285,6 +304,13 @@ class SatelliteTracker(
     fun sendPage(pass: SatellitePass, chosen: AmateurSatellite? = target) {
         if (!isConnected()) return
         val sat = chosen?.takeIf { it.noradId == pass.satellite.noradId } ?: pass.satellite
+        page = Page(sat.id, pass.aosMs, pass.losMs, System.currentTimeMillis())
+        phoneTunes = false
+        onSendSatPage(K10Protocol.packFrame(K10Protocol.CMD_SAT_PAGE, passPage(pass, sat)))
+    }
+
+    /** What the radio needs of a pass (0x07D4). */
+    fun passPage(pass: SatellitePass, sat: AmateurSatellite): ByteArray {
         val (lat, lon) = getObserver()
         val span = (pass.losMs - pass.aosMs).toDouble()
         val pts = ArrayList<K10Protocol.SatTrackPoint>(24)
@@ -302,8 +328,9 @@ class SatelliteTracker(
         var flags = 0
         if (m.contains("APRS")) flags = flags or 2
         if (sat.isReceiveOnly) flags = flags or 4
+        if (sat.isSstv) flags = flags or 16
         if (m.contains("USB") || m.contains("SSB") || m.contains("CW") || m.contains("LIN")) flags = flags or 8
-        val frame = K10Protocol.makeSatPage(
+        return K10Protocol.satPage(
             flags = flags,
             aosMs = pass.aosMs,
             losMs = pass.losMs,
@@ -313,9 +340,6 @@ class SatelliteTracker(
             points = pts,
             toneTenths = if (sat.isReceiveOnly) 0 else ((sat.toneHz ?: 0.0) * 10.0).roundToInt()
         )
-        page = Page(sat.id, pass.aosMs, pass.losMs, System.currentTimeMillis())
-        phoneTunes = false
-        onSendSatPage(frame)
     }
 
     fun tune(noAck: Boolean) {

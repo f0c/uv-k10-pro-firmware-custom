@@ -117,7 +117,7 @@ static uint8_t SPI_WriteByte(uint8_t Value)
 
 // Without its assets (fonts, menu texts) the firmware keeps the screen blank:
 // a half-drawn UI would only confuse until UV Studio has written them.
-#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+#if defined(ENABLE_FEAT_F4HWN_FW_ASSETS) && !defined(ENABLE_K10)     /* K10: AssetsPrompt in main.c */
     #define LCD_BLANK() (!FW_ASSETS_IsValid())
 #else
     #define LCD_BLANK() false

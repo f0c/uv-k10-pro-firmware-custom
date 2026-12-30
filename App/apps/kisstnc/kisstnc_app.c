@@ -550,7 +550,7 @@ static void sendTest(void){
     uint8_t f[TESTF_LEN];
     char call[8];
     g.A->asset_read(TESTF,f,TESTF_LEN);
-    g.A->boot_callsign(call,sizeof call);
+    g.A->my_call(call,sizeof call);
     if(call[0]){                              /* else NOCALL stays */
         uint8_t i=0;
         for(;i<6u && call[i];i++) f[7+i]=(uint8_t)(call[i]<<1);

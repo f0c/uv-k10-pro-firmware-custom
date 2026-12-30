@@ -115,15 +115,16 @@ target_compile_definitions(${EXE_NAME} PRIVATE $<$<CONFIG:Debug>:DEBUG>)
 target_link_libraries(${EXE_NAME} ${TOOLCHAIN_LINK_LIBRARIES})
 
 # UV-K10 Pro: the 120 KiB are full. These passes of -Os make this firmware
-# bigger (736 B together, measured with GCC 13.3). The audio and APRS code runs
+# bigger (1.2 KB together, measured with GCC 13.3; so does LTO in one partition). The audio and APRS code runs
 # in an interrupt for every sample block and is built as before.
 if(ENABLE_K10)
-    set(K10_SIZE_OPTIONS -fno-move-loop-invariants -fno-inline-small-functions
+    set(K10_SIZE_OPTIONS -fno-tree-loop-im -fno-ssa-phiopt -fno-tree-sra -fno-tree-scev-cprop -fno-reorder-blocks
+                         -fno-move-loop-invariants -fno-inline-small-functions
                          -fno-tree-dominator-opts -fmerge-all-constants)
     target_compile_options(${EXE_NAME} PRIVATE ${K10_SIZE_OPTIONS})
     target_link_options(${EXE_NAME} PRIVATE ${K10_SIZE_OPTIONS})
     set_source_files_properties(
-        "${CMAKE_SOURCE_DIR}/App/app/k10_audio.c" "${CMAKE_SOURCE_DIR}/App/app/k10_aprs_rx.c"
+        "${CMAKE_SOURCE_DIR}/App/app/k10_aprs_rx.c"
         TARGET_DIRECTORY ${EXE_NAME}
         PROPERTIES COMPILE_OPTIONS "-fmove-loop-invariants;-finline-small-functions;-ftree-dominator-opts")
 endif()
@@ -132,7 +133,7 @@ if(ENABLE_LTO)
     # LTO runs at link time: the link step needs -flto too, or GCC falls back
     # to an implicit, serial LTO driven by the link-line options only.
     target_compile_options(${EXE_NAME} PRIVATE -flto=auto)
-    target_link_options(${EXE_NAME} PRIVATE -flto=auto)
+    target_link_options(${EXE_NAME} PRIVATE -flto -flto-partition=none)
     # The multiboot RAM stub must stay a plain object: check_mb_ramfunc.cmake
     # inspects its .MBRamFunc input section in the map, and LTO would merge
     # it into an ltrans unit.

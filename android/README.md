@@ -11,9 +11,12 @@ Companion Android application for **UV-K10 Pro Custom Firmware** (`F4HWN K10`), 
 - **APRS & TNC**: OpenStreetMap (`osmdroid`, no API key required), AX.25 RF RX (`0x02E1`; transmitting is done by the APRS TX app on the radio), APRS-IS (`:14580`) with auto-passcode & RX-iGate forwarding, Monitor & Messages tabs
 - **Satellite Tracker**: Built-in 16-transponder amateur satellite catalog, CelesTrak TLE fetch/cache, pass prediction, Polar Skyplot, and live RAM Doppler tuning
 - **1,024-Channel Manager**: Read/Write PY25Q16 Flash (`0x0C0000`/`0x0C4000`/`0x0C8000`) with hot reload (`0x07D2`), search, editor, and CSV export
+- **Radio storage (firmware 2.0)**: apps, SSTV pictures, RX/TX log with the busiest frequencies, tracks and waypoints, station data, passes for use without the phone, and the firmware slots
 - **Settings & Calibration Backup**: Full F4HWN K10 settings (`0x0CA000`) read/write, Factory Calibration (`0x020000`) SHA-256 backup & export, Firmware Install Guide, and 6 languages (`en`, `zh-rCN`, `zh-rTW`, `ja`, `es`, `fr`)
 
 ## Build
+
+`K10_RADIO=1 gradle testDebugUnitTest` also runs the tests of pictures and firmware slots against the firmware's own code (`tools/k10-pool-test/radio.py`; needs Python and a C compiler).
 
 ### Android Studio
 1. Open `android/` in Android Studio (Ladybug 2024.2+ with JDK 17).

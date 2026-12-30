@@ -5,6 +5,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.ManagedActivityResultLauncher
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
@@ -79,7 +88,18 @@ fun SettingsScreen(vm: RadioViewModel) {
         return
     }
 
+    var page by remember { mutableStateOf("") }
+    when (page) {
+        "apps" -> { RadioAppsScreen(vm) { page = "" }; return }
+        "tracks" -> { RadioTracksScreen(vm) { page = "" }; return }
+        "station" -> { RadioStationScreen(vm) { page = "" }; return }
+        "pictures" -> { RadioPicturesScreen(vm) { page = "" }; return }
+        "slots" -> { FirmwareSlotsScreen(vm) { page = "" }; return }
+        "log" -> { RadioLogScreen(vm) { page = "" }; return }
+    }
+
     val context = LocalContext.current
+    val radioIs2 by vm.ble.radioIs2.collectAsState()
     val bleState by vm.ble.state.collectAsState()
     val isBusy by vm.isBusy.collectAsState()
     val progress by vm.progress.collectAsState()
@@ -92,18 +112,19 @@ fun SettingsScreen(vm: RadioViewModel) {
 
     var showLogs by remember { mutableStateOf(false) }
     var langMenu by remember { mutableStateOf(false) }
-    var squelchMenu by remember { mutableStateOf(false) }
-
-    val calExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val data = calBackup ?: return@rememberLauncherForActivityResult
-        if (uri != null) {
-            try {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(data) }
-                vm.appendLog("Calibration exported")
-            } catch (_: Exception) {
-            }
-        }
+    var askRestore by remember { mutableStateOf<ByteArray?>(null) }
+    val banner by vm.statusBanner.collectAsState()
+    val settingsExporter = rememberSave("application/json", vm) { vm.settingsFile() }
+    val logExporter = rememberSave("text/plain", vm) { logs.joinToString("\n").toByteArray() }
+    val settingsImporter = rememberOpen(vm) { _, d -> vm.importSettings(d) }
+    val calImporter = rememberOpen(vm) { _, d -> askRestore = d }
+    askRestore?.let { d ->
+        AlertDialog({ askRestore = null }, title = { Text(stringResource(R.string.cal_ask)) }, text = { Text(stringResource(R.string.cal_ask_note)) },
+            confirmButton = { TextButton({ askRestore = null; vm.restoreCalibration(d) }) { Text(stringResource(R.string.restore), color = K10Red) } },
+            dismissButton = { TextButton({ askRestore = null }) { Text(stringResource(R.string.cancel)) } })
     }
+
+    val calExporter = rememberSave("application/octet-stream", vm) { calBackup ?: ByteArray(0) }
 
     val languages = listOf(
         "" to "System",
@@ -112,7 +133,8 @@ fun SettingsScreen(vm: RadioViewModel) {
         "zh-TW" to "繁體中文",
         "ja" to "日本語",
         "es" to "Español",
-        "fr" to "Français"
+        "fr" to "Français",
+        "de" to "Deutsch"
     )
 
     Scaffold(
@@ -166,6 +188,21 @@ fun SettingsScreen(vm: RadioViewModel) {
                 }
             }
 
+            // Firmware 2.0: storage and its own switches
+            SectionLabel(stringResource(R.string.st_section))
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for ((k, t) in listOf("apps" to R.string.st_apps, "pictures" to R.string.pic_title, "log" to R.string.log_title, "tracks" to R.string.tr_title, "station" to R.string.sta_title, "slots" to R.string.slot_title)) {
+                        Row(Modifier.fillMaxWidth().clickable { page = k }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(t), modifier = Modifier.weight(1f))
+                            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        HorizontalDivider()
+                    }
+                    if (bleState.isConnected && radioIs2) RadioOptionsRows(vm)
+                }
+            }
+
             // 2. Radio Settings Read / Write
             SectionLabel(stringResource(R.string.settings_radio_section))
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
@@ -176,7 +213,8 @@ fun SettingsScreen(vm: RadioViewModel) {
                             when (settingsSource) {
                                 SettingsSource.DEFAULTS -> stringResource(R.string.settings_not_read)
                                 SettingsSource.RADIO -> if (settingsDirty) stringResource(R.string.settings_dirty) else stringResource(R.string.settings_synced)
-                                SettingsSource.FILE -> "File"
+                                SettingsSource.SAVED -> if (settingsDirty) stringResource(R.string.settings_dirty) else stringResource(R.string.set_saved)
+                                SettingsSource.FILE -> stringResource(R.string.set_from_file)
                             },
                             color = if (settingsSource == SettingsSource.RADIO && !settingsDirty) K10Green else K10Orange,
                             style = MaterialTheme.typography.bodySmall
@@ -204,74 +242,15 @@ fun SettingsScreen(vm: RadioViewModel) {
                     }
                     if (isBusy) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
 
+                    banner?.let { Text(it.get(context), style = MaterialTheme.typography.bodySmall, color = if (it.failed) K10Red else MaterialTheme.colorScheme.onSurfaceVariant) }
                     HorizontalDivider()
-
-                    // Key radio parameters
-                    Row(Modifier.fillMaxWidth().clickable { squelchMenu = true }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.settings_squelch), modifier = Modifier.weight(1f))
-                        Text("${settings.squelch}", fontFamily = FontFamily.Monospace)
-                        DropdownMenu(expanded = squelchMenu, onDismissRequest = { squelchMenu = false }) {
-                            (0..9).forEach { q ->
-                                DropdownMenuItem(text = { Text("$q") }, onClick = {
-                                    vm.updateStockSettings { it.copy(squelch = q) }
-                                    squelchMenu = false
-                                })
-                            }
-                        }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton({ settingsImporter.launch(arrayOf("*/*")) }, Modifier.weight(1f), enabled = !isBusy) { Text(stringResource(R.string.set_import), maxLines = 1) }
+                        OutlinedButton({ settingsExporter.launch("k10_settings_${stamp()}.json") }, Modifier.weight(1f), enabled = settingsSource != SettingsSource.DEFAULTS) { Text(stringResource(R.string.set_export), maxLines = 1) }
                     }
-                    ToggleRow(stringResource(R.string.settings_dual_watch), settings.dualWatch) { v ->
-                        vm.updateStockSettings { it.copy(dualWatch = v) }
-                    }
-                    ToggleRow(stringResource(R.string.settings_cross_band), settings.crossBand) { v ->
-                        vm.updateStockSettings { it.copy(crossBand = v) }
-                    }
-                    ToggleRow(stringResource(R.string.settings_key_beep), settings.keyBeep) { v ->
-                        vm.updateStockSettings { it.copy(keyBeep = v) }
-                    }
-                    ToggleRow(stringResource(R.string.settings_tail_elim), settings.tailEliminate) { v ->
-                        vm.updateStockSettings { it.copy(tailEliminate = v) }
-                    }
-                    ToggleRow(stringResource(R.string.settings_lcd_invert), settings.lcdInvert) { v ->
-                        vm.updateStockSettings { it.copy(lcdInvert = v) }
-                    }
-                    ToggleRow("GNSS", settings.gpsEnable) { v ->
-                        vm.updateStockSettings { it.copy(gpsEnable = v) }
-                    }
-                    ToggleRow(stringResource(R.string.settings_ble_enable), settings.bleEnable) { v ->
-                        vm.updateStockSettings { it.copy(bleEnable = v) }
-                    }
-
-                    OutlinedTextField(
-                        value = settings.bootMsgLine1,
-                        onValueChange = { v -> vm.updateStockSettings { it.copy(bootMsgLine1 = v.take(15)) } },
-                        label = { Text(stringResource(R.string.settings_boot_line1)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = settings.bootMsgLine2,
-                        onValueChange = { v -> vm.updateStockSettings { it.copy(bootMsgLine2 = v.take(15)) } },
-                        label = { Text(stringResource(R.string.settings_boot_line2)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // Shown only: too easy to change by accident here, and the radio itself keeps it in its hidden menu
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.settings_tx_band), modifier = Modifier.weight(1f))
-                        Text(
-                            K10StockSettings.F_LOCK_NAMES.getOrElse(settings.fLock) { "Default" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        stringResource(R.string.settings_tx_band_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
+            if (settingsSource != SettingsSource.DEFAULTS) RadioSettingsRows(vm)
 
             // 3. Firmware Guide
             SectionLabel(stringResource(R.string.settings_firmware_section))
@@ -306,8 +285,9 @@ fun SettingsScreen(vm: RadioViewModel) {
                             enabled = calBackup != null,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(stringResource(R.string.export))
+                            Text(stringResource(R.string.export), maxLines = 1)
                         }
+                        OutlinedButton({ calImporter.launch(arrayOf("*/*")) }, Modifier.weight(1f), enabled = bleState.isConnected && !isBusy) { Text(stringResource(R.string.restore), color = K10Orange, maxLines = 1) }
                     }
                     if (calSha.isNotEmpty()) {
                         Text("SHA-256: ${calSha.take(16)}...", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = K10Green)
@@ -337,6 +317,7 @@ fun SettingsScreen(vm: RadioViewModel) {
                             Spacer(Modifier.width(4.dp))
                             Text(stringResource(R.string.copy))
                         }
+                        OutlinedButton({ logExporter.launch("k10_log_${stamp()}.txt") }, Modifier.weight(1f), enabled = logs.isNotEmpty()) { Text(stringResource(R.string.export), maxLines = 1) }
                         OutlinedButton(
                             onClick = { vm.clearLogs() },
                             enabled = logs.isNotEmpty(),
@@ -362,8 +343,33 @@ fun SettingsScreen(vm: RadioViewModel) {
                 }
             }
 
+            Text(stringResource(R.string.symbol_credits), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+private fun stamp() = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+
+/** "Save as": [data] into the file the user names. */
+@Composable
+internal fun rememberSave(type: String, vm: RadioViewModel, data: () -> ByteArray): ManagedActivityResultLauncher<String, Uri?> {
+    val c = LocalContext.current
+    return rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(type)) { u ->
+        if (u != null) vm.wrote(try { c.contentResolver.openOutputStream(u, "wt")!!.use { it.write(data()) }; true } catch (_: Exception) { false })
+    }
+}
+
+/** A file the user picks, with its name; none of ours is larger than 1 MB. */
+@Composable
+internal fun rememberOpen(vm: RadioViewModel, take: (String, ByteArray) -> Unit): ManagedActivityResultLauncher<Array<String>, Uri?> {
+    val c = LocalContext.current
+    return rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u == null) return@rememberLauncherForActivityResult
+        val d = try { c.contentResolver.openInputStream(u)!!.use { s -> val b = ByteArrayOutputStream(); val p = ByteArray(8192); while (b.size() <= 1_000_000) { val n = s.read(p); if (n < 0) break; b.write(p, 0, n) }; b.toByteArray() }.takeIf { it.size <= 1_000_000 } } catch (_: Exception) { null }
+        if (d == null) { vm.unreadable(); return@rememberLauncherForActivityResult }
+        val name = try { c.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } } catch (_: Exception) { null }
+        take(name ?: "", d)
     }
 }
 
@@ -388,12 +394,14 @@ private fun ToggleRow(title: String, checked: Boolean, onCheckedChange: (Boolean
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FirmwareGuideScreen(onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
     val context = LocalContext.current
-    val flasherUrl = "https://f0c.github.io/uv-k10-pro-flasher/"
+    val flasherUrl = "https://f0c.github.io/uv-k10-pro-flasher-v2/"
     val steps = listOf(
         stringResource(R.string.fw_step_1),
         stringResource(R.string.fw_step_2),
         stringResource(R.string.fw_step_3),
+        stringResource(R.string.fw_step_backup),
         stringResource(R.string.fw_step_4),
         stringResource(R.string.fw_step_5),
         stringResource(R.string.fw_step_6),

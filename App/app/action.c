@@ -53,15 +53,16 @@
 #include "settings.h"
 #include "ui/inputbox.h"
 #include "ui/main.h"
+#include "ui/helper.h"
 #include "ui/ui.h"
 #ifdef ENABLE_FEAT_F4HWN_BEAM
     #include "app/beam.h"
 #endif
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
-    #include "app/rxtx_log.h"
-#endif
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_BEACON) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     #include "app/foxhunt.h"
+#endif
+#ifdef ENABLE_FEAT_F4HWN_APRS
+    #include "app/aprs.h"
 #endif
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     #include "ui/menu.h"
@@ -73,6 +74,9 @@ static void ACTION_Beam(void);
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
 static void ACTION_ToneCall(void);
+#if defined(ENABLE_FEAT_F4HWN_RXTX_LOG) || defined(ENABLE_K10)
+static void ACTION_RxTxLog(void);
+#endif
 #endif
 
 #if defined(ENABLE_FMRADIO_EMBEDDED)
@@ -133,7 +137,8 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #if defined(ENABLE_FEAT_F4HWN_BEAM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_BEAM] = &ACTION_Beam,
 #endif
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+/* The action opens the RF Log app: none without overlay apps. */
+#if (defined(ENABLE_FEAT_F4HWN_RXTX_LOG) || defined(ENABLE_K10)) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     [ACTION_OPT_RXTX_LOG] = &ACTION_RxTxLog,
 #endif
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
@@ -145,7 +150,7 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     [ACTION_OPT_TONECALL] = &ACTION_ToneCall,
 #endif
-#ifdef ENABLE_SPECTRUM
+#if defined(ENABLE_SPECTRUM) || defined(ENABLE_K10)
     [ACTION_OPT_SPECTRUM] = &ACTION_Spectrum,
 #endif
 #ifdef ENABLE_K10
@@ -153,6 +158,14 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
     [ACTION_OPT_BLE] = &ACTION_Ble,
     [ACTION_OPT_APRS] = &ACTION_Aprs,
     [ACTION_OPT_APRS_LOG] = &ACTION_AprsLog,
+    [ACTION_OPT_APPS] = &ACTION_Apps,
+#endif
+#ifndef ENABLE_K10
+/* The action opens the APRS app: none without overlay apps, where
+ * the empty entry makes ACTION_IsAvailable() refuse it. */
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+    [ACTION_OPT_APRS] = &ACTION_Aprs,
+#endif
 #endif
 };
 
@@ -164,11 +177,17 @@ static_assert(ACTION_OPT_REMOVE_OFFSET == 21);
 static_assert(ACTION_OPT_FOXHUNT == 22);
 static_assert(ACTION_OPT_BEACON == 23);
 static_assert(ACTION_OPT_TONECALL == 24);
+#ifdef ENABLE_K10
 static_assert(ACTION_OPT_SPECTRUM == 25);
 static_assert(ACTION_OPT_GPS == 26);
 static_assert(ACTION_OPT_BLE == 27);
 static_assert(ACTION_OPT_APRS == 28);
 static_assert(ACTION_OPT_APRS_LOG == 29);
+static_assert(ACTION_OPT_APPS == 30);
+#else
+static_assert(ACTION_OPT_APRS == 25);
+static_assert(ACTION_OPT_LEN == 26);
+#endif
 
 bool ACTION_IsAvailable(uint8_t action)
 {
@@ -193,6 +212,16 @@ bool ACTION_IsAvailable(uint8_t action)
         case ACTION_OPT_BEAM:     shortcut = APP_SHORTCUT_BEAM;     break;
 #endif
         case ACTION_OPT_TONECALL: shortcut = APP_SHORTCUT_TONECALL; break;
+#if defined(ENABLE_FEAT_F4HWN_APRS) || defined(ENABLE_K10)
+        case ACTION_OPT_APRS:     shortcut = APP_SHORTCUT_APRS;     break;
+#endif
+#if defined(ENABLE_FEAT_F4HWN_RXTX_LOG) || defined(ENABLE_K10)
+        case ACTION_OPT_RXTX_LOG: shortcut = APP_SHORTCUT_RFLOG;    break;
+#endif
+#ifdef ENABLE_K10
+        case ACTION_OPT_SPECTRUM: shortcut = APP_SHORTCUT_SPECTRUM; break;
+        case ACTION_OPT_APRS_LOG: shortcut = APP_SHORTCUT_APRSLOG;  break;
+#endif
         default:                  return true;
     }
     return APP_OverlayShortcutInstalled(shortcut);
@@ -395,6 +424,9 @@ inline static bool ACTION_IsBlockedInFM(uint8_t action)
 #if defined(ENABLE_FEAT_F4HWN_BEACON) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
         case ACTION_OPT_BEACON:
 #endif
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+        case ACTION_OPT_APRS:
+#endif
             return true;
 
         default:
@@ -544,12 +576,25 @@ void ACTION_Handle(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 }
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+#ifdef ENABLE_K10
+/* the apps by shortcut, from 1 on: what to install when there is none */
+static const char *app_of(uint8_t shortcut)
+{
+    return UI_NthString("BroadcastFM\0FoxHunt\0ToneCall\0Beacon\0Spectrum\0APRS\0GNSS\0Beam\0RF Log\0\0\0\0Freq Scan\0APRS Log\0Clock", (uint8_t)(shortcut - 1u));
+}
+#endif
+
 /* Open the overlay app holding a shortcut; double beep when none is installed. */
 static void ACTION_LaunchApp(uint8_t shortcut)
 {
     const uint8_t rc = APP_LaunchOverlayShortcut(shortcut);
-    if (rc == APP_ERR_MAGIC)                /* no app for it */
+    if (rc == APP_ERR_MAGIC) {              /* no app for it */
+#ifdef ENABLE_K10
+        APP_ShowMissing(app_of(shortcut));  /* and beeps */
+#else
         gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+#endif
+    }
     else if (rc != APP_OK && rc != APP_CHAIN_ABORTED)
         APP_ShowError(rc);
 }
@@ -566,6 +611,26 @@ static void ACTION_Beam(void)
 static void ACTION_ToneCall(void)
 {
     ACTION_LaunchApp(APP_SHORTCUT_TONECALL);
+}
+
+#if defined(ENABLE_FEAT_F4HWN_RXTX_LOG) || defined(ENABLE_K10)
+/* RF LOG: the RF Log app, which shows the log whatever the RfLog setting. */
+static void ACTION_RxTxLog(void)
+{
+    ACTION_LaunchApp(APP_SHORTCUT_RFLOG);
+}
+#endif
+#endif
+
+#if defined(ENABLE_SPECTRUM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+void ACTION_Spectrum(void)
+{
+#ifdef ENABLE_SPECTRUM
+    APP_RunSpectrum();
+    GUI_SelectNextDisplay(DISPLAY_MAIN);
+#else
+    ACTION_LaunchApp(APP_SHORTCUT_SPECTRUM);
+#endif
 }
 #endif
 
@@ -593,28 +658,68 @@ void ACTION_Beacon(void)
 }
 #endif
 
-
-#ifdef ENABLE_FMRADIO
-#ifdef ENABLE_SPECTRUM
-void ACTION_Spectrum(void)
+#if defined(ENABLE_FEAT_F4HWN_APRS) && defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+void ACTION_Aprs(void)
 {
-    APP_RunSpectrum();
-    gRequestDisplayScreen = DISPLAY_MAIN;
+    ACTION_LaunchApp(APP_SHORTCUT_APRS);   /* the APRS app, on APRS RX */
 }
 #endif
 
+
+#ifdef ENABLE_FMRADIO
 #ifdef ENABLE_K10
-/* stock "APRS POS": APRS TX (shortcut aprs) sends one frame and returns */
+/* stock "APRS POS": the app APRS sends one beacon */
 void ACTION_Aprs(void)
 {
-    K10_APRS_SetOneshot(true);
-    ACTION_LaunchApp(APP_SHORTCUT_APRS);
-    K10_APRS_SetOneshot(false);         /* not installed, or it did not ask */
+    if (!K10_APRS_Beacon())             /* not installed, no MyCall, or no TX here */
+        gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
+}
+
+/* The frequency counter and the tone detection: an overlay app here. */
+void ACTION_ScanApp(uint8_t mode)
+{
+    if (gScanStateDir != SCAN_OFF) {
+        gScanKeepResult = false;
+        CHFRSCANNER_Stop();
+        RADIO_ConfigureChannel(0, VFO_CONFIGURE_RELOAD);    /* the app starts on the VFO now, */
+        RADIO_ConfigureChannel(1, VFO_CONFIGURE_RELOAD);    /* not after this key */
+        RADIO_SelectVfos();
+    }
+    APP_SetLaunchMessage(APP_SHORTCUT_SCAN, mode);
+    ACTION_LaunchApp(APP_SHORTCUT_SCAN);
+    APP_WaitKeyRelease();                   /* the app's last key is not one for the screen below */
+    gRequestDisplayScreen = mode == APP_SCAN_MENU ? DISPLAY_MENU : DISPLAY_MAIN;
+    gUpdateStatus = true;
+}
+
+/* the menu's Clock */
+void ACTION_Clock(void)
+{
+    ACTION_LaunchApp(APP_SHORTCUT_CLOCK);
+    APP_WaitKeyRelease();
+    gRequestDisplayScreen = DISPLAY_MENU;
+    gUpdateStatus = true;
+}
+
+/* F + Side3: the GNSS status page */
+void ACTION_Gnss(void)
+{
+    ACTION_LaunchApp(APP_SHORTCUT_GPSINFO);
+    APP_WaitKeyRelease();
+    if (gRequestSaveSettings) {             /* its * key; no key handler saves after this */
+        gRequestSaveSettings = false;
+        SETTINGS_SaveSettings();
+    }
 }
 
 void ACTION_AprsLog(void)
 {
     ACTION_LaunchApp(APP_SHORTCUT_APRSLOG);
+}
+
+void ACTION_Apps(void)
+{
+    APP_MenuOpen(0xFFu);
 }
 
 void ACTION_Gps(void)

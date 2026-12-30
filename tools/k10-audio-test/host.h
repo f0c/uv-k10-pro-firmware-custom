@@ -62,8 +62,9 @@ void BOARD_ADC_Init(void);
 extern int gCurrentFunction;
 bool K10_BLE_Linked(void); bool K10_BLE_SendAudio(const uint8_t *p, uint16_t n);
 #define APP_LENT
+#define APP_LENT_AUDIO
 #define LL_ADC_REG_StopConversionExtTrig X
-bool FUNCTION_IsRx(void); bool K10_PROTO_SiActive(void); bool K10_PROTO_SiRsq(uint8_t *r, uint8_t *s); void K10_PROTO_Wake(void);
+bool FUNCTION_IsRx(void); bool K10_PROTO_SiActive(void); typedef struct { uint8_t Rssi, Snr; } K10_SiStatus_t; const K10_SiStatus_t *K10_PROTO_Si(void); void K10_PROTO_Wake(void);
 bool K10_PROTO_CalTxActive(void); void K10_BLE_ClearScratch(void); bool APP_OverlayRunning(void);
 extern int16_t gK10VfoRssi[2]; extern struct eeprom { uint8_t RX_VFO; } gEeprom;
 /* k10_aprs.c */
@@ -85,24 +86,39 @@ extern bool gUpdateDisplay, gUpdateStatus; extern uint8_t gSetting_k10_aprs_pos;
 uint32_t K10_Clock_Utc(void); bool K10_Clock_Valid(void);
 bool K10_GPS_Pos(int32_t *la, int32_t *lo); bool K10_GPS_PhonePos(int32_t *la, int32_t *lo);
 void PY25Q16_SectorErasePhysical(uint32_t a); void PY25Q16_WriteBufferPhysical(uint32_t a, const void *p, uint32_t n);
-bool K10_Clock_EditActive(void); void K10_Clock_ShortText(char *s, uint32_t utc); uint32_t K10_Clock_Local(void);
+void K10_Clock_FromHost(uint32_t t); void K10_Clock_ShortText(char *s, uint32_t utc); uint32_t K10_Clock_Local(void);
 bool K10_GPS_BestPos(int32_t *la, int32_t *lo); void BACKLIGHT_TurnOn(void);
 extern uint8_t gInputBoxIndex; extern bool gWasFKeyPressed;
-/* the automatic ACK: App/apps/aprsrx/test/ack.py has its own test; here it is off */
+/* the automatic ACK and the beacon: App/apps/aprs/test/k10.py; here they are off */
 #define APP_OK 0
 #define APRS_OPT_ACK 2u
+#define APRS_OPT_BEACON 4u
+#define APRS_OPT_PHONE 0x20u
+#define APP_K10_APRS_OUT 0x322000u
+#define APP_K10_APRS_OUT_MAX 158u
+bool APP_OverlayRunning(void);
+#include "apps/aprs_profile.h"
 enum { MODULATION_FM, BK4819_REG_0C = 0x0C, BK4819_REG_67 = 0x67, SCAN_OFF = 0 };
 typedef struct { uint32_t Frequency; } fr_t; typedef struct { fr_t *pRX, *pTX; bool TX_LOCK; int Modulation; } VFO_Info_t;
 extern VFO_Info_t *gRxVfo, *gTxVfo; extern uint8_t gBatteryDisplayLevel; extern bool gPttIsPressed; extern int8_t gScanStateDir;
 uint32_t SCHEDULER_GetTick10ms(void); uint16_t BK4819_ReadRegister(int r); uint8_t SETTINGS_FetchAprsOptions(void);
-bool APP_AprsStation(char *c, uint8_t *r); uint8_t APP_RunNamedService(const char *n); int TX_freq_check(uint32_t f);
+bool APP_AprsStation(char *c, uint8_t *r); uint8_t APP_RunNamedService(const char *n); bool TX_refused(uint32_t f, bool l);
 bool GPIO_IsPttPressed(void); bool SerialConfigInProgress(void);
 /* app_api.h asserts 32-bit offsets: what k10_aprs.c uses of it */
 typedef struct { int32_t lat_cas, lon_cas; } app_gps_position_t;
 enum { APP_K10_APRS_POSITION = 0, APP_K10_APRS_LOG_TX = 1, APP_K10_APRS_ONESHOT = 2, APP_K10_APRS_LOG_COUNT = 3, APP_K10_APRS_LOG_GET = 4,
-       APP_K10_APRS_LOG_RX = 5, APP_K10_APRS_VIEW = 6, APP_K10_TIME = 7, APP_K10_APRS_ACK = 8 , APP_K10_GNSS = 9, APP_K10_SCAN_RESULT = 10, APP_K10_SAVE_CH = 11};
+       APP_K10_APRS_LOG_RX = 5, APP_K10_APRS_VIEW = 6, APP_K10_TIME = 7, APP_K10_APRS_ACK = 12 , APP_K10_GNSS = 9, APP_K10_SCAN_RESULT = 10, APP_K10_SAVE_CH = 11, APP_K10_RFLOG = 20, APP_K10_TRACK = 21 };
+static int K10_RFLOG_App(uint16_t n) { (void)n; return 0; }
+static int K10_TRACK_App(void *p, uint16_t n) { (void)p; (void)n; return 0; } int beaconed, smartDue; static bool K10_TRACK_BeaconDue(void) { return smartDue; } static void K10_TRACK_Beaconed(void) { beaconed++; smartDue = 0; }
 typedef struct { char when[12]; uint8_t dir, pad; uint16_t len; uint8_t frame[232]; } app_k10_aprs_rec_t;
 void UART_K10_ForwardAprs(const uint8_t *f, uint16_t n);
+
+/* aprs_ctl */
+enum { APP_APRS_POLL, APP_APRS_BUSY, APP_APRS_COUNT, APP_APRS_READ, APP_APRS_CLEAR, APP_APRS_TX_JOB, APP_APRS_TX_GUARD, APP_APRS_TX_DONE,
+       APP_APRS_RX_STOP, APP_APRS_ACK_ID, APP_APRS_TAKE_ACK, APP_APRS_POLL_RESET_RX = 1, APP_APRS_ERROR = -1, APP_APRS_TX_JOB_BEACON = 1, APP_APRS_TX_JOB_ACK, APP_APRS_TX_JOB_PHONE };
+typedef struct { uint16_t len; int16_t rssi; uint8_t buf[330]; } app_aprs_frame_t;
+typedef struct { uint8_t kind, id_len, source[7], id[5]; } app_aprs_tx_job_t;
+uint8_t APP_AprsInterval(void); bool APP_OverlayShortcutInstalled(uint8_t s); enum { APP_SHORTCUT_APRS = 6 }; int16_t BK4819_GetRSSI_dBm(void);
 
 /* what the services for the apps GNSS and Freq Scan touch */
 typedef int DCS_CodeType_t;
@@ -111,12 +127,11 @@ static DCS_CodeType_t gScanCssResultType; static uint8_t gScanCssResultCode;
 static int APP_StagedChannel(uint16_t ch) { (void)ch; return 0; }
 #ifndef HOST_SI
 #define HOST_SI
-enum { APP_K10_SI = 8 };
-typedef struct { uint8_t b[16]; } K10_SiStatus_t;
+enum { APP_K10_SI = 8, APP_K10_SI_TUNED = 2, APP_K10_SI_QUIET = 4, APP_K10_TIME_SET = 0xFFFF };
 static void APP_PhoneSw(void) {}
 enum { APP_PHONE_SW = 2 };
 static uint8_t APP_PhoneWelcome(void) { return 0; }
-static void K10_PROTO_SiRemote(const uint8_t *p, uint16_t n, K10_SiStatus_t *o) { memset(o, 0, sizeof *o); }
+static int K10_PROTO_SiService(void *p, uint16_t n) { return 0; }
 #endif
 #ifndef HOST_BK
 #define HOST_BK
