@@ -1,6 +1,6 @@
 # CHIRP driver for K10 Pro BLE 2.0
 
-`k10-pro-ble.chirp.py` reads and writes channels and settings with [CHIRP](https://chirpmyradio.com), over USB.
+`k10-pro-ble.chirp.py` (on the [releases page](https://github.com/f0c/uv-k10-pro-firmware-custom/releases) as `k10pro-chirp.v<version>.py`) reads and writes channels and settings with [CHIRP](https://chirpmyradio.com), over USB.
 
 1. CHIRP: *Help → Developer mode*, restart it, then *File → Load module* and choose the file.
 2. *Radio → Download from radio*: Quansheng, **UV-K10 Pro (K10 Pro BLE)**, the radio's serial port. The radio is on its main screen.
@@ -17,6 +17,8 @@ Derived from F4HWN's driver v8.0.0 (GPL v2 or later, as CHIRP). Test: `python3 t
 ---
 
 ## CHIRP 写频脚本（K10 Pro BLE 2.0）
+
+脚本是 `k10-pro-ble.chirp.py`，[发布页](https://github.com/f0c/uv-k10-pro-firmware-custom/releases)附件里叫 `k10pro-chirp.v<版本>.py`。
 
 1. CHIRP 里打开“帮助 → 开发者模式”，重启后选“文件 → 加载模块”，选这个文件。
 2. “电台 → 从电台下载”，厂家 Quansheng，型号 **UV-K10 Pro (K10 Pro BLE)**，电台停在主界面。

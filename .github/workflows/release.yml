@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag v<K10_BLE_VERSION> (App/version.h) to publish:
-#  - a GitHub release with the firmware, all K10 apps (zip), Android companion APK, and manifest-v2.json
+#  - a GitHub release with the firmware, all K10 apps (zip), Android companion APK, CHIRP driver and manifest-v2.json
 #  - GitHub Pages (Settings -> Pages -> Source: GitHub Actions) with the firmware/apps/manifest
 #    read by the web flasher https://f0c.github.io/uv-k10-pro-flasher/; the last 1.x stays there, it can be chosen too
 # Run it by hand with a tag to republish that release's own files with the
@@ -124,6 +124,7 @@ jobs:
         python3 tools/release_manifest.py --version "$v" \
           --fw build/K10/f4hwn.k10.bin --apps build/Apps-K10 --out site
         (cd "site/v$v/apps" && zip -q "../k10pro-apps.v$v.zip" *.app)
+        cp tools/chirp/k10-pro-ble.chirp.py "build/k10pro-chirp.v$v.py"
         tools/release_keep_1x.sh site
 
     - name: Update release assets
@@ -132,7 +133,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         v=${{ steps.ver.outputs.version }}
-        gh release upload "${{ inputs.tag }}" site/manifest-v2.json --clobber
+        gh release upload "${{ inputs.tag }}" site/manifest-v2.json "build/k10pro-chirp.v$v.py" --clobber
         if [ -f "build/Android/k10bleplus-android.v$v.apk" ]; then
           gh release upload "${{ inputs.tag }}" "build/Android/k10bleplus-android.v$v.apk" --clobber
         fi
@@ -151,13 +152,13 @@ jobs:
         if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
           gh release upload "$GITHUB_REF_NAME" \
             "site/v$v/k10pro.v$v.bin" "site/v$v/k10pro-apps.v$v.zip" \
-            "build/Android/k10bleplus-android.v$v.apk" site/manifest-v2.json \
+            "build/Android/k10bleplus-android.v$v.apk" "build/k10pro-chirp.v$v.py" site/manifest-v2.json \
             --clobber
           gh release edit "$GITHUB_REF_NAME" --title "K10 Pro BLE v$v" --notes-file "$notes"
         else
           gh release create "$GITHUB_REF_NAME" \
             "site/v$v/k10pro.v$v.bin" "site/v$v/k10pro-apps.v$v.zip" \
-            "build/Android/k10bleplus-android.v$v.apk" site/manifest-v2.json \
+            "build/Android/k10bleplus-android.v$v.apk" "build/k10pro-chirp.v$v.py" site/manifest-v2.json \
             --title "K10 Pro BLE v$v" --notes-file "$notes"
         fi
 

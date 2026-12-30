@@ -140,9 +140,9 @@ backup made before). / 顶部选 1.3.8 并刷入，再在同一页装它的小�
 
 ## Releases / 发布
 
-Every version tag `v<version>` is built and published by GitHub: firmware, apps and the Android app are on the
+Every version tag `v<version>` is built and published by GitHub: firmware, apps, the Android app and the CHIRP driver are on the
 [releases page](https://github.com/f0c/uv-k10-pro-firmware-custom/releases), older versions too.
-每个版本标签 `v<版本>` 都由 GitHub 编译并发布，固件、小程序和安卓客户端都在
+每个版本标签 `v<版本>` 都由 GitHub 编译并发布，固件、小程序、安卓客户端和 CHIRP 脚本都在
 [发布页](https://github.com/f0c/uv-k10-pro-firmware-custom/releases)，历史版本也在那里。
 
 ## UV-K10 Pro specifics
