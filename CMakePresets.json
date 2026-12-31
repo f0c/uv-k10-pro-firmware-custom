@@ -145,6 +145,15 @@
             }
         },
         {
+            "name": "K10-ZH",
+            "inherits": "K10",
+            "binaryDir": "${sourceDir}/build/K10-ZH",
+            "cacheVariables": {
+                "ENABLE_K10_ZH": true,
+                "ENABLE_FEAT_F4HWN_FW_ASSETS": true
+            }
+        },
+        {
             "name": "Fusion",
             "inherits": "default",
             "cacheVariables": {
@@ -206,6 +215,10 @@
         {
             "name": "Fusion",
             "configurePreset": "Fusion"
+        },
+        {
+            "name": "K10-ZH",
+            "configurePreset": "K10-ZH"
         }
     ]
 }

@@ -69,6 +69,10 @@ const char MenuListName[][MENU_NAME_SIZE] FW_ASSET =
 #undef MENU_ITEM
 
 _Static_assert(ARRAY_SIZE(MenuListId) == ARRAY_SIZE(MenuListName), "menu list tables out of sync");
+#ifdef ENABLE_K10_ZH
+#include "menu_zh.h"
+#endif
+
 
 const uint8_t FIRST_HIDDEN_MENU_ITEM = MENU_F_LOCK;
 
@@ -710,15 +714,27 @@ static void UI_MENU_DrawCategories(void)
 
     if (count > 1)
     {
+#ifdef ENABLE_K10_ZH
+        zhDraw(zhCats[gCatOrder[prev]], 0);
+#else
         FW_ASSETS_STRCPY(str, CategoryNames, gCatOrder[prev]);
         UI_PrintStringSmallNormal(str, 0, 0, 1);
+#endif
     }
+#ifdef ENABLE_K10_ZH
+    zhDraw(zhCats[gCatOrder[cur]], 2);
+#else
     FW_ASSETS_STRCPY(str, CategoryNames, gCatOrder[cur]);
     UI_PrintString(str, 0, 0, 2, 8);
+#endif
     if (count > 1)
     {
+#ifdef ENABLE_K10_ZH
+        zhDraw(zhCats[gCatOrder[next]], 4);
+#else
         FW_ASSETS_STRCPY(str, CategoryNames, gCatOrder[next]);
         UI_PrintStringSmallNormal(str, 0, 0, 4);
+#endif
     }
 
     sprintf(str, "%02u/%02u", 1 + cur, count);
@@ -912,11 +928,13 @@ static void UI_MENU_DrawScanMixEditor(void)
 }
 
 // Name of MenuList entry `index`, read into `buffer` (MENU_NAME_SIZE bytes).
+#ifndef ENABLE_K10_ZH
 static const char *UI_MENU_Name(uint8_t index, char *buffer)
 {
     FW_ASSETS_STRCPY(buffer, MenuListName, index);
     return buffer;
 }
+#endif
 
 /* Format the bottom-left counter for the menus whose selection is a page,
  * rather than a setting.  The total comes from the same limits used by the
@@ -973,7 +991,9 @@ void UI_DisplayMenu(void)
     const unsigned int menu_item_x2    = LCD_WIDTH - 1;
     unsigned int       i;
     char               String[64];  // bigger cuz we can now do multi-line in one string (use '\n' char)
+#ifndef ENABLE_K10_ZH
     char               menuName[MENU_NAME_SIZE];
+#endif
     char               top_right_badge[16];
     uint8_t            top_right_badge_line = 1;
 
@@ -1011,7 +1031,11 @@ void UI_DisplayMenu(void)
     for (i = 0; i < 3; i++)
         if (gMenuCursor > 0 || i > 0)
             if ((gMenuListCount - 1) != gMenuCursor || i != 2)
+#ifdef ENABLE_K10_ZH
+                zhDraw(zhNames[gMenuIndices[gMenuCursor + i - 1]], i * 2);
+#else
                 UI_PrintString(UI_MENU_Name(gMenuIndices[gMenuCursor + i - 1], menuName), 0, 0, i * 2, 8);
+#endif
 
     // invert the current menu list item pixels
     for (i = 0; i < (8 * menu_list_width); i++)
@@ -1048,17 +1072,29 @@ void UI_DisplayMenu(void)
                 if (prev_index < 0) {
                     prev_index = menu_count - 1;
                 }
+#ifdef ENABLE_K10_ZH
+                zhDraw(zhNames[gMenuIndices[prev_index]], 0);
+#else
                 UI_PrintStringSmallNormal(UI_MENU_Name(gMenuIndices[prev_index], menuName), 0, 0, 1);
+#endif
 
                 // current menu item - keep big n fat
+#ifdef ENABLE_K10_ZH
+                zhDraw(zhNames[gMenuIndices[menu_index]], 2);
+#else
                 UI_PrintString(UI_MENU_Name(gMenuIndices[menu_index], menuName), 0, 0, 2, 8);
+#endif
 
                 // trailing menu item - small text
                 int next_index = menu_index + 1;
                 if (next_index >= menu_count) {
                     next_index = 0;
                 }
+#ifdef ENABLE_K10_ZH
+                zhDraw(zhNames[gMenuIndices[next_index]], 4);
+#else
                 UI_PrintStringSmallNormal(UI_MENU_Name(gMenuIndices[next_index], menuName), 0, 0, 4);
+#endif
 
 
                 // draw the menu index number/count
@@ -1071,7 +1107,11 @@ void UI_DisplayMenu(void)
             {   
                 // current menu item
 //              strcat(String, ":");
+#ifdef ENABLE_K10_ZH
+                zhDraw(zhNames[gMenuIndices[menu_index]], 0);
+#else
                 UI_PrintString(UI_MENU_Name(gMenuIndices[menu_index], menuName), 0, 0, 0, 8);
+#endif
 //              UI_PrintStringSmallNormal(String, 0, 0, 0);
             }
 

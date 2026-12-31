@@ -354,3 +354,32 @@ The M5Stack companion apps in `tools/m5stack/` (Tab5 and Cardputer K1Viewer)
 are not covered by this license: they are distributed under the GNU General
 Public License version 3 or later. See the `LICENSE` file in each of their
 folders.
+
+### Optional UV-K10 Pro Simplified Chinese menus
+
+The K10-ZH preset translates the settings menu names and categories into
+Simplified Chinese. The regular K10 preset remains unchanged. Values and
+other screens are still in English. The Chinese glyph subset comes from
+Noto Serif CJK SC (OFL-1.1; see App/ui/menu_zh_font.OFL.txt).
+
+Build with:
+
+    cmake --preset K10-ZH
+    cmake --build --preset K10-ZH
+
+Flash build/K10-ZH/f4hwn.k10.image.bin with the K10 bootloader, then boot normally
+and install the matching asset pack over USB (replace COM16 with your port):
+
+    python tools/k10_assets.py COM16 write build/K10-ZH/f4hwn.k10.assets.bin
+    python tools/k10_assets.py COM16 info
+
+The asset writer verifies the firmware build ID and reloads the fonts after
+checking the CRC. Without the matching pack, external fonts and texts are blank.
+A combined .bin package is also generated for compatible host tools.
+
+To edit translations, change LABELS / CATS in tools/generate_zh_menu.py.
+Regenerate the checked-in header with Pillow and
+[Noto Serif CJK SC Regular](https://github.com/notofonts/noto-cjk/blob/main/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf)
+(version 2.003):
+
+    python tools/generate_zh_menu.py --font /path/to/NotoSerifCJKsc-Regular.otf

@@ -83,6 +83,11 @@ enable_feature(ENABLE_K10
     app/k10_rflog.c
     app/k10_track.c
 )
+# Optional Chinese menus require the external firmware asset pack.
+if(ENABLE_K10_ZH AND (NOT ENABLE_K10 OR NOT ENABLE_FEAT_F4HWN_FW_ASSETS))
+    message(FATAL_ERROR "ENABLE_K10_ZH requires ENABLE_K10 and firmware assets")
+endif()
+enable_feature(ENABLE_K10_ZH)
 enable_feature(ENABLE_K10_BLE_DEBUG)   # BLE test lines (R/E/G/Q), throughput test,
                                       # 0x07E8 link diagnostics: off in releases
 enable_feature(ENABLE_K10_TX)   # K10 TX path checked against stock 0x8006a98:
