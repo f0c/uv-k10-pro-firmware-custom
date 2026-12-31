@@ -277,6 +277,11 @@ html[data-lang="ja"] [data-l]:not([data-l="ja"]) {
   scroll-margin-top: 84px;
 }
 
+.card h4 {
+  margin: 20px 0 8px;
+  font-size: 1rem;
+}
+
 .card h3 {
   margin: 20px 0 10px;
   font-size: 16.5px;

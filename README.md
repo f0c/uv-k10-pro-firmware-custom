@@ -23,16 +23,17 @@ APRS 等可选功能是外置 flash 里的小程序。
 > 用[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)安装，[步骤和退回 1.x 的方法](#flash-it--刷机)；新内容和还没上机试过的部分见[更新说明](release-notes/v2.0.0.md)。
 > 请保留原厂固件。风险自负。
 
-## User Manual / 使用说明
+## User Manual / 使用说明 (2.0)
 
-Interactive multilingual user manual (简体中文 / English / 繁體中文 / 日本語)
-with UV-K10 Pro LCD screen illustrations, complete keybindings, flashing &
-recovery guide, K10 overlay app guides, and a searchable app catalog. Its first section is about 2.0; the
-chapters after it were written for 1.3.8:
+**[https://f0c.github.io/uv-k10-pro-firmware-custom/docs/](https://f0c.github.io/uv-k10-pro-firmware-custom/docs/)**
+(English / 简体中文 / 繁體中文 / 日本語)
 
-- **Online User Manual / 在线使用说明网页**: [https://f0c.github.io/uv-k10-pro-firmware-custom/docs/](https://f0c.github.io/uv-k10-pro-firmware-custom/docs/)
+Flashing and recovery, keys, all menus, how to use the apps, step by step without a phone too (satellite passes with
+Sat, pictures from satellites with SSTV, tracks, APRS), and a searchable list of the apps. The phone app has
+[its own guide](https://f0c.github.io/uvk10bleplus/guide.html).
 
-交互式多语言使用说明网页（支持简体中文、English、繁體中文、日本語切换，含 10 张电台点阵截屏配图、完整按键对照、刷机与恢复步骤、K10 核心小程序详解及小程序速查；第一节讲 2.0，后面各章按 1.3.8 写成）：直接点击上方 GitHub Pages 链接在线打开网页。
+刷机与救砖、按键、全部菜单、小程序怎么用（包括不带手机的步骤：用 Sat 收听卫星、用 SSTV 收卫星图片、轨迹、APRS），
+以及可搜索的小程序目录。手机 App 有[单独的使用说明](https://f0c.github.io/uvk10bleplus/guide.html)。
 
 ## Companion iOS App / 配套 iOS 蓝牙应用 — BLE Asst Plus for UV-K10 Pro
 
@@ -180,7 +181,7 @@ Every version tag `v<version>` is built and published by GitHub: firmware, apps,
   edits that one. The computer and the phone read and write it, the APRS station
   and the CW Mem messages with command 0x07EA (`tools/k10_appcfg.py`).
 - **Beacon by key**: side key 3 sends one without opening the app. The position comes from
-  the GNSS fix, a fixed position or the phone (menu `APRSPs`), and sent frames
+  the GNSS fix, else from the phone, else it is the one of the station data; sent frames
   go into the same log. The other upstream apps (Beacon, KISS TNC) take
   their receive audio from PB1 as well; apps that read the PTT pin use PC13,
   EPIRB 406 and Scan 406 are not in this fork (their alarm drives a flashlight

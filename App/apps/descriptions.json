@@ -212,8 +212,8 @@
   "zh": "收发 14 种模式的 SSTV 图片（Robot、Martin、Scottie、PD）：收到的图存在电台里，可发送已写入的图片；不带手机也能照存好的过境跟踪卫星收图。"
  },
  "SWRadio.app": {
-  "en": "Shortwave / AM / SSB / FM receiver on the Si4732 (SW antenna): hold left / right to search for stations, RDS name and text on FM. Works together with the shortwave page of the phone app.",
-  "zh": "Si4732 短波 / 中波 / 单边带 / 调频收音（短波天线）：按住左右键自动搜台，调频显示 RDS 台名和文字。和手机 App 的短波页联动。"
+  "en": "Shortwave / AM / SSB receiver on the Si4732 (SW antenna) and broadcast FM on the BK1080: hold left / right to search for stations. Works together with the shortwave page of the phone app.",
+  "zh": "Si4732 短波 / 中波 / 单边带收音（短波天线），FM 广播用 BK1080：按住左右键自动搜台。和手机 App 的短波页联动。"
  },
  "SystemInfo.app": {
   "en": "Shows firmware, memory and hardware information.",
