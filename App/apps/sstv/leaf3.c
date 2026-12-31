@@ -13,6 +13,11 @@
 void uiFinish(void) {
     k10_pic_hdr_t h;
     uint32_t t[2] = { 0, 0 };
+    if (g.status == ST_RXABORT) g.sat->hold = g.n + 40 * 9600;      /* the rest of it is not wanted */
+    if (g.status == ST_LOST) {                       /* its end is noise: the periods without a sync */
+        const unsigned bad = g.m.layout == L_PD2 ? 40u : 20u;
+        g.out = g.out > bad ? (uint16_t)(g.out - bad) : 0u;
+    }
     if (g.dst != NONE && g.out >= KEEP_MIN) {
         memset(&h, 0, sizeof h);
         h.magic = K10_PIC_MAGIC;

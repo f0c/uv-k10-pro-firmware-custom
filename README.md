@@ -16,11 +16,17 @@ APRS 等可选功能是外置 flash 里的小程序。
 > where they are. Then check your callsign in the menu `MyCall`.
 > Install it with the [web flasher](https://f0c.github.io/uv-k10-pro-flasher/): [steps, and going back to 1.x](#flash-it--刷机).
 > What is new, and what has not been tried on a radio yet: [release notes](release-notes/v2.0.0.md).
+>
+> **1 January 2027: Sat 2.6 and SSTV 2.3.** If you installed them before, install these two apps again; the firmware is the same.
+>
 > Keep the stock firmware at hand. Use it at your own risk.
 >
 > **2.0.0 版。请先备份整片外置 Flash，装完后所有小程序要重装一遍**：小程序换了存放方式，1.x 的不会启动。
 > 信道、设置和校准都保留在原处。装完请在菜单 `MyCall` 里核对呼号。
 > 用[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)安装，[步骤和退回 1.x 的方法](#flash-it--刷机)；新内容和还没上机试过的部分见[更新说明](release-notes/v2.0.0.md)。
+>
+> **2027 年 1 月 1 日：Sat 2.6 和 SSTV 2.3。** 之前装过的请重装这两个小程序，固件不用重刷。
+>
 > 请保留原厂固件。风险自负。
 
 ## User Manual / 使用说明 (2.0)

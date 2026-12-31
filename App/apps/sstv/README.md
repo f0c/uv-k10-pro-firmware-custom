@@ -41,9 +41,15 @@ PTT is ignored. The long modes transmit for minutes (PD290 289 s): low power.
 
 ## How it works
 
+- A picture whose start was not heard is taken up in the middle, in every mode but Robot 72:
+  `leaf6.c` keeps the ends of the last 16 syncs; five of eight at the distance of a mode's lines, then
+  six periods watched (in Robot 36 also which line is which), and it is kept, from the top of the
+  picture. After EXIT nothing is taken up for 40 s. The last 20 lines of a picture that was lost are
+  noise and are left out.
+
 - `sstv_app.c` is the receiver and stays in RAM; `leaf0.c` the screens, `leaf1.c`
-  the transmitter, `leaf2.c` the start of a reception and of a transmission, `leaf3.c` the
-  keys, `leaf4.c` the list of passes, `leaf5.c` one of them taken. One 4 KiB overlay.
+  the transmitter, `leaf2.c` the start of the app and of a transmission, `leaf3.c` the
+  keys, `leaf4.c` the list of passes, `leaf5.c` one of them taken, `leaf6.c` the start of a reception. One 4 KiB overlay.
 - 9.6 kHz samples of PA4; the tone from the ratio of two smoothed products, no
   AGC. Every line is placed by its own sync, so a clock 8000 ppm off still works.
 - The next 4 KiB are erased ahead, in the background (45 ms), while samples go on.
