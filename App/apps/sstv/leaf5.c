@@ -9,7 +9,7 @@ static void clock(uint32_t *t) { t[0] = t[1] = 0; g.A->k10_aprs(APP_K10_TIME, t,
 
 void passTake(uint8_t i) {
     if (!i) {                          /* the VFO's frequency again, as the app started */
-        g.pass = 0;
+        g.pass = 0; g.sat->about[0] = 0;
         const app_k10_tune_t k = { g.sat->vfo * 10u, g.sat->vfo * 10u, 0u, 0u, 0u };
         g.A->k10_tune(&k); g.A->set_af(APP_AF_FM); g.A->audio_path(g.spk);
         return;
@@ -20,11 +20,15 @@ void passTake(uint8_t i) {
     uint32_t t[2];
     clock(t);
     A->sys_storage_read(satAddr(i), &p, sizeof p);
-    if (!t[0] || !satOk(&p) || p.los + SAT_LATE <= t[0]) return;      /* no clock, or over */
+    if (!t[0] || !satOk(&p) || p.los + SAT_LATE <= t[0]) {            /* said on the screen; one followed goes on */
+        if (!g.pass) memcpy(g.sat->about, t[0] ? "PASS IS OVER" : "NO CLOCK SET", 13);
+        return;
+    }
     const app_k10_tune_t k = { p.down * 10u, p.down * 10u, 0u, 0u, 0u };
     if (!A->k10_tune(&k)) return;                    /* receive only; undone when the app ends */
     A->set_af(APP_AF_FM);
-    A->audio_path(g.spk);
+    g.spk = 1;                                       /* a pass is heard, however SSTV was left; 3 mutes it */
+    A->audio_path(true);
     for (unsigned n = 0; n < SAT_PASS_POINTS; n++)
         g.sat->dop[n] = (int16_t)-satDoppler(p.down, satSpeed(&p, (int32_t)n));
     g.sat->down = p.down;

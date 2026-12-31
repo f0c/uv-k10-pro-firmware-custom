@@ -33,7 +33,7 @@
 #define CYC_PER_SAMPLE 5000u           /* 48 MHz / 9600 Hz */
 #define HOUSE_EVERY    480u            /* samples between key/screen slots (50 ms) */
 #define BUSY_MAX       60u             /* serve them anyway after 60 busy slots (3 s) */
-#define REFRESH_MS     5000u
+#define REFRESH_MS     2000u           /* the frequency of a pass moves */
 #define BP_B0       21424
 #define BP_A1     (-10714)
 #define BP_A2       5673

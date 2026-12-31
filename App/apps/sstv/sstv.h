@@ -38,7 +38,7 @@ enum { ST_WAIT = 0, ST_RX, ST_OK, ST_LOST, ST_SENT, ST_DENIED, ST_ABORT, ST_RXAB
 typedef struct {                       /* the pass followed, on the stack */
     uint32_t down, f, at, seg, t, vfo; /* nominal and tuned, 10 Hz; ticks of AOS, ms a point */
     int16_t  dop[24];                  /* Doppler at the points of the pass, 10 Hz */
-    char     about[20];                /* its name and time */
+    char     about[20];                /* its name and time; or why there is none; or empty */
 } sat_t;
 typedef struct {
     uint8_t  prevKey, redraw, spk, bw;  /* bw: 1-bit instead of dithered */

@@ -73,12 +73,12 @@ static void info(void) {
     }
     A->asset_read((uint16_t)(T_ST + g.status * T_ST_STRIDE), o, T_ST_STRIDE);
     A->print_normal(str, 0, 0, 2);
-    A->draw_frequency(A->rx_freq(), 0, 3);
+    A->draw_frequency(g.pass && g.sat->f ? g.sat->f : A->rx_freq(), 0, 3);     /* in a pass as tuned, Doppler included */
     app_k10_pic_t c;
     int32_t i = 0;
     while ((i = A->k10_pic(APP_K10_PIC_NEXT, (uint32_t)i, &c, 0)) >= 0 && !c.rx) i++;
     A->print_tiny(i < 0 ? s + T_NOBOX : s + T_HELP, 1, 42, false, true);
-    A->print_tiny(g.pass ? g.sat->about : s + T_HELP2, 1, 49, false, true);
+    A->print_tiny(g.sat->about[0] ? g.sat->about : s + T_HELP2, 1, 49, false, true);
 }
 
 void uiShow(void) {

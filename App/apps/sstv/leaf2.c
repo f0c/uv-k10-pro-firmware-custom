@@ -57,7 +57,7 @@ void appStart(void) {
     g.prevKey = APP_KEY_INVALID;
     g.leadAt = -(1 << 20);
     g.sel = g.dst = NONE;
-    g.sat->vfo = A->rx_freq(); g.sat->t = 0;
+    g.sat->vfo = A->rx_freq(); g.sat->t = 0; g.sat->about[0] = 0;
     A->af_capture_open();
     A->backlight_on();
     A->cfg_load(c, 4);               /* rendering, TX mode, speaker, picture; erased: 0xFF */

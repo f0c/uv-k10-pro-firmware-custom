@@ -110,7 +110,8 @@ API_NAMES = api_names()
 RAM, API, STUB, FB, SL, END = 0x20000000, 0x20030000, 0x20031000, 0x20032000, 0x20032400, 0x20033000
 VMA = 0x20000280
 class Emu:
-    def __init__(self, adc=(), keys=None, boxes=(("TX1", 0), ("RX1", 1), ("RX2", 1), ("RX3", 1)), cfg=b"\xff" * 4, passes=()):
+    def __init__(self, adc=(), keys=None, boxes=(("TX1", 0), ("RX1", 1), ("RX2", 1), ("RX3", 1)), cfg=b"\xff" * 4, passes=(), clock=True):
+        self.clock, self.sound, self.shown = clock, False, []
         self.adc, self.keys, self.T = adc, keys or (lambda e: 19), 0
         self.names = [b[0] for b in boxes]; self.rx = [b[1] for b in boxes]
         self.box = [bytearray(os.urandom(4) + b"\0" * 0x1EFFC) for _ in boxes]     # old rubbish, no magic
@@ -187,7 +188,7 @@ class Emu:
         elif n == "tx_tone": self.tones.append((self.T, M.reg71(r[0]))); self.T += 50 * 48000
         elif n == "tx_state": ret = 0
         elif n == "rx_freq": ret = self.vfo
-        elif n == "k10_aprs": u.mem_write(r[1], struct.pack("<II", 1800000000 + self.T // 48000000, 0)); ret = 1
+        elif n == "k10_aprs": u.mem_write(r[1], struct.pack("<II", 1800000000 + self.T // 48000000 if self.clock else 0, 0)); ret = int(self.clock)
         elif n == "cfg_load": u.mem_write(r[0], self.cfg[:r[1]])
         elif n == "cfg_save": self.cfg = self.rd(r[0], r[1])
         elif n == "display_clear": u.mem_write(FB, bytes(896))
@@ -196,9 +197,11 @@ class Emu:
             self.flash(); self.T += 6000 + r[2] * 20; o = r[0] - 0x321000
             u.mem_write(r[1], self.list[o:o + r[2]] if 0 <= o < 1024 else b"\xff" * r[2] if r[0] == 0x320000 else bytes(r[2]))
         elif n == "print_tiny": self.texts.append(self.rd(r[0], 40).split(b"\0")[0].decode("latin1")); self.T += 2000
+        elif n == "audio_path": self.sound = bool(r[0]); self.T += 2000
+        elif n == "draw_frequency": self.shown.append((self.T, r[0])); self.T += 2000
         elif n in ("print_bold", "print_normal", "print_inverse", "draw_battery", "battery_sample", "backlight_on",
-                   "backlight_update", "set_af", "audio_path", "tx_set_params", "tx_mute", "tx_end", "af_capture_open",
-                   "af_capture_close", "draw_frequency"): self.T += 2000
+                   "backlight_update", "set_af", "tx_set_params", "tx_mute", "tx_end", "af_capture_open",
+                   "af_capture_close"): self.T += 2000
         else: raise RuntimeError("unexpected service " + n)
         if ret is not None: u.reg_write(UC_ARM_REG_R0, ret & 0xFFFFFFFF)
     def run(self):
@@ -283,6 +286,25 @@ def chosen():
         out.append(f == want and (not keys or any("TWO" in t and "12" not in t[:2] for t in e.texts)))
     return f"choosing from the list: {out}", all(out)
 
+def heard():
+    """a pass chosen by hand is heard (the speaker was off) and its frequency shown with the Doppler; what cannot be taken is said"""
+    T0 = 1800000000; ps = [a_pass(T0 - 200, 437.8, "ISS", 4)[0], a_pass(T0 - 9000, 145.9, "OLD", 4)[0]]; out = []
+    def go(keys, clock=True):
+        ev = [(60_000_000 + i * 24_000_000, k) for i, k in enumerate(keys)]; st = {}
+        def key(e):
+            for t, k in ev:
+                if t <= e.T < t + 9_600_000: return k
+            if e.T > 14 * 48_000_000: st.setdefault("s", e.sound); return 13 if e.T // 4800000 & 1 else 19
+            return 19
+        e = Emu(keys=key, passes=ps, clock=clock).run(); return e, st["s"]
+    e, s = go([]); out += [not s and e.vfo == 14580000]
+    e, s = go([5, 10]); d = [(t, f) for t, f in e.shown if t > 5 * 48_000_000]; rate = a_pass(0, 437.8, "")[1]
+    out += [s, len({f for _, f in d}) > 3 and all(abs(f * 10 - 437.8e6 * (1 - rate[200 + t // 48_000_000] / 299792.458)) < 700 for t, f in d)]
+    e, s = go([5, 10, 3]); out += [not s]
+    e, s = go([5, 12, 10]); out += [not s and "PASS IS OVER" in e.texts]
+    e, s = go([5, 10], clock=False); out += [not s and "NO CLOCK SET" in e.texts]
+    return f"a pass by hand: heard, shown as tuned, muted with 3, over, no clock: {out}", all(out)
+
 if __name__ == "__main__":
     from concurrent.futures import ProcessPoolExecutor
     ix = {m[0]: i for i, m in enumerate(M.MODES)}
@@ -295,7 +317,7 @@ if __name__ == "__main__":
     with ProcessPoolExecutor(max(2, (os.cpu_count() or 4) - 2)) as ex:
         a = [ex.submit(receive, ix[n], w, **k) for n, w, k in rx]
         b = [ex.submit(send, ix[n]) for n in ("Robot 36", "Martin M2", "PD50")] if len(sys.argv) < 2 else []
-        if len(sys.argv) < 2 or sys.argv[1] == "pass": b += [ex.submit(followed, t) for t in (30, 280, 560)] + [ex.submit(followed, 270, 145.88, "PD120"), ex.submit(chosen)]
+        if len(sys.argv) < 2 or sys.argv[1] == "pass": b += [ex.submit(followed, t) for t in (30, 280, 560)] + [ex.submit(followed, 270, 145.88, "PD120"), ex.submit(chosen), ex.submit(heard)]
         for f in a + b:
             r = f.result(); print("ok  " if r[1] else "FAIL", r[0], flush=True); bad += not r[1]
             if len(r) > 2 and r[2] and os.environ.get("OUT"):

@@ -34,6 +34,7 @@ void drawText(bool tx) {
         while (s[n]) n++;
         A->print_inverse(s, 40, 0, true, true, (uint8_t)(40u + 4u * n));
     }
+    else if (g.have && !active()) A->print_tiny("WAIT", 40, 1, true, true);     /* silent until 30 s before AOS */
     else if (!g.spk) A->print_tiny("MUTE", 40, 1, true, true);
     else if (g.sql) A->print_tiny("SQL", 40, 1, true, true);
     A->draw_battery();

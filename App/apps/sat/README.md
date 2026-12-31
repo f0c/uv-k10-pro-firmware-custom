@@ -31,7 +31,9 @@ for 3 s: `NOT IN PASS`, `NOT TUNED`, `NO UPLINK`, `TX LOCKED`, `BAT LOW`, `VOLT 
 
 Up to eight passes, sent ahead by the phone app or with `tools/k10_sat.py PORT list`
 (`../sat_list.h`): the radio then needs no phone. Sat takes the one that runs, else the next,
-and goes on to the next when it is over. A pass the phone sends for now comes first. The radio
+and goes on to the next when it is over. A pass the phone sends for now comes first; a later one
+the phone left in the radio does not keep the one that runs away. One chosen by hand stays until
+it is over. `WAIT` on top: it has not begun, the speaker is silent until 30 s before AOS. The radio
 needs its clock (GNSS) and to be where the passes were computed for; after a week or so the
 orbits are out of date.
 

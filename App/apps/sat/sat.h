@@ -14,6 +14,7 @@ enum { LEAF_PLOT = 0, LEAF_LIST = 1, LEAF_TEXT = 2 };
 #define RY 27                          /* radii of the horizon: 27 rows, 39 columns */
 #define EARLY 30                       /* s before AOS the downlink is heard, here and on the phone */
 #define LATE  30                       /* s after LOS */
+#define NEAR  90                       /* s before AOS a pass is kept: the phone opens Sat 60 s before its own */
 #define TX_MAX_MS 180000u
 #define SEGS SAT_SEGS
 #define STEPS 4u                       /* dots drawn from one point to the next */
@@ -23,7 +24,9 @@ typedef struct {
     uint8_t  why;                      /* of denied: T_WHY */
     uint8_t  src, list, sel;           /* record of g.p (sat_list.h); the list is shown; the line in it */
     bool     running, have, tuned;
+    bool     chosen;                   /* by hand, or just sent by the phone: another one that runs does not replace it */
     uint16_t az;
+    uint32_t first;                    /* the second Sat began in */
     uint32_t sent;                     /* AOS of the phone's pass */
     uint32_t utc, tune, down;          /* now; second last tuned for; 10 Hz */
     uint32_t denied;                   /* PTT was refused: said until then */

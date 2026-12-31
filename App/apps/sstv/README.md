@@ -33,7 +33,9 @@ shown, not kept. Fewer than 16 lines are not kept.
 
 A pass that sends pictures and runs or begins within the hour is followed by itself: the
 frequency goes with the Doppler between two lines, receive only. Sat is not needed for it, and
-neither is a phone; while SSTV runs the phone gets no audio.
+neither is a phone; while SSTV runs the phone gets no audio. Following a pass switches the
+speaker on, and the frequency shown is the one tuned, Doppler included. A pass that cannot be
+taken is said at the bottom: `PASS IS OVER`, `NO CLOCK SET`.
 
 PTT is ignored. The long modes transmit for minutes (PD290 289 s): low power.
 

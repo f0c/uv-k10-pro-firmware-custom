@@ -45,7 +45,7 @@ static void look(void) {
     /* the phone's own pass comes before one of the list */
     A->sys_storage_read(SAT_PASS_BASE, &g.q, sizeof g.q);
     const uint32_t sent = g.q.magic == SAT_PASS_MAGIC ? g.q.aos : 0;
-    if (g.src && sent && sent != g.sent) g.src = 0;
+    if (g.utc != g.first && sent && sent != g.sent) { g.src = 0; g.chosen = true; }     /* new: not the one found at the start */
     g.sent = sent;
     if (g.src) A->sys_storage_read(satAddr(g.src), &g.q, sizeof g.q);
     const uint8_t *a = (const uint8_t *)&g.p, *b = (const uint8_t *)&g.q;
@@ -59,9 +59,11 @@ static void look(void) {
     }
     if (g.have) place();
 }
-/* none, or over: the next one there is */
+/* The one that runs, else the next. A later one, such as a pass the phone armed for tomorrow and left
+ * here, does not stand in the way of it; one chosen by hand does, until it is over. */
 static void next(void) {
-    if (!g.utc || (g.have && g.utc < g.p.los + SAT_LATE) || !A->leaf_load(LEAF_LIST)) return;
+    if (!g.utc || (g.have && g.utc < g.p.los + SAT_LATE && (g.chosen || since() >= -NEAR)) || !A->leaf_load(LEAF_LIST)) return;
+    g.chosen = false;
     const uint8_t i = listNext();
     if (i == 0xFFu || i == g.src) return;
     g.src = i;
@@ -137,7 +139,7 @@ static void keys(void) {
     if (k == APP_KEY_INVALID) return;
     A->backlight_on();
     if (k == APP_KEY_UP || k == APP_KEY_DOWN || (g.list && (k == APP_KEY_MENU || k == APP_KEY_EXIT))) {
-        if (A->leaf_load(LEAF_LIST) && listKey(k)) look();
+        if (A->leaf_load(LEAF_LIST) && listKey(k)) { g.chosen = true; look(); }
         return;
     }
     g.list = 0;
@@ -159,7 +161,7 @@ void app_main(const app_api_t *api) {
     api->backlight_on();
     while (g.running) {
         clock();
-        if (g.utc != seen) { seen = g.utc; look(); if (!(seen & 7u) || !shown) next(); }
+        if (g.utc != seen) { seen = g.utc; if (!g.first) g.first = seen; look(); if (!(seen & 7u) || !shown) next(); }
         if (g.have && g.utc) tune();
         const bool open = (api->bk_read(0x0C) & 2u) != 0;
         g.open = open;
