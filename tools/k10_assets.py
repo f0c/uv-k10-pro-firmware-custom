@@ -69,9 +69,20 @@ def main():
     if pack[16:32] != build:
         sys.exit('this pack belongs to another build of the firmware')
     check(q.cmd(0x0752, bytes([RUNNING, 0]) + struct.pack('<I', q.ts)), 'erase')
-    order = list(range(32, len(pack), 128)) + [0]
-    for k, off in enumerate(order):
-        chunk = pack[off:off + 128] if off else pack[:32]
+    # A full-speed USB CDC OUT frame whose length is exactly a multiple
+    # of 64 may remain buffered until a short packet arrives. The command
+    # framing adds 24 bytes (including padding for an odd payload length).
+    # Avoid such lengths, including the final short payload fragment.
+    order = []
+    off = hs
+    while off < len(pack):
+        n = min(128, len(pack) - off)
+        if (24 + ((n + 1) & ~1)) % 64 == 0:
+            n -= 8
+        order.append((off, pack[off:off+n]))
+        off += n
+    order.append((0, pack[:hs]))  # publish the valid header last
+    for k, (off, chunk) in enumerate(order):
         check(q.cmd(0x0754, bytes([RUNNING, 0]) + struct.pack('<IHI', off, len(chunk), q.ts) + chunk), f'write at 0x{off:X}')
         print(f'\r{k + 1}/{len(order)}', end='', flush=True)
     print()
