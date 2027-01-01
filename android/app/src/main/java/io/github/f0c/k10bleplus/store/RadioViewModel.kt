@@ -182,7 +182,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     val mapMaxAgeMinutes: StateFlow<Int> = _mapMaxAgeMinutes.asStateFlow()
 
     // Satellites
-    private val _satellites = MutableStateFlow(SatelliteEngine.defaultCatalog)
+    private val _satellites = MutableStateFlow(SatelliteEngine.defaultCatalog + SatelliteEngine.customFromJson(prefs.getString("sat_custom", null)))
     val satellites: StateFlow<List<AmateurSatellite>> = _satellites.asStateFlow()
 
     private val _upcomingPasses = MutableStateFlow<List<SatellitePass>>(emptyList())
@@ -1199,13 +1199,31 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     /** The orbits drift by the day: elements older than one are fetched again. */
     private fun refreshTlesIfOld() {
-        if (System.currentTimeMillis() - tlePrefs.getLong("fetched_at", 0L) > 24 * 3_600_000L) refreshSatelliteTles()
+        val asked = tlePrefs.getStringSet("asked", null).orEmpty()          // one new in the list does not wait for it
+        if (System.currentTimeMillis() - tlePrefs.getLong("fetched_at", 0L) > 24 * 3_600_000L || _satellites.value.any { "${it.noradId}" !in asked }) refreshSatelliteTles()
+    }
+
+    /** A channel the user added: a new one, or one that was changed. */
+    fun saveCustomSatellite(s: AmateurSatellite) {
+        val l = _satellites.value
+        setCustom(if (l.any { it.id == s.id }) l.map { if (it.id == s.id) s else it } else l + s)
+        setSatFilter(_satForecastHours.value, _satMinElevationDeg.value, _satHidden.value - s.noradId)
+    }
+    fun removeCustomSatellite(id: String) {
+        setCustom(_satellites.value.filter { it.id != id })
+        recomputePasses()
+    }
+    private fun setCustom(all: List<AmateurSatellite>) {
+        _satellites.value = all
+        prefs.edit().putString("sat_custom", SatelliteEngine.customToJson(all.filter(SatelliteEngine::isCustom))).apply()
+        loadCachedTles()
     }
 
     fun refreshSatelliteTles() {
         if (_tleUpdating.value) return
         viewModelScope.launch {
             _tleUpdating.value = true
+            var more = false
             try {
                 val norads = _satellites.value.map { it.noradId }.toSet()
                 val fetched = SatelliteEngine.fetchTles(norads)
@@ -1217,6 +1235,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         editor.putString("tle2_$id", pair.second)
                     }
                     editor.putLong("fetched_at", System.currentTimeMillis())
+                    editor.putStringSet("asked", norads.map { "$it" }.toSet())
                     editor.apply()
                     _satellites.value = _satellites.value.map { sat ->
                         val pair = fetched[sat.noradId]
@@ -1225,9 +1244,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     appendLog("Updated TLEs for ${fetched.size} satellites")
                 }
                 recomputePasses()
+                more = fetched.isNotEmpty() && _satellites.value.any { it.noradId !in norads }
             } finally {
                 _tleUpdating.value = false
             }
+            if (more) refreshSatelliteTles()          // one was added meanwhile
         }
     }
 
@@ -1241,7 +1262,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun recomputePasses() {
         viewModelScope.launch {
-            val filteredSats = _satellites.value.filter { tracker.isListed(it.noradId) && it.noradId !in _satHidden.value }
+            val custom = _satellites.value.filter(SatelliteEngine::isCustom)        // always listed
+            val filteredSats = _satellites.value.filter { s -> (tracker.isListed(s.noradId) || custom.any { it.noradId == s.noradId }) && s.noradId !in _satHidden.value }
             val passes = withContext(Dispatchers.Default) {
                 SatelliteEngine.predictPasses(
                     satellites = filteredSats,

@@ -277,7 +277,7 @@ static void sample(int32_t adc) {
 scan:;
     int32_t d = n - g.ys;
     if (d < 0) {
-        if (g.mid && (uint32_t)(d + 52) < 34u) { g.sp += p; g.sq += q; }     /* Robot 36's separator: into the first pixel, read by leaf 6 */
+        if (g.m.layout == L_R36 && (uint32_t)(d + 52) < 34u) { g.sp += p; g.sq += q; }     /* its separator: into the first pixel, read by leaf 6 */
         return;
     }
     unsigned k = (unsigned)((d * g.step) >> 16);
@@ -343,8 +343,7 @@ static void keys(void) {
 static void house(void) {
     const app_api_t *A = g.A;
     const bool rx = g.st == H_LINE;
-    if (g.mid || g.sat->fresh) { if (A->leaf_load(LEAF_RX)) rxMid(); }
-    else if (g.lineDone) store();
+    if ((g.lineDone || g.sat->fresh) && A->leaf_load(LEAF_RX) && rxLine()) store();     /* in a picture the leaf is there already */
     g.lineDone = 0;
     track();
     /* in a picture keys and LCD take turns: together they would hide a sync */

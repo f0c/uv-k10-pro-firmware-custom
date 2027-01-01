@@ -6,6 +6,7 @@
 #define MID_BACK 8                     /* periods looked back, */
 #define MID_HITS 5u                    /* syncs in place among them */
 #define MID_TRY  6u                    /* periods watched before it is kept */
+#define SLIP     6                     /* lines in a row that say it is the other one: believed. Fewer happen in noise */
 
 /* The container for it: an empty "receive" one, else the oldest. */
 static void openDst(void) {
@@ -37,6 +38,7 @@ static void startImage(void) {
     g.live = g.image = 1;
     g.status = ST_RX;
     g.sat->fresh = 0;
+    g.sat->vote = 0;
     g.clr = 0;                         /* the LCD is cleared a page per period */
     openDst();
     g.A->backlight_on();
@@ -88,27 +90,39 @@ static void find(void) {
         return;
     }
 }
-/* called while g.mid, after each period, or when a new sync was heard */
-void rxMid(void) {
+bool rxLine(void) {
     sat_t *s = g.sat;
-    if (!g.mid) {
-        if (g.redraw == 2u) return;                  /* the last one has no header yet */
+    const unsigned was = (g.line - 1u) & 1u;
+    int8_t v = 0;                                    /* Robot 36, 1500 Hz before Cr, 2300 Hz before Cb: 1 the line it is taken for, -1 the other */
+    if (!g.lineDone) {
+        if (g.redraw == 2u) return false;            /* the last one has no header yet */
         s->fresh = 0;
         if (g.st == H_HUNT && g.n - s->hold >= 0) find();
-        return;
+        return false;
     }
-    if (!g.lineDone) return;
-    if (g.miss >= RELOCK) { hunt(); return; }        /* it was none */
-    const unsigned was = (g.line - 1u) & 1u;
-    if (g.m.layout == L_R36) {                       /* 1500 Hz before Cr, 2300 Hz before Cb */
-        const bool odd = g.w[was ? 640 : 800] > 128u;
-        s->vote = (int8_t)(s->vote + (odd == was ? 1 : -1));
-        if (g.mid == 1u && was == (s->vote > 0 ? 0u : 1u)) return;     /* the next one is a second line: one more */
+    if (g.m.layout == L_R36) {
+        uint8_t *c = g.w + (was ? 640 : 800);
+        v = (c[0] > 128u) == was ? 1 : -1;
+        const bool clear = (uint8_t)(c[0] - 48u) > 160u;     /* noise is in the middle */
+        if (!g.mid && !(clear && g.prevFound)) v = 0;
+        c[0] = c[1];                                 /* the separator is in the first pixels */
+        g.w[0] = g.w[1];
     }
-    if (--g.mid) return;
+    if (!g.mid) {
+        if (v > 0) s->vote = 0;
+        if (v >= 0 || ++s->vote < SLIP) return true;
+        s->vote = 0;                                 /* a fade took a line, or made one: red and blue would change places */
+        g.line++;
+        return false;                                /* this one is left out: the pairs are right again */
+    }
+    if (g.miss >= RELOCK) { hunt(); return false; }  /* it was none */
+    s->vote = (int8_t)(s->vote + v);
+    if (v && g.mid == 1u && was == (s->vote > 0 ? 0u : 1u)) return false;     /* the next one is a second line: one more */
+    if (--g.mid) return false;
     const int32_t per = g.per, c = g.c;
     startImage();                                    /* kept from here on */
     g.per = per;
     g.c = g.pred = c;
     g.miss = 0;
+    return false;
 }

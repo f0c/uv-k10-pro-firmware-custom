@@ -5,6 +5,8 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -43,6 +45,7 @@ data class AmateurSatellite(
             43017 -> "AO-91 (RadFxSat)"
             43678 -> "PO-101 (Diwata-2B)"
             40908 -> "LilacSat-2 (CAS-3H)"
+            67291 -> "RS95S (QMR-KWT 2)"
             else -> name
         }
 
@@ -100,17 +103,78 @@ object SatelliteEngine {
         AmateurSatellite("umka1-sstv", 57172, "UMKA-1 (RS40S · SSTV)", "SSTV", 437.625, 0.0, null),
         AmateurSatellite("sonate2-sstv", 59112, "SONATE-2 (SSTV)", "SSTV", 145.880, 0.0, null),
         AmateurSatellite("so50", 27607, "SO-50 (SaudiSat-1C)", "FM Voice", 436.795, 145.850, 67.0),
-        AmateurSatellite("ao91", 43017, "AO-91 (RadFxSat)", "FM Voice", 145.960, 435.250, 67.0),
+        AmateurSatellite("ao123", 61781, "AO-123 (ASRTU-1)", "FM Voice", 435.400, 145.850, 67.0),
+        AmateurSatellite("so131", 101101, "SO-131 (UNNE-1B)", "FM Voice", 436.888, 145.925, null),
+        AmateurSatellite("ao91", 43017, "AO-91 (RadFxSat)", "FM Voice", 145.960, 435.250, null),
         AmateurSatellite("po101", 43678, "PO-101 (Diwata-2B)", "FM Voice", 145.900, 437.500, 141.3),
         AmateurSatellite("lilacsat2", 40908, "LilacSat-2 (CAS-3H)", "FM / APRS", 437.200, 144.350, null),
         AmateurSatellite("io86", 40931, "IO-86 (LAPAN-A2)", "FM Voice", 435.880, 145.880, 88.5),
+        AmateurSatellite("rs58s-sstv", 57180, "RS58S (Monitor-3)", "SSTV", 435.290, 0.0, null),
+        AmateurSatellite("rs83s-sstv", 67284, "RS83S (Lobachevsky)", "SSTV", 436.320, 0.0, null),
+        AmateurSatellite("rs90s-sstv", 67287, "RS90S (Luca)", "SSTV", 437.180, 0.0, null),
         AmateurSatellite("rs38s-sstv", 57189, "RS38S (VIZARD-meteo)", "SSTV", 437.825, 0.0, null),
         AmateurSatellite("rs57s-sstv", 57182, "RS57S (Monitor-4)", "SSTV", 436.080, 0.0, null),
         AmateurSatellite("rs27s-sstv", 57203, "RS27S (UTMN2)", "SSTV", 436.125, 0.0, null),
         AmateurSatellite("rs18s-sstv", 67290, "RS18S (Cholbon)", "SSTV", 437.350, 0.0, null),
         AmateurSatellite("rs95s-sstv", 67291, "RS95S (QMR-KWT 2)", "SSTV", 436.950, 0.0, null),
+        AmateurSatellite("rs95s-fm", 67291, "RS95S (QMR-KWT 2)", "FM Voice", 436.950, 145.920, 67.0),
         AmateurSatellite("hc1px-sstv", 67279, "HC1PX (Galapagos-UTE)", "SSTV", 437.050, 0.0, null)
     )
+
+    // ---- channels the user added (satellite settings); each is one entry
+    fun isCustom(s: AmateurSatellite): Boolean = s.id.startsWith("user-")
+    fun newCustomId(): String = "user-" + java.util.UUID.randomUUID()
+    fun customToJson(l: List<AmateurSatellite>): String = JSONArray(l.map {
+        JSONObject().put("id", it.id).put("norad", it.noradId).put("name", it.name).put("mode", it.mode).put("down", it.downlinkMHz).put("up", it.uplinkMHz).put("tone", it.toneHz ?: 0.0)
+    }).toString()
+    fun customFromJson(t: String?): List<AmateurSatellite> = try {
+        val a = JSONArray(t ?: "[]")
+        (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
+            AmateurSatellite(o.getString("id"), o.getInt("norad"), o.getString("name"), o.getString("mode"), o.getDouble("down"), o.getDouble("up"), o.getDouble("tone").takeIf { it > 0 })
+        }
+    } catch (_: Exception) { emptyList() }
+
+    /** What the radio can tune to. */
+    fun validMHz(f: Double): Boolean = f in 18.0..1300.0
+
+    /** The CTCSS in a description of SatNOGS: "V/U FM Voice (PL 88.5Hz)", "CTCSS 67.0 Hz", "FM 67.0 PL". */
+    fun toneIn(d: String): Double? =
+        Regex("(?i)(?:PL|CTCSS)[^0-9]{0,3}([0-9]{2,3}\\.[0-9])|([0-9]{2,3}\\.[0-9]) ?(?:Hz|PL)").find(d)
+            ?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toDouble()?.takeIf { it in 67.0..254.1 }
+
+    /** The channels of one satellite on SatNOGS that the radio can work: FM voice, SSTV, APRS. */
+    fun channels(norad: Int, satellite: String, transmitters: String): List<AmateurSatellite> {
+        val sats = JSONArray(satellite)
+        val name = (0 until sats.length()).map { sats.getJSONObject(it) }.firstOrNull { it.optInt("norad_cat_id") == norad }?.optString("name") ?: return emptyList()
+        val tx = JSONArray(transmitters)
+        val out = mutableListOf<AmateurSatellite>()
+        for (x in (0 until tx.length()).map { tx.getJSONObject(it) }) {
+            if (x.optString("status") != "active") continue
+            val d = x.optString("description")
+            val m = x.optString("mode").uppercase(Locale.US)
+            val dn = x.optDouble("downlink_low", 0.0) / 1e6
+            if (!validMHz(dn)) continue
+            val kind = when {
+                m.startsWith("SSTV") -> "SSTV"
+                m.startsWith("FM") -> "FM Voice"
+                m == "AFSK" && (d.contains("APRS", true) || d.contains("digi", true)) -> "APRS 1200"
+                else -> continue
+            }
+            val up = if (kind == "SSTV") 0.0 else (x.optDouble("uplink_low", 0.0) / 1e6).takeIf(::validMHz) ?: 0.0
+            if (out.none { it.mode == kind && it.downlinkMHz == dn && it.uplinkMHz == up })
+                out += AmateurSatellite(newCustomId(), norad, name, kind, dn, up, if (up > 0) toneIn(d) else null)
+        }
+        return out.sortedWith(compareBy({ !it.isSstv }, { it.downlinkMHz }))
+    }
+    suspend fun lookUp(norad: Int): List<AmateurSatellite> = withContext(Dispatchers.IO) {
+        fun get(p: String) = (URL("https://db.satnogs.org/api/$p=$norad&format=json").openConnection() as HttpURLConnection).run {
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("User-Agent", "K10BlePlus-Android/1.0")
+            inputStream.bufferedReader().use { it.readText() }
+        }
+        channels(norad, get("satellites/?norad_cat_id"), get("transmitters/?satellite__norad_cat_id"))
+    }
 
     private const val MU = 398600.4418 // km^3/s^2
     private const val RE = 6378.137 // WGS-84 equatorial radius km
@@ -329,6 +393,25 @@ object SatelliteEngine {
         )
     }
 
+    /** The number field of a TLE: from 100000 on its first place is a letter (Alpha-5, no I and O): A0470 = 100470. */
+    fun tleNumber(f: String): Int? {
+        f.toIntOrNull()?.let { return it }
+        if (f.length != 5) return null
+        val i = "ABCDEFGHJKLMNPQRSTUVWXYZ".indexOf(f[0])
+        val rest = f.substring(1).toIntOrNull()
+        return if (i < 0 || rest == null || rest < 0) null else (i + 10) * 10_000 + rest
+    }
+
+    /** The answer of SatNOGS for one satellite; null when there is none or it is older than a month. */
+    fun parseSatnogs(json: String, norad: Int, nowMs: Long): Pair<String, String>? {
+        fun field(n: String) = Regex("\"$n\"\\s*:\\s*\"([^\"]*)\"").find(json)?.groupValues?.get(1)?.trim()
+        val l1 = field("tle1") ?: return null
+        val l2 = field("tle2") ?: return null
+        val t = parseTle(l1, l2) ?: return null
+        if (tleNumber(l1.substring(2, 7).trim()) != norad || unixMsToJd(nowMs) - t.epochJd >= 30) return null
+        return l1 to l2
+    }
+
     suspend fun fetchTles(noradIds: Set<Int>): Map<Int, Pair<String, String>> = withContext(Dispatchers.IO) {
         val out = mutableMapOf<Int, Pair<String, String>>()
         try {
@@ -341,7 +424,7 @@ object SatelliteEngine {
             var i = 0
             while (i + 1 < lines.size) {
                 if (lines[i].startsWith("1 ") && lines[i + 1].startsWith("2 ")) {
-                    val norad = lines[i].substring(2, 7).trim().toIntOrNull()
+                    val norad = tleNumber(lines[i].substring(2, 7).trim())
                     if (norad != null && norad in noradIds) {
                         out[norad] = lines[i] to lines[i + 1]
                     }
@@ -351,6 +434,18 @@ object SatelliteEngine {
                 }
             }
         } catch (_: Exception) {
+        }
+        // those CelesTrak's list lacks, such as all from 100000 on: one by one from SatNOGS
+        for (id in noradIds - out.keys) {
+            try {
+                val conn = (URL("https://db.satnogs.org/api/tle/?norad_cat_id=$id&format=json").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8_000
+                    readTimeout = 10_000
+                    setRequestProperty("User-Agent", "K10BlePlus-Android/1.0")
+                }
+                parseSatnogs(conn.inputStream.bufferedReader().use { it.readText() }, id, System.currentTimeMillis())?.let { out[id] = it }
+            } catch (_: Exception) {
+            }
         }
         out
     }

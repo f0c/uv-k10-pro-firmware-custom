@@ -101,5 +101,5 @@ void appStart(void);
 bool txStart(void);
 /* leaf 6 */
 bool rxStart(void);
-void rxMid(void);
+bool rxLine(void);                      /* a period is in, or a new sync was heard; true: keep the line */
 #endif

@@ -11,21 +11,21 @@ uv-k1-k5v3-firmware-custom（v8.0）移植而来，保持上游的做法：电�
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Version 2.0.0. Back up the whole external flash first, and install all the apps again:** they are
+> **Version 2.0.1. Coming from 1.x: back up the whole external flash first, and install all the apps again:** they are
 > stored in a new way, and those of 1.x are not started. Channels, settings and calibration stay
 > where they are. Then check your callsign in the menu `MyCall`.
 > Install it with the [web flasher](https://f0c.github.io/uv-k10-pro-flasher/): [steps, and going back to 1.x](#flash-it--刷机).
-> What is new, and what has not been tried on a radio yet: [release notes](release-notes/v2.0.0.md).
+> What is new, and what has not been tried on a radio yet: [2.0.1](release-notes/v2.0.1.md), [2.0.0](release-notes/v2.0.0.md).
 >
-> **1 January 2027: Sat 2.6 and SSTV 2.3.** If you installed them before, install these two apps again; the firmware is the same.
+> **Coming from 2.0.0:** flash the firmware, then install **Sat** and **SSTV** again; the other apps are unchanged.
 >
 > Keep the stock firmware at hand. Use it at your own risk.
 >
-> **2.0.0 版。请先备份整片外置 Flash，装完后所有小程序要重装一遍**：小程序换了存放方式，1.x 的不会启动。
+> **2.0.1 版。从 1.x 升级：请先备份整片外置 Flash，装完后所有小程序要重装一遍**：小程序换了存放方式，1.x 的不会启动。
 > 信道、设置和校准都保留在原处。装完请在菜单 `MyCall` 里核对呼号。
-> 用[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)安装，[步骤和退回 1.x 的方法](#flash-it--刷机)；新内容和还没上机试过的部分见[更新说明](release-notes/v2.0.0.md)。
+> 用[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)安装，[步骤和退回 1.x 的方法](#flash-it--刷机)；新内容和还没上机试过的部分见更新说明 [2.0.1](release-notes/v2.0.1.md)、[2.0.0](release-notes/v2.0.0.md)。
 >
-> **2027 年 1 月 1 日：Sat 2.6 和 SSTV 2.3。** 之前装过的请重装这两个小程序，固件不用重刷。
+> **从 2.0.0 升级：** 刷好固件后，重新安装 **Sat** 和 **SSTV**，其余小程序没有变。
 >
 > 请保留原厂固件。风险自负。
 

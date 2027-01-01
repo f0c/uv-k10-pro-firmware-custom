@@ -4,7 +4,7 @@ set -euo pipefail
 
 APP="$(basename "$PWD")"
 APP_NAME="SSTV"
-APP_VER="2.3"
+APP_VER="2.4"
 APP_API_MIN=5                       # leaf_load
 APP_VMA=${APP_VMA:-0x20000280}
 LEAF_WIN_SIZE=0x360                 # root <= 3232 B (4096 - window)

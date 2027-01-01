@@ -317,6 +317,15 @@ def middle(mode, line, want, **kw):
     for first in range(line * lpp, min(line * lpp + 24 * lpp, p["lines"] - 32)):
         k = min(n, p["lines"] - first) - 4; q = max(q, (psnr(p["rgb"][2:k], ref[first + 2:first + k]), first))
     return f"{name}: {n} lines, the first is the picture's {q[1]}, {q[0]:.1f} dB", p["mode"] == mode and q[0] >= want and n >= (periods - line) * lpp - 24 * lpp and not e.bad
+def slipped(cut):
+    """Robot 36: in a fade of 8 lines `cut` lines go missing: red and blue are right again soon after"""
+    adc, _ = transmit(0, photo); P = 1440; a = len(adc) - 1200 * 96 // 10 - P * 140      # 100 lines in
+    gap = 2048 + np.random.default_rng(5).normal(0, 200, P * (8 - cut)); adc = np.concatenate([adc[:a], gap.astype(int), adc[a + P * 8:]]); end = len(adc) * 5000
+    e = Emu(adc, keys=lambda e: 13 if e.T > end and (e.T // 4800000) & 1 else 19).run()
+    p = next((x for x in (stored(bytes(b)) for b in e.box) if x), None)
+    if not p: return f"a fade that takes {cut} line: NOTHING STORED", False
+    ref = photo(240); n = min(p["got"], 232); q = max(psnr(p["rgb"][130:n - 4], ref[130 + k:n - 4 + k]) for k in range(-3, 4)); u = psnr(p["rgb"][2:96], ref[2:96])
+    return f"a fade that takes {cut} line: {p['got']} lines, {u:.1f} dB before, {q:.1f} dB after", q >= 20 and u >= 24
 def silent(seed):
     """two minutes of noise, tones and pulses of no mode: nothing is taken for a picture"""
     rnd = np.random.default_rng(seed); n = 9600 * 120; t = np.arange(n) / 9600; x = rnd.normal(0, 700, n)
@@ -349,7 +358,7 @@ if __name__ == "__main__":
         if len(sys.argv) < 2 or sys.argv[1] == "pass": b += [ex.submit(followed, t) for t in (30, 280, 560)] + [ex.submit(followed, 270, 145.88, "PD120"), ex.submit(chosen), ex.submit(heard)]
         if len(sys.argv) < 2 or sys.argv[1] == "mid":
             b += [ex.submit(middle, *x) for x in (("Robot 36", 60, 24), ("Robot 36", 61, 24), ("Robot 36", 150, 24), ("PD120", 80, 24), ("PD90", 40, 24), ("Martin M1", 80, 24), ("Scottie S1", 80, 22))]
-            b += [ex.submit(middle, "Robot 36", l, 16, snr=12) for l in (30, 31)] + [ex.submit(silent, 1), ex.submit(silent, 2), ex.submit(stopped)]
+            b += [ex.submit(middle, "Robot 36", l, 16, snr=12) for l in (30, 31)] + [ex.submit(slipped, 0), ex.submit(slipped, 1), ex.submit(silent, 1), ex.submit(silent, 2), ex.submit(stopped)]
         for f in a + b:
             r = f.result(); print("ok  " if r[1] else "FAIL", r[0], flush=True); bad += not r[1]
             if len(r) > 2 and r[2] and os.environ.get("OUT"):

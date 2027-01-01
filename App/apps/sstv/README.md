@@ -44,7 +44,9 @@ PTT is ignored. The long modes transmit for minutes (PD290 289 s): low power.
 - A picture whose start was not heard is taken up in the middle, in every mode but Robot 72:
   `leaf6.c` keeps the ends of the last 16 syncs; five of eight at the distance of a mode's lines, then
   six periods watched (in Robot 36 also which line is which), and it is kept, from the top of the
-  picture. After EXIT nothing is taken up for 40 s. The last 20 lines of a picture that was lost are
+  picture. After EXIT nothing is taken up for 40 s.
+  In Robot 36 the tone between the scans tells the lines apart all the way: after a fade that took
+  one, red and blue are right again after six lines. The last 20 lines of a picture that was lost are
   noise and are left out.
 
 - `sstv_app.c` is the receiver and stays in RAM; `leaf0.c` the screens, `leaf1.c`
@@ -55,4 +57,4 @@ PTT is ignored. The long modes transmit for minutes (PD290 289 s): low power.
 - The next 4 KiB are erased ahead, in the background (45 ms), while samples go on.
 - `test/modes.py` holds the modes, `test/emu.py` runs the built app in Unicorn: all
   modes received (27 to 38 dB against the original), 12 dB of audio SNR, clock errors, and the
-  tones sent (within 2 Hz, 1 ms). **Not tried on a radio yet.**
+  tones sent (within 2 Hz, 1 ms). First picture from the ISS without a phone: 1 January 2027.
