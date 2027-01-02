@@ -2,12 +2,15 @@ name: Publish Docs to Pages
 
 # Automatically republishes GitHub Pages (keeping the current release's
 # firmware, apps and manifest-v2.json, and those of the last 1.x, intact for the web flasher) whenever docs/
-# changes on main.
+# or a language pack changes on main: a better translation needs no new firmware.
 on:
   push:
     branches: ['main']
     paths:
       - 'docs/**'
+      - 'lang/**'
+      - 'tools/k10_lang.py'
+      - 'tools/release_languages.py'
       - '.github/workflows/docs-pages.yml'
   workflow_dispatch:
 
@@ -63,6 +66,8 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         v=${{ steps.ver.outputs.version }}
+        python3 -m pip install --quiet --user --break-system-packages pillow==10.4.0
+        python3 tools/release_languages.py --out site
         python3 tools/release_manifest.py --version "$v" \
           --fw build/K10/f4hwn.k10.bin --apps build/Apps-K10 --out site
         (cd "site/v$v/apps" && zip -q "../k10pro-apps.v$v.zip" *.app)

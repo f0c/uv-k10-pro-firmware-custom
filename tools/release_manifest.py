@@ -8,6 +8,7 @@ writes
     site/manifest-v2.json
     site/v<version>/k10pro.v<version>.bin
     site/v<version>/apps/<Name>.app
+and takes in the language packs tools/release_languages.py has put into site/lang.
 
 The web flasher (https://f0c.github.io/uv-k10-pro-flasher/) reads manifest-v2.json
 from this repository's GitHub Pages (same host, so no CORS) and installs the
@@ -95,6 +96,9 @@ def main():
         "firmware": {"file": f"{tag}/{fw_name}", "size": len(fw), "sha256": sha256(fw)},
         "apps": apps,
     }
+    packs = os.path.join(a.out, "lang", "packs.json")
+    if os.path.exists(packs):
+        manifest["languages"] = json.load(open(packs, encoding="utf-8"))
     with open(os.path.join(a.out, "index.html"), "w") as f:
         f.write('<!DOCTYPE html><meta charset="utf-8"><title>UV-K10 Pro firmware</title>'
                 '<meta http-equiv="refresh" content="0; url=https://f0c.github.io/uv-k10-pro-flasher/">'
@@ -103,7 +107,7 @@ def main():
     docs_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs")
     if os.path.isdir(docs_src):
         shutil.copytree(docs_src, os.path.join(a.out, "docs"), dirs_exist_ok=True)
-    with open(os.path.join(a.out, "manifest-v2.json"), "w") as f:
+    with open(os.path.join(a.out, "manifest-v2.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=1, ensure_ascii=False)
         f.write("\n")
     print(f"{tag}: firmware {len(fw)} B, {len(apps)} apps "

@@ -1,0 +1,11 @@
+{
+ "fonts": {
+  "name": "Fusion Pixel Font 2026.11.10",
+  "url": "https://github.com/TakWolf/fusion-pixel-font/releases/download/2026.11.10/",
+  "12": {"zip": "fusion-pixel-font-12px-monospaced-otf.woff-v2026.11.10.zip", "sha256": "ddab62f3e62b5cd437e375ccbf44ef38e4202e64485e792fe66d4f548b9b8d1b"},
+  "8": {"zip": "fusion-pixel-font-8px-monospaced-otf.woff-v2026.11.10.zip", "sha256": "0e4b2c46135da55271bcd751db87ab4e3d79b95c26852e93f324003efd531a61"}
+ },
+ "packs": {
+  "zh-Hans": {"name": "简体中文", "english": "Chinese (Simplified)", "font": "zh_hans", "chars": ["gb2312"]}
+ }
+}

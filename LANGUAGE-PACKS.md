@@ -123,7 +123,8 @@ a test that runs on a computer.
 - Translations and code are given under the licence of this repository, Apache-2.0. The fonts keep
   their own licence; its name goes into `info.txt` and its text is published with the pack.
 - `check` has no errors. Translations no one has reviewed are welcome, marked as such.
-- We build the packs and publish them with the releases, as `<tag>.k10lang`.
+- We add the language to `lang/packs.json`; from then on every change of `lang/<tag>` on `main` is
+  built and published by itself, without new firmware. The web flasher and the phone app install it.
 - Please say whether you will look after the language. Without anyone, new texts stay English.
 
 ## 4. The file

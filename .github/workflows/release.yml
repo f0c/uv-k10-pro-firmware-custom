@@ -121,6 +121,8 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         v=${{ steps.ver.outputs.version }}
+        python3 -m pip install --quiet --user --break-system-packages pillow==10.4.0
+        python3 tools/release_languages.py --out site
         python3 tools/release_manifest.py --version "$v" \
           --fw build/K10/f4hwn.k10.bin --apps build/Apps-K10 --out site
         (cd "site/v$v/apps" && zip -q "../k10pro-apps.v$v.zip" *.app)
