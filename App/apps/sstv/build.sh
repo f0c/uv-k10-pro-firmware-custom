@@ -4,12 +4,12 @@ set -euo pipefail
 
 APP="$(basename "$PWD")"
 APP_NAME="SSTV"
-APP_VER="2.1"
+APP_VER="2.4"
 APP_API_MIN=5                       # leaf_load
 APP_VMA=${APP_VMA:-0x20000280}
-LEAF_WIN_SIZE=0x398                 # root <= 3176 B (4096 - window)
-NLEAF=6
-LEAF_NAMES="screens tx start keys list pass"
+LEAF_WIN_SIZE=0x360                 # root <= 3232 B (4096 - window)
+NLEAF=7
+LEAF_NAMES="screens tx start keys list pass rx"
 OUT="${APP_NAME// /}"
 
 CC=/opt/toolchain/bin/arm-none-eabi-gcc
@@ -31,10 +31,10 @@ step 1 assets
 python3 ./gen_assets.py "${APP}_assets.bin" "${APP}_assets.h"
 
 step 2 compile
-"$CC" $CFLAGS -c "${APP}_app.c" -o "${APP}_root.o"
+"$CC" $CFLAGS -fno-inline -c "${APP}_app.c" -o "${APP}_root.o"
 objs=("${APP}_root.o")
 for ((i = 0; i < NLEAF; i++)); do
-    "$CC" $CFLAGS -c "leaf$i.c" -o "leaf$i.o"
+    "$CC" $CFLAGS -fno-tree-dominator-opts -c "leaf$i.c" -o "leaf$i.o"
     objs+=("leaf$i.o")
 done
 

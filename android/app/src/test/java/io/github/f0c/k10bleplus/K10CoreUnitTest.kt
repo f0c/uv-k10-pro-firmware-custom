@@ -20,6 +20,7 @@ import io.github.f0c.k10bleplus.protocol.K10StockSettings
 import io.github.f0c.k10bleplus.protocol.K10TxPower
 import io.github.f0c.k10bleplus.protocol.readU16LE
 import io.github.f0c.k10bleplus.protocol.readU32LE
+import io.github.f0c.k10bleplus.sat.AmateurSatellite
 import io.github.f0c.k10bleplus.sat.AmsatStatus
 import io.github.f0c.k10bleplus.sat.PassQuality
 import io.github.f0c.k10bleplus.sat.SatelliteEngine
@@ -367,5 +368,38 @@ class K10CoreUnitTest {
         )
         val q = PassQuality.rate(pass, 31.2304, 121.4737)
         assertNotNull(q.grade)
+    }
+
+    @Test
+    fun testSixDigitSatellite() {
+        val json = """[{"tle0":"0 OBJECT F","tle1":"1 A0470U 26195F   26365.44795188  .00005386  00000-0  32555-3 0  9997","tle2":"2 A0470  97.5312  77.2400 0012198 186.7525 173.3542 15.11024339 19379","norad_cat_id":100470}]"""
+        val now = 1_798_768_800_000L // 2027-01-01 10:00 in Shanghai
+        val t = SatelliteEngine.parseSatnogs(json, 100470, now)!!
+        assertEquals(null, SatelliteEngine.parseSatnogs(json, 100471, now))
+        assertEquals(null, SatelliteEngine.parseSatnogs(json, 100470, now + 40L * 86_400_000L))
+        assertEquals(null, SatelliteEngine.parseSatnogs("[]", 100470, now))
+        assertEquals(339_999, SatelliteEngine.tleNumber("Z9999"))
+        assertEquals(null, SatelliteEngine.tleNumber("I0001"))
+        val jam = AmateurSatellite("user-1", 100470, "JAMX01", "SSTV", 435.175, 0.0).copy(tle1 = t.first, tle2 = t.second)
+        // the team's schedule: 11:11:55 to 11:25:15, 27.7 degrees at most
+        val el = (0..800 step 10).map { SatelliteEngine.lookAngle(jam, 1_798_773_115_000L + it * 1000L, 31.23, 121.45)!!.elevationDeg }
+        assertEquals(27.7, el.maxOrNull()!!, 2.0)
+        assertEquals(0.0, el.first(), 3.0)
+        // above the horizon for 668 s there (SGP4, the iOS app); the schedule leaves some time at the end
+        assertEquals(668.0, el.count { it > 0 } * 10.0, 20.0)
+    }
+
+    @Test
+    fun testCustomSatellites() {
+        val sat = """[{"norad_cat_id":100470,"name":"JAMX01"}]"""
+        val tx = """[{"description":"Mode U - BPSK9k6 Beacon","status":"active","mode":"BPSK","uplink_low":null,"downlink_low":435075000},{"description":"Mode U - SSTV","status":"active","mode":"SSTV","uplink_low":null,"downlink_low":435175000},{"description":"Mode V/U - FM Voice Repeater","status":"active","mode":"FM","uplink_low":145950000,"downlink_low":435500000},{"description":"Digipeater","status":"invalid","mode":"FM","uplink_low":145950000,"downlink_low":435175000},{"description":"Mode U - FM Voice Beacon","status":"active","mode":"FM","uplink_low":null,"downlink_low":435175000},{"description":"X","status":"active","mode":"FM","uplink_low":null,"downlink_low":8200000000}]"""
+        val c = SatelliteEngine.channels(100470, sat, tx)
+        assertEquals(listOf("SSTV (435.175)", "FM Voice (435.175)", "FM Voice (435.500)"), c.map { it.channelLabel })
+        assertEquals(listOf(0.0, 0.0, 145.95), c.map { it.uplinkMHz })
+        assertEquals(emptyList<AmateurSatellite>(), SatelliteEngine.channels(1, sat, tx))
+        assertEquals(listOf(88.5, 67.0, 67.0, null, null), listOf("V/U FM Voice (PL 88.5Hz)", "V/U FM Transponder CTCSS 67.0 Hz", "Mode V/U FM 67.0 PL", "Mode V/U - FM Transceiver", "AFSK 1143 Beacon").map(SatelliteEngine::toneIn))
+        assertEquals(c, SatelliteEngine.customFromJson(SatelliteEngine.customToJson(c)))
+        assertEquals(emptyList<AmateurSatellite>(), SatelliteEngine.customFromJson("broken"))
+        assertEquals(SatelliteEngine.defaultCatalog.size, SatelliteEngine.defaultCatalog.map { it.id }.toSet().size)
     }
 }

@@ -110,14 +110,15 @@ API_NAMES = api_names()
 RAM, API, STUB, FB, SL, END = 0x20000000, 0x20030000, 0x20031000, 0x20032000, 0x20032400, 0x20033000
 VMA = 0x20000280
 class Emu:
-    def __init__(self, adc=(), keys=None, boxes=(("TX1", 0), ("RX1", 1), ("RX2", 1), ("RX3", 1)), cfg=b"\xff" * 4, passes=()):
+    def __init__(self, adc=(), keys=None, boxes=(("TX1", 0), ("RX1", 1), ("RX2", 1), ("RX3", 1)), cfg=b"\xff" * 4, passes=(), clock=True):
+        self.clock, self.sound, self.shown = clock, False, []
         self.adc, self.keys, self.T = adc, keys or (lambda e: 19), 0
         self.names = [b[0] for b in boxes]; self.rx = [b[1] for b in boxes]
         self.box = [bytearray(os.urandom(4) + b"\0" * 0x1EFFC) for _ in boxes]     # old rubbish, no magic
         self.tones, self.cfg, self.busy, self.late, self.waits, self.leaf = [], cfg, 0, 0, 0, None
         self.shots, self.bad = [], 0
         self.assets = open(APP + "/sstv_assets.bin", "rb").read()
-        self.leaves = [open(f"{APP}/leaf{i}.bin", "rb").read() for i in range(6)]
+        self.leaves = [open(f"{APP}/leaf{i}.bin", "rb").read() for i in range(7)]
         self.list = b"".join(struct.pack("<I", 0x31475053) + p for p in passes).ljust(1024, b"\xff"); self.tuned, self.reg, self.vfo, self.texts = [], {}, 14580000, []
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS); u.mem_map(RAM, 0x40000)
         elf = ELFFile(open(APP + "/sstv.elf", "rb"))
@@ -187,7 +188,7 @@ class Emu:
         elif n == "tx_tone": self.tones.append((self.T, M.reg71(r[0]))); self.T += 50 * 48000
         elif n == "tx_state": ret = 0
         elif n == "rx_freq": ret = self.vfo
-        elif n == "k10_aprs": u.mem_write(r[1], struct.pack("<II", 1800000000 + self.T // 48000000, 0)); ret = 1
+        elif n == "k10_aprs": u.mem_write(r[1], struct.pack("<II", 1800000000 + self.T // 48000000 if self.clock else 0, 0)); ret = int(self.clock)
         elif n == "cfg_load": u.mem_write(r[0], self.cfg[:r[1]])
         elif n == "cfg_save": self.cfg = self.rd(r[0], r[1])
         elif n == "display_clear": u.mem_write(FB, bytes(896))
@@ -196,9 +197,11 @@ class Emu:
             self.flash(); self.T += 6000 + r[2] * 20; o = r[0] - 0x321000
             u.mem_write(r[1], self.list[o:o + r[2]] if 0 <= o < 1024 else b"\xff" * r[2] if r[0] == 0x320000 else bytes(r[2]))
         elif n == "print_tiny": self.texts.append(self.rd(r[0], 40).split(b"\0")[0].decode("latin1")); self.T += 2000
+        elif n == "audio_path": self.sound = bool(r[0]); self.T += 2000
+        elif n == "draw_frequency": self.shown.append((self.T, r[0])); self.T += 2000
         elif n in ("print_bold", "print_normal", "print_inverse", "draw_battery", "battery_sample", "backlight_on",
-                   "backlight_update", "set_af", "audio_path", "tx_set_params", "tx_mute", "tx_end", "af_capture_open",
-                   "af_capture_close", "draw_frequency"): self.T += 2000
+                   "backlight_update", "set_af", "tx_set_params", "tx_mute", "tx_end", "af_capture_open",
+                   "af_capture_close"): self.T += 2000
         else: raise RuntimeError("unexpected service " + n)
         if ret is not None: u.reg_write(UC_ARM_REG_R0, ret & 0xFFFFFFFF)
     def run(self):
@@ -283,6 +286,62 @@ def chosen():
         out.append(f == want and (not keys or any("TWO" in t and "12" not in t[:2] for t in e.texts)))
     return f"choosing from the list: {out}", all(out)
 
+def heard():
+    """a pass chosen by hand is heard (the speaker was off) and its frequency shown with the Doppler; what cannot be taken is said"""
+    T0 = 1800000000; ps = [a_pass(T0 - 200, 437.8, "ISS", 4)[0], a_pass(T0 - 9000, 145.9, "OLD", 4)[0]]; out = []
+    def go(keys, clock=True):
+        ev = [(60_000_000 + i * 24_000_000, k) for i, k in enumerate(keys)]; st = {}
+        def key(e):
+            for t, k in ev:
+                if t <= e.T < t + 9_600_000: return k
+            if e.T > 14 * 48_000_000: st.setdefault("s", e.sound); return 13 if e.T // 4800000 & 1 else 19
+            return 19
+        e = Emu(keys=key, passes=ps, clock=clock).run(); return e, st["s"]
+    e, s = go([]); out += [not s and e.vfo == 14580000]
+    e, s = go([5, 10]); d = [(t, f) for t, f in e.shown if t > 5 * 48_000_000]; rate = a_pass(0, 437.8, "")[1]
+    out += [s, len({f for _, f in d}) > 3 and all(abs(f * 10 - 437.8e6 * (1 - rate[200 + t // 48_000_000] / 299792.458)) < 700 for t, f in d)]
+    e, s = go([5, 10, 3]); out += [not s]
+    e, s = go([5, 12, 10]); out += [not s and "PASS IS OVER" in e.texts]
+    e, s = go([5, 10], clock=False); out += [not s and "NO CLOCK SET" in e.texts]
+    return f"a pass by hand: heard, shown as tuned, muted with 3, over, no clock: {out}", all(out)
+
+def middle(mode, line, want, **kw):
+    """the start was missed: taken up at that line of the sender's, stored from the top, colours right"""
+    mi = [m[0] for m in M.MODES].index(mode); adc, _ = transmit(mi, photo, **kw); _, _, segs, _, periods, pre = M.MODES[mi]
+    per = sum(ms for _, ms in segs) * 9.6; lpp = 2 if mode in ("PD50", "PD90") else 1      # lines stored of a period
+    adc = np.concatenate([np.full(4800, 2048), adc[int(len(adc) - 1200 * 9.6 - per * (periods - line)):]]); end = len(adc) * 5000 + 48_000_000 * 14
+    e = Emu(adc, keys=lambda e: 13 if e.T > end and (e.T // 4800000) & 1 else 19).run()
+    got = [x for x in (stored(bytes(b)) for b in e.box) if x]; name = f"{mode} from line {line * lpp} {kw or ''}"
+    if len(got) != 1: return f"{name}: {len(got)} pictures", False
+    p = got[0]; ref = photo(p["lines"]); n = p["got"]; q = (0, 0)
+    for first in range(line * lpp, min(line * lpp + 24 * lpp, p["lines"] - 32)):
+        k = min(n, p["lines"] - first) - 4; q = max(q, (psnr(p["rgb"][2:k], ref[first + 2:first + k]), first))
+    return f"{name}: {n} lines, the first is the picture's {q[1]}, {q[0]:.1f} dB", p["mode"] == mode and q[0] >= want and n >= (periods - line) * lpp - 24 * lpp and not e.bad
+def slipped(cut):
+    """Robot 36: in a fade of 8 lines `cut` lines go missing: red and blue are right again soon after"""
+    adc, _ = transmit(0, photo); P = 1440; a = len(adc) - 1200 * 96 // 10 - P * 140      # 100 lines in
+    gap = 2048 + np.random.default_rng(5).normal(0, 200, P * (8 - cut)); adc = np.concatenate([adc[:a], gap.astype(int), adc[a + P * 8:]]); end = len(adc) * 5000
+    e = Emu(adc, keys=lambda e: 13 if e.T > end and (e.T // 4800000) & 1 else 19).run()
+    p = next((x for x in (stored(bytes(b)) for b in e.box) if x), None)
+    if not p: return f"a fade that takes {cut} line: NOTHING STORED", False
+    ref = photo(240); n = min(p["got"], 232); q = max(psnr(p["rgb"][130:n - 4], ref[130 + k:n - 4 + k]) for k in range(-3, 4)); u = psnr(p["rgb"][2:96], ref[2:96])
+    return f"a fade that takes {cut} line: {p['got']} lines, {u:.1f} dB before, {q:.1f} dB after", q >= 20 and u >= 24
+def silent(seed):
+    """two minutes of noise, tones and pulses of no mode: nothing is taken for a picture"""
+    rnd = np.random.default_rng(seed); n = 9600 * 120; t = np.arange(n) / 9600; x = rnd.normal(0, 700, n)
+    f = 600 + 1500 * np.abs(np.sin(2 * np.pi * .7 * t)) + 300 * np.sin(2 * np.pi * 5 * t); x[n // 3:2 * n // 3] = (500 * np.sin(2 * np.pi * np.cumsum(f) / 9600) + rnd.normal(0, 60, n))[n // 3:2 * n // 3]
+    k = np.arange(n) % 1130 < 80; x[2 * n // 3:] = np.where(k, 500 * np.sin(2 * np.pi * 1200 * t), 500 * np.sin(2 * np.pi * 1900 * t))[2 * n // 3:]
+    e = Emu(np.clip(2048 + x, 0, 4095).astype(int), keys=lambda e: 13 if e.T > n * 5000 and (e.T // 4800000) & 1 else 19).run(); g = [x["got"] for x in (stored(bytes(b)) for b in e.box) if x]
+    return f"noise, a wandering tone, pulses of no mode: {g}", not g
+def stopped():
+    """EXIT in a picture: the rest of it is not taken up again"""
+    adc, _ = transmit(0, photo); at = int(12 * 48e6); end = len(adc) * 5000; seen = []
+    def key(e):
+        if at <= e.T < at + 9_600_000: return 13
+        return 13 if e.T > end and (e.T // 4800000) & 1 else 19
+    e = Emu(adc, keys=key).run(); g = [x["got"] for x in (stored(bytes(b)) for b in e.box) if x]
+    return f"EXIT stops a picture, the rest is left: {g}", len(g) == 1 and 60 <= g[0] <= 80
+
 if __name__ == "__main__":
     from concurrent.futures import ProcessPoolExecutor
     ix = {m[0]: i for i, m in enumerate(M.MODES)}
@@ -290,12 +349,16 @@ if __name__ == "__main__":
           ("Scottie S2", 19, {}), ("PD50", 20, {}), ("PD90", 22, {}), ("PD120", 21, {}), ("PD160", 22, {}),
           ("Robot 36", 17, dict(snr=12)), ("PD120", 20, dict(snr=12)), ("Martin M1", 19, dict(ppm=8000)), ("PD120", 19, dict(ppm=-8000)),
           ("Scottie DX", 21, {}), ("PD180", 21, {}), ("PD240", 21, {}), ("PD290", 21, {})]
-    if len(sys.argv) > 1: rx = [r for r in rx if r[0].startswith(sys.argv[1])]
+    if len(sys.argv) > 1 and sys.argv[1] in ("mid", "pass"): rx = []
+    elif len(sys.argv) > 1: rx = [r for r in rx if r[0].startswith(sys.argv[1])]
     bad = 0
     with ProcessPoolExecutor(max(2, (os.cpu_count() or 4) - 2)) as ex:
         a = [ex.submit(receive, ix[n], w, **k) for n, w, k in rx]
         b = [ex.submit(send, ix[n]) for n in ("Robot 36", "Martin M2", "PD50")] if len(sys.argv) < 2 else []
-        if len(sys.argv) < 2 or sys.argv[1] == "pass": b += [ex.submit(followed, t) for t in (30, 280, 560)] + [ex.submit(followed, 270, 145.88, "PD120"), ex.submit(chosen)]
+        if len(sys.argv) < 2 or sys.argv[1] == "pass": b += [ex.submit(followed, t) for t in (30, 280, 560)] + [ex.submit(followed, 270, 145.88, "PD120"), ex.submit(chosen), ex.submit(heard)]
+        if len(sys.argv) < 2 or sys.argv[1] == "mid":
+            b += [ex.submit(middle, *x) for x in (("Robot 36", 60, 24), ("Robot 36", 61, 24), ("Robot 36", 150, 24), ("PD120", 80, 24), ("PD90", 40, 24), ("Martin M1", 80, 24), ("Scottie S1", 80, 22))]
+            b += [ex.submit(middle, "Robot 36", l, 16, snr=12) for l in (30, 31)] + [ex.submit(slipped, 0), ex.submit(slipped, 1), ex.submit(silent, 1), ex.submit(silent, 2), ex.submit(stopped)]
         for f in a + b:
             r = f.result(); print("ok  " if r[1] else "FAIL", r[0], flush=True); bad += not r[1]
             if len(r) > 2 and r[2] and os.environ.get("OUT"):

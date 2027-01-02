@@ -132,4 +132,14 @@ subprocess.check_call(["cc", "-w", "-shared", "-fPIC", "-o", d2 + "/q.so", d2 + 
 for _ in range(5): Q.key(); Q.tick()
 now = q("saves").value; q("gCurrentFunction").value = 1; [Q.tick() for _ in range(20)]; tx = q("saves").value; q("gCurrentFunction").value = 0; [Q.tick() for _ in range(20)]
 check((now, tx, q("saves").value, q("saved").value) == (0, 0, 1, 5), "F + 1 five times: saved once, the last level, not while transmitting")
+# the display settings byte, with GNSS on and off: what is saved comes back (issue 4)
+S2 = "#include <stdint.h>\n#include <stdbool.h>\n#define ENABLE_K10\n#define ENABLE_FEAT_F4HWN_INV\n#define ENABLE_FEAT_F4HWN_CTR\nstatic int gSetting_set_inv, gSetting_set_met, gSetting_set_gui, gSetting_k10_gps, gSetting_set_ctr;\n" \
+   "int load(int b) { uint8_t Data[8] = { 0, 0, 0, 0, 0, b };\n" + re.sub(r"#ifdef ENABLE_K10\n        /\* K10: Data\[0\].*?#endif\n|#ifdef ENABLE_FEAT_F4HWN_SET_FNT.*?#endif\n", "", t[t.index("        const uint8_t display_settings = Data[5];"):t.index("        gSetting_set_tmr = Data[4] & 0x01;")], flags=re.S) \
+   + "return gSetting_set_inv | gSetting_set_met << 1 | gSetting_set_gui << 2 | gSetting_k10_gps << 3 | gSetting_set_ctr << 4; }\n" \
+   "int save(int v) { uint8_t State[8]; int tmp; gSetting_set_inv = v & 1; gSetting_set_met = v >> 1 & 1; gSetting_set_gui = v >> 2 & 1; gSetting_k10_gps = v >> 3 & 1; gSetting_set_ctr = v >> 4;\n" \
+   + t[t.index("    tmp =   (gSetting_set_inv << 0) |"):t.index("#ifdef ENABLE_K10\n    State[0] = gEeprom.KEY_3")] + t[t.index("    State[5] = ((tmp << 4)"):t.index("    State[6] = ((gSetting_set_tot")] + "return State[5]; }\n"
+open(d + "/s.c", "w").write(S2); subprocess.check_call(["cc", "-std=gnu11", "-w", "-shared", "-fPIC", "-o", d + "/s.so", d + "/s.c"]); Z = ctypes.CDLL(d + "/s.so")
+off = [v for v in range(16, 256) if Z.load(Z.save(v)) != v]
+check(len(off) <= 2 and all(v >> 4 == 15 and Z.load(Z.save(v)) == v - 16 for v in off), f"GNSS, SetMet, SetGui, SetInv and SetCtr survive the power switch, in every combination ({len(off)} lose one step of contrast)")
+check(Z.load(0xFF) == Z.load(0xEF) == 10 << 4 | 8, "never written: the defaults")
 sys.exit(bad > 0)

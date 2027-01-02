@@ -604,4 +604,16 @@
     <string name="map_kind">Kartenart</string>
     <string name="map_street">Straßen (OpenStreetMap)</string>
     <string name="map_topo">Topografisch (OpenTopoMap)</string>
+    <string name="sat_own">Eigene Satelliten</string>
+    <string name="sat_own_add">Satellit hinzufügen</string>
+    <string name="sat_own_edit">Satellit bearbeiten</string>
+    <string name="sat_own_no_orbit">Keine Bahndaten, daher keine Überflüge. Nummer prüfen oder online erneut aktualisieren</string>
+    <string name="sat_own_none">SatNOGS kennt diese Nummer nicht oder keinen FM-, SSTV- oder APRS-Kanal dazu</string>
+    <string name="sat_own_failed">Abfrage fehlgeschlagen. Ist das Telefon online?</string>
+    <string name="sat_own_norad">NORAD-Nummer</string>
+    <string name="sat_own_lookup">Bei SatNOGS suchen</string>
+    <string name="sat_own_name">Name</string>
+    <string name="sat_own_down">Downlink MHz</string>
+    <string name="sat_own_up">Uplink MHz (leer: nur Empfang)</string>
+    <string name="sat_own_tone">Uplink-CTCSS Hz (leer: keiner)</string>
 </resources>

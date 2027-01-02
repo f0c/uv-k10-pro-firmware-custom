@@ -38,7 +38,8 @@ object AmsatStatus {
         "AO91" to 43017, "PO101" to 43678, "IO86" to 40931, "LILACSAT2" to 40908,
         "CAS3H" to 40908, "RS38S" to 57189, "RS57S" to 57182, "RS27S" to 57203,
         "RS18S" to 67290, "RS95S" to 67291, "HC1PX" to 67279, "AO92" to 43137,
-        "AO7" to 7530, "FO29" to 24278, "RS44" to 44909, "SO121" to 60243
+        "AO7" to 7530, "FO29" to 24278, "RS44" to 44909, "SO121" to 60243,
+        "AO123" to 61781, "SO131" to 101101, "RS58S" to 57180, "RS83S" to 67284, "RS90S" to 67287
     )
 
     fun stateForColor(color: String): State? = when (color.lowercase(Locale.US).replace("#", "").trim()) {

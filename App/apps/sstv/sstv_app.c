@@ -33,7 +33,7 @@
 #define CYC_PER_SAMPLE 5000u           /* 48 MHz / 9600 Hz */
 #define HOUSE_EVERY    480u            /* samples between key/screen slots (50 ms) */
 #define BUSY_MAX       60u             /* serve them anyway after 60 busy slots (3 s) */
-#define REFRESH_MS     5000u
+#define REFRESH_MS     2000u           /* the frequency of a pass moves */
 #define BP_B0       21424
 #define BP_A1     (-10714)
 #define BP_A2       5673
@@ -41,6 +41,7 @@
 #define BUSY_LEAD   96
 #define VIS_RUN     192                /* start bit run: 20 ms */
 #define VIS_BIT     288                /* 30 ms */
+#define SYNC_MIN    35                 /* a run that may be a sync: MODES has no shorter one but Martin's */
 #define SYNC_WIN    96                 /* +-10 ms around the prediction */
 #define MISS_MAX    20u                /* periods without a sync: lost */
 #define RELOCK      3u                 /* periods without a sync: take one anywhere */
@@ -58,7 +59,7 @@ uint64_t __aeabi_idiv(int32_t n, int32_t d) __attribute__((alias("__aeabi_idivmo
 
 /* ---- shared with the leaves ---- */
 uint32_t clkCyc(void) { return g.A->cycles_48mhz(); }
-void hunt(void) { g.st = H_HUNT; g.lead = 0; g.srun = 0; }
+void hunt(void) { g.st = H_HUNT; g.mid = 0; g.lead = 0; g.srun = 0; }
 uint8_t *page(unsigned pg) { return pg ? g.A->fb[pg - 1u] : g.A->status_line; }
 void toLcd(void) {
     memcpy(g.A->status_line, g.img, 128);
@@ -166,7 +167,7 @@ static void scanStart(void) {
     g.px = 0;
     g.sp = g.sq = 0;
 }
-static void restart(void) { g.sc = 0; scanStart(); }
+void restart(void) { g.sc = 0; scanStart(); }
 /* 0..255 of a pixel: 1500 Hz 0, 2300 Hz 255 (R = 512 cos w, within 1 of linear) */
 static uint8_t level(int32_t sp, int32_t sq) {
     while (sq >= (1 << 22)) { sp >>= 1; sq >>= 1; }
@@ -203,7 +204,14 @@ static void sample(int32_t adc) {
         if (2 * P > Q && 4 * P < 3 * Q) {          /* leader, ~1800-2020 Hz */
             if (++g.lead >= LEAD_MIN) g.leadAt = n;
         } else g.lead = 0;
-        if (!sync) g.srun = 0;
+        if (!sync) {
+            if (g.srun >= SYNC_MIN) {              /* a line of a picture whose start was missed? leaf 6 */
+                sat_t *s = g.sat;
+                s->sync[s->hi++ % SYNCS] = n;
+                s->fresh = 1;
+            }
+            g.srun = 0;
+        }
         /* start bit: 20 ms below 1360 Hz, begun right after a leader */
         else if (++g.srun == VIS_RUN && n - VIS_RUN - g.leadAt < 48) {
             g.t0 = n - (VIS_RUN - 1);
@@ -221,7 +229,7 @@ static void sample(int32_t adc) {
             g.votes = 0;
             if (++g.bit == 8u) {       /* the VIS byte (parity included) picks the mode */
                 hunt();                /* the stop bit's 30 ms cover the leaf */
-                if (g.A->leaf_load(LEAF_START) && rxStart()) restart();
+                if (g.A->leaf_load(LEAF_RX) && rxStart()) restart();
             }
         }
         return;
@@ -268,7 +276,10 @@ static void sample(int32_t adc) {
     }
 scan:;
     int32_t d = n - g.ys;
-    if (d < 0) return;
+    if (d < 0) {
+        if (g.m.layout == L_R36 && (uint32_t)(d + 52) < 34u) { g.sp += p; g.sq += q; }     /* its separator: into the first pixel, read by leaf 6 */
+        return;
+    }
     unsigned k = (unsigned)((d * g.step) >> 16);
     if (k != g.px) {
         const uint8_t kind = g.m.scan[g.sc].kind;
@@ -332,7 +343,7 @@ static void keys(void) {
 static void house(void) {
     const app_api_t *A = g.A;
     const bool rx = g.st == H_LINE;
-    if (g.lineDone) store();
+    if ((g.lineDone || g.sat->fresh) && A->leaf_load(LEAF_RX) && rxLine()) store();     /* in a picture the leaf is there already */
     g.lineDone = 0;
     track();
     /* in a picture keys and LCD take turns: together they would hide a sync */

@@ -614,4 +614,16 @@
     <string name="map_kind">底圖</string>
     <string name="map_street">街道圖（OpenStreetMap）</string>
     <string name="map_topo">地形圖（OpenTopoMap）</string>
+    <string name="sat_own">自己新增的衛星</string>
+    <string name="sat_own_add">新增衛星</string>
+    <string name="sat_own_edit">編輯衛星</string>
+    <string name="sat_own_no_orbit">沒取得軌道資料，算不出過境。核對編號，或連網後再更新</string>
+    <string name="sat_own_none">SatNOGS 上沒有這個編號，或沒有 FM、SSTV、APRS 頻道</string>
+    <string name="sat_own_failed">查詢失敗，請檢查手機能否上網</string>
+    <string name="sat_own_norad">NORAD 編號</string>
+    <string name="sat_own_lookup">從 SatNOGS 查詢</string>
+    <string name="sat_own_name">名稱</string>
+    <string name="sat_own_down">下行 MHz</string>
+    <string name="sat_own_up">上行 MHz（只收就不填）</string>
+    <string name="sat_own_tone">上行亞音 Hz（沒有就不填）</string>
 </resources>

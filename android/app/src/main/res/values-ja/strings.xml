@@ -614,4 +614,16 @@
     <string name="map_kind">地図の種類</string>
     <string name="map_street">道路地図（OpenStreetMap）</string>
     <string name="map_topo">地形図（OpenTopoMap）</string>
+    <string name="sat_own">追加した衛星</string>
+    <string name="sat_own_add">衛星を追加</string>
+    <string name="sat_own_edit">衛星を編集</string>
+    <string name="sat_own_no_orbit">軌道データがないためパスを計算できません。番号を確認するか、オンラインで更新してください</string>
+    <string name="sat_own_none">SatNOGS にこの番号がないか、FM・SSTV・APRS のチャンネルがありません</string>
+    <string name="sat_own_failed">検索できません。ネット接続を確認してください</string>
+    <string name="sat_own_norad">NORAD 番号</string>
+    <string name="sat_own_lookup">SatNOGS で検索</string>
+    <string name="sat_own_name">名前</string>
+    <string name="sat_own_down">ダウンリンク MHz</string>
+    <string name="sat_own_up">アップリンク MHz（受信のみなら空欄）</string>
+    <string name="sat_own_tone">アップリンク CTCSS Hz（なければ空欄）</string>
 </resources>

@@ -31,6 +31,13 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.input.KeyboardType
+import io.github.f0c.k10bleplus.sat.AmateurSatellite
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -308,7 +315,9 @@ fun SatelliteScreen(vm: RadioViewModel) {
         }
     }
 
-    if (showFilterDialog) {
+    var editing by remember { mutableStateOf<AmateurSatellite?>(null) }
+    editing?.let { s -> CustomSatelliteDialog(vm, s) { editing = null } }
+    if (showFilterDialog && editing == null) {
         var tmpHours by remember { mutableStateOf(hours) }
         var tmpEl by remember { mutableStateOf(minEl) }
         val hiddenNow by vm.satHidden.collectAsState()
@@ -336,6 +345,13 @@ fun SatelliteScreen(vm: RadioViewModel) {
                         Text(stringResource(R.string.sat_amsat_running_only), modifier = Modifier.weight(1f))
                         Switch(checked = tmpRunning, onCheckedChange = { tmpRunning = it })
                     }
+                    Text(stringResource(R.string.sat_own), fontWeight = FontWeight.Bold)
+                    for (s in satellites.filter(SatelliteEngine::isCustom)) Column(Modifier.fillMaxWidth().clickable { editing = s }) {
+                        Text(s.name)
+                        Text("NORAD ${s.noradId} · ${s.channelLabel}" + if (s.isReceiveOnly) "" else String.format(Locale.US, " ↑ %.3f", s.uplinkMHz), style = MaterialTheme.typography.bodySmall)
+                        if (s.tle1.isEmpty() && !tleUpdating) Text(stringResource(R.string.sat_own_no_orbit), color = K10Orange, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton({ editing = AmateurSatellite(SatelliteEngine.newCustomId(), 0, "", "FM Voice", 0.0, 0.0) }) { Text("+ " + stringResource(R.string.sat_own_add)) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.sat_shown, all.count { it.noradId !in tmpHidden }, all.size), Modifier.weight(1f))
                         TextButton({ tmpHidden = emptySet() }) { Text(stringResource(R.string.all)) }
@@ -359,6 +375,67 @@ fun SatelliteScreen(vm: RadioViewModel) {
             }
         )
     }
+}
+
+/** A channel of the user's own: looked up on SatNOGS by the number, or typed. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CustomSatelliteDialog(vm: RadioViewModel, s: AmateurSatellite, onClose: () -> Unit) {
+    fun show(f: Double) = if (f > 0) String.format(Locale.US, "%.4f", f).removeSuffix("0") else ""
+    fun number(t: String) = t.trim().replace(',', '.').toDoubleOrNull()
+    var norad by remember { mutableStateOf(if (s.noradId == 0) "" else "${s.noradId}") }
+    var name by remember { mutableStateOf(s.name) }
+    var mode by remember { mutableStateOf(s.mode) }
+    var down by remember { mutableStateOf(show(s.downlinkMHz)) }
+    var up by remember { mutableStateOf(show(s.uplinkMHz)) }
+    var tone by remember { mutableStateOf(s.toneHz?.toString() ?: "") }
+    var found by remember { mutableStateOf<List<AmateurSatellite>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val none = stringResource(R.string.sat_own_none)
+    val failed = stringResource(R.string.sat_own_failed)
+    val made: AmateurSatellite? = run {
+        val n = norad.toIntOrNull() ?: return@run null
+        val d = number(down) ?: return@run null
+        val u = if (mode == "SSTV" || up.isBlank()) 0.0 else number(up) ?: return@run null
+        val t = if (u == 0.0 || tone.isBlank()) null else number(tone) ?: return@run null
+        if (n !in 1 until 340_000 || name.isBlank() || !SatelliteEngine.validMHz(d) || (u != 0.0 && !SatelliteEngine.validMHz(u)) || (t != null && t !in 67.0..254.1)) null
+        else AmateurSatellite(s.id, n, name.trim(), mode, d, u, t)
+    }
+    val digits = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(if (s.noradId == 0) R.string.sat_own_add else R.string.sat_own_edit)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(norad, { v -> norad = v.filter(Char::isDigit) }, label = { Text(stringResource(R.string.sat_own_norad)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (busy) CircularProgressIndicator(Modifier.size(24.dp)) else TextButton(enabled = norad.toIntOrNull() != null, onClick = {
+                    busy = true; note = null; found = emptyList()
+                    scope.launch {
+                        try { found = SatelliteEngine.lookUp(norad.toInt()); if (found.isEmpty()) note = none } catch (e: CancellationException) { throw e } catch (e: Exception) { note = failed }
+                        busy = false
+                    }
+                }) { Text(stringResource(R.string.sat_own_lookup)) }
+                for (f in found) TextButton({ name = f.name; mode = f.mode; down = show(f.downlinkMHz); up = show(f.uplinkMHz); tone = f.toneHz?.toString() ?: "" }) {
+                    Text(f.channelLabel + if (f.isReceiveOnly) "" else String.format(Locale.US, " ↑ %.3f", f.uplinkMHz))
+                }
+                note?.let { Text(it, color = K10Orange, style = MaterialTheme.typography.bodySmall) }
+                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.sat_own_name)) }, singleLine = true)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("FM" to "FM Voice", "SSTV" to "SSTV", "APRS" to "APRS 1200").forEach { (l, m) -> FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(l) }) }
+                }
+                OutlinedTextField(down, { down = it }, label = { Text(stringResource(R.string.sat_own_down)) }, singleLine = true, keyboardOptions = digits)
+                if (mode != "SSTV") {
+                    OutlinedTextField(up, { up = it }, label = { Text(stringResource(R.string.sat_own_up)) }, singleLine = true, keyboardOptions = digits)
+                    OutlinedTextField(tone, { tone = it }, label = { Text(stringResource(R.string.sat_own_tone)) }, singleLine = true, keyboardOptions = digits)
+                }
+                if (s.noradId != 0) TextButton({ vm.removeCustomSatellite(s.id); onClose() }) { Text(stringResource(R.string.delete), color = K10Red) }
+            }
+        },
+        confirmButton = { TextButton(enabled = made != null, onClick = { made?.let(vm::saveCustomSatellite); onClose() }) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

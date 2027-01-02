@@ -614,4 +614,16 @@
     <string name="map_kind">Kind of map</string>
     <string name="map_street">Streets (OpenStreetMap)</string>
     <string name="map_topo">Topographic (OpenTopoMap)</string>
+    <string name="sat_own">Satellites you added</string>
+    <string name="sat_own_add">Add satellite</string>
+    <string name="sat_own_edit">Edit satellite</string>
+    <string name="sat_own_no_orbit">No orbit data, so no passes. Check the number, or update again when online</string>
+    <string name="sat_own_none">SatNOGS has no such number, or no FM, SSTV or APRS channel for it</string>
+    <string name="sat_own_failed">Lookup failed. Is the phone online?</string>
+    <string name="sat_own_norad">NORAD number</string>
+    <string name="sat_own_lookup">Look up on SatNOGS</string>
+    <string name="sat_own_name">Name</string>
+    <string name="sat_own_down">Downlink MHz</string>
+    <string name="sat_own_up">Uplink MHz (empty: receive only)</string>
+    <string name="sat_own_tone">Uplink CTCSS Hz (empty: none)</string>
 </resources>

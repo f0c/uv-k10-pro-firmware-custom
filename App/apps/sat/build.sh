@@ -4,7 +4,7 @@ set -euo pipefail
 
 APP="$(basename "$PWD")"
 APP_NAME="Sat"
-APP_VER="2.5"
+APP_VER="2.6"
 APP_API_MIN=5                       # leaf_load
 APP_VMA=${APP_VMA:-0x20000280}
 LEAF_WIN_SIZE=0x4C0

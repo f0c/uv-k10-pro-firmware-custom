@@ -562,9 +562,15 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         */
 
         const uint8_t display_settings = Data[5];
+#ifdef ENABLE_K10
+        /* Bit 5 is "GNSS off" here. Not written yet: erased (0xFF), or 0xEF as the
+         * first-boot reset leaves it; SETTINGS_SaveSettings() never writes these two. */
+        const bool display_settings_valid = (display_settings | 0x10u) != 0xFFu;
+#else
         // Bit 5 is reserved and cleared by SETTINGS_SaveSettings().
         // If it is set, the display settings byte is not initialized.
         const bool display_settings_valid = (display_settings & 0x20u) == 0u;
+#endif
         int tmp = display_settings_valid ? (display_settings >> 4) : 0;
 
 #ifdef ENABLE_FEAT_F4HWN_INV
@@ -1364,6 +1370,10 @@ void SETTINGS_SaveSettings(void)
     State[3] = gSetting_set_fnt;
 #endif
     State[5] = ((tmp << 4) | (gSetting_set_ctr & 0x0F));
+#ifdef ENABLE_K10
+    if ((State[5] | 0x10u) == 0xFFu)
+        State[5]--;                 /* contrast 14, not 15: these two mean "not written yet" */
+#endif
     State[6] = ((gSetting_set_tot << 4) | (gSetting_set_eot & 0x0F));
     uint8_t set_ptt_scn_sav = gSetting_set_ptt & 0x01;
 #ifdef ENABLE_FEAT_F4HWN_SCAN_FASTER

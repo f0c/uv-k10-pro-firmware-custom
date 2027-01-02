@@ -1,4 +1,4 @@
-/* SSTV paged overlay: the resident receiver plus six leaves, one at a time in
+/* SSTV paged overlay: the resident receiver plus seven leaves, one at a time in
  * the window (sstv.h). Writable data stays in the root. */
 APP_VMA       = DEFINED(APP_VMA) ? APP_VMA : 0x20000280;
 APP_LENGTH    = 0x1000;
@@ -32,6 +32,7 @@ SECTIONS {
         .leaf3 { *leaf3.o(.text .text.* .rodata .rodata.*) }
         .leaf4 { *leaf4.o(.text .text.* .rodata .rodata.*) }
         .leaf5 { *leaf5.o(.text .text.* .rodata .rodata.*) }
+        .leaf6 { *leaf6.o(.text .text.* .rodata .rodata.*) }
     } > APP
 
 

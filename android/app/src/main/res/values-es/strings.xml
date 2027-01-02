@@ -614,4 +614,16 @@
     <string name="map_kind">Tipo de mapa</string>
     <string name="map_street">Calles (OpenStreetMap)</string>
     <string name="map_topo">Topográfico (OpenTopoMap)</string>
+    <string name="sat_own">Satélites añadidos</string>
+    <string name="sat_own_add">Añadir satélite</string>
+    <string name="sat_own_edit">Editar satélite</string>
+    <string name="sat_own_no_orbit">Sin datos orbitales no hay pases. Comprueba el número o actualiza con conexión</string>
+    <string name="sat_own_none">SatNOGS no tiene ese número, o no tiene canales FM, SSTV o APRS</string>
+    <string name="sat_own_failed">Error en la consulta. ¿Hay conexión?</string>
+    <string name="sat_own_norad">Número NORAD</string>
+    <string name="sat_own_lookup">Buscar en SatNOGS</string>
+    <string name="sat_own_name">Nombre</string>
+    <string name="sat_own_down">Bajada MHz</string>
+    <string name="sat_own_up">Subida MHz (vacío: solo recepción)</string>
+    <string name="sat_own_tone">CTCSS de subida Hz (vacío: ninguno)</string>
 </resources>
