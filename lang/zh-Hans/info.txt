@@ -2,5 +2,5 @@ language: zh-Hans
 version: 1
 translators: AI-assisted draft
 reviewed by: not reviewed
-font: to be selected
-font licence: to be documented
+font: Fusion Pixel Font 12px/8px monospaced zh-Hans, release 2026.11.10
+font licence: SIL Open Font License 1.1; see upstream OFL.txt
