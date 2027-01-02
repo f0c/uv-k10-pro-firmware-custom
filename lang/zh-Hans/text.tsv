@@ -1,93 +1,93 @@
 # class	English	translation	note
 # \n is a line break. An empty translation: the radio shows the English.
-menu	Step	步进	menu name
-menu	Power	功率	menu name
-menu	RxDCS	收DCS	menu name
-menu	RxCTCS	收亚音	menu name
-menu	TxDCS	发DCS	menu name
-menu	TxCTCS	发亚音	menu name
-menu	TxODir	发偏向	menu name
-menu	TxOffs	发偏移	menu name
-menu	W/N	宽窄	menu name
-menu	BusyCL	忙锁	menu name
-menu	Compnd	倒频	menu name
-menu	Mode	模式	menu name
-menu	TXLock	发射锁	menu name
-menu	ChList	信道表	menu name
-menu	ChSave	存信道	menu name
-menu	ChDele	删信道	menu name
-menu	ChName	信道名	menu name
-menu	ScList	扫描表	menu name
-menu	ScPri	扫描优先	menu name
-menu	PriCh1	优先1	menu name
-menu	PriCh2	优先2	menu name
+menu	Step	频率步进	menu name
+menu	Power	发射功率	menu name
+menu	RxDCS	收数亚音	menu name
+menu	RxCTCS	收模亚音	menu name
+menu	TxDCS	发数亚音	menu name
+menu	TxCTCS	发模亚音	menu name
+menu	TxODir	频差方向	menu name
+menu	TxOffs	收发频差	menu name
+menu	W/N	宽窄带	menu name
+menu	BusyCL	遇忙禁发	menu name
+menu	Compnd	语音压扩	menu name
+menu	Mode	调制模式	menu name
+menu	TXLock	发射锁定	menu name
+menu	ChList	信道列表	menu name
+menu	ChSave	保存信道	menu name
+menu	ChDele	删除信道	menu name
+menu	ChName	信道名称	menu name
+menu	ScList	扫描列表	menu name
+menu	ScPri	优先扫描	menu name
+menu	PriCh1	优先一号	menu name
+menu	PriCh2	优先二号	menu name
 menu	ScnRev	扫描恢复	menu name
-menu	F1Shrt	F1短按	menu name
-menu	F1Long	F1长按	menu name
-menu	F2Shrt	F2短按	menu name
-menu	F2Long	F2长按	menu name
-menu	F3Shrt	F3短按	menu name
-menu	F3Long	F3长按	menu name
-menu	M Long	菜单长按	menu name
-menu	KeyLck	键盘锁	menu name
+menu	F1Shrt	侧键一短	menu name
+menu	F1Long	侧键一长	menu name
+menu	F2Shrt	侧键二短	menu name
+menu	F2Long	侧键二长	menu name
+menu	F3Shrt	侧键三短	menu name
+menu	F3Long	侧键三长	menu name
+menu	M Long	长按菜单	menu name
+menu	KeyLck	自动锁键	menu name
 menu	TxTOut	发射限时	menu name
-menu	BatSav	省电	menu name
-menu	Mic	麦克风	menu name
-menu	MicBar	麦克风条	menu name
+menu	BatSav	省电模式	menu name
+menu	Mic	话筒增益	menu name
+menu	MicBar	话筒电平	menu name
 menu	ChDisp	信道显示	menu name
-menu	POnMsg	开机画面	menu name
-menu	BLTime	背光时间	menu name
-menu	BLTxRx	背光触发	menu name
+menu	POnMsg	开机信息	menu name
+menu	BLTime	背光时长	menu name
+menu	BLTxRx	收发背光	menu name
 menu	Beep	按键音	menu name
-menu	Roger	结束提示	menu name
-menu	STE	静噪尾音	menu name
-menu	RP STE	中继尾音	menu name
-menu	1 Call	单键呼叫	menu name
-menu	UPCode	上行码	menu name
-menu	DWCode	下行码	menu name
-menu	PTT ID	PTT识别	menu name
-menu	D ST	码时长	menu name
-menu	D Prel	码前导	menu name
-menu	D Live	码实时	menu name
+menu	Roger	发射尾音	menu name
+menu	STE	尾音消除	menu name
+menu	RP STE	中继消尾	menu name
+menu	1 Call	一键呼叫	menu name
+menu	UPCode	发射起码	menu name
+menu	DWCode	发射尾码	menu name
+menu	PTT ID	发码时机	menu name
+menu	D ST	双音侧音	menu name
+menu	D Prel	发码延时	menu name
+menu	D Live	实时解码	menu name
 menu	VOX	声控发射	menu name
 menu	SysInf	系统信息	menu name
-menu	RxMode	接收模式	menu name
-menu	Sql	静噪	menu name
-menu	SetPTT	PTT模式	menu name
-menu	SetTOT	限时模式	menu name
-menu	SetEOT	结束提示	menu name
-menu	SetCtr	控制方式	menu name
-menu	SetInv	反相	menu name
-menu	SetLck	锁定方式	menu name
-menu	SetMet	电平显示	menu name
-menu	SetGUI	界面设置	menu name
-menu	SetTmr	计时设置	menu name
-menu	GNSS	GNSS	menu name
-menu	BLE	蓝牙	menu name
-menu	Clock	时钟	menu name
+menu	RxMode	收发模式	menu name
+menu	Sql	静噪等级	menu name
+menu	SetPTT	发射方式	menu name
+menu	SetTOT	超时提醒	menu name
+menu	SetEOT	结束提醒	menu name
+menu	SetCtr	对比度	menu name
+menu	SetInv	屏幕反色	menu name
+menu	SetLck	锁定范围	menu name
+menu	SetMet	信号表	menu name
+menu	SetGUI	界面样式	menu name
+menu	SetTmr	收发计时	menu name
+menu	GNSS	卫星定位	menu name
+menu	BLE	蓝牙开关	menu name
+menu	Clock	日期时间	menu name
 menu	TimeZn	时区	menu name
-menu	SetOff	偏移设置	menu name
-menu	SetNFM	窄带FM	menu name
-menu	SetCfg	配置	menu name
+menu	SetOff	定时关机	menu name
+menu	SetNFM	窄带类型	menu name
+menu	SetCfg	切换配置	menu name
 menu	MyCall	本机呼号	menu name
-menu	AprsAk	APRS确	menu name
-menu	AprsBn	APRS信	menu name
-menu	AprsPh	APRS路	menu name
-menu	RfLog	射频日志	menu name
-menu	F Lock	频率锁定	menu name
-menu	Reset	重置	menu name
-cat	GNSS/BLE	卫星/蓝牙	category
-cat	Channels	信道	category
-cat	Scan	扫描	category
-cat	Keys	按键	category
-cat	Power	功率	category
-cat	Display	显示	category
-cat	Timers	计时	category
-cat	Audio	音频	category
+menu	AprsAk	自动应答	menu name
+menu	AprsBn	自动信标	menu name
+menu	AprsPh	手机发包	menu name
+menu	RfLog	收发记录	menu name
+menu	F Lock	频段限制	menu name
+menu	Reset	恢复出厂	menu name
+cat	GNSS/BLE	定位蓝牙	category
+cat	Channels	信道设置	category
+cat	Scan	扫描设置	category
+cat	Keys	按键设置	category
+cat	Power	电源管理	category
+cat	Display	显示设置	category
+cat	Timers	定时设置	category
+cat	Audio	音频设置	category
 cat	Radio	无线电	category
-cat	DTMF	DTMF	category
-cat	Service	服务	category
-cat	All	全部	category
+cat	DTMF	双音多频	category
+cat	Service	系统维护	category
+cat	All	全部菜单	category
 val	LOW	低	value, TXP
 val	MID	中	value, TXP
 val	HIGH	高	value, TXP
