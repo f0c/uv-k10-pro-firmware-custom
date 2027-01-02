@@ -13,7 +13,7 @@ menu	BusyCL	遇忙禁发	menu name
 menu	Compnd	语音压扩	menu name
 menu	Mode	调制模式	menu name
 menu	TXLock	发射锁定	menu name
-menu	ChList	信道列表	menu name
+menu	ChList	加入扫描	menu name
 menu	ChSave	保存信道	menu name
 menu	ChDele	删除信道	menu name
 menu	ChName	信道名称	menu name
@@ -43,8 +43,8 @@ menu	Roger	发射尾音	menu name
 menu	STE	尾音消除	menu name
 menu	RP STE	中继消尾	menu name
 menu	1 Call	一键呼叫	menu name
-menu	UPCode	发射起码	menu name
-menu	DWCode	发射尾码	menu name
+menu	UPCode	上线码	menu name
+menu	DWCode	下线码	menu name
 menu	PTT ID	发码时机	menu name
 menu	D ST	双音侧音	menu name
 menu	D Prel	发码延时	menu name
@@ -95,17 +95,17 @@ val	OFF	关	value, SFT_D
 val	WIDE	宽	value, W_N
 val	NARROW	窄	value, W_N
 val	ON	开	value, OFF_ON
-val	MAIN\nONLY	仅主接收	value, RXMode
+val	MAIN\nONLY	仅主信道	value, RXMode
 val	DUAL RX\nRESPOND	双接收\n应答	value, RXMode
-val	CROSS\nBAND	跨段\n转发	value, RXMode
+val	CROSS\nBAND	跨段\n收发	value, RXMode
 val	MAIN TX\nDUAL RX	主发射\n双接收	value, RXMode
 val	FREQ	频率	value, MDF
 val	CHANNEL\nNUMBER	信道\n编号	value, MDF
 val	NAME	名称	value, MDF
 val	NAME\n+\nFREQ	名称\n+\n频率	value, MDF
-val	UP CODE	上行码	value, PTT_ID
-val	DOWN CODE	下行码	value, PTT_ID
-val	UP+DOWN\nCODE	上下行\n码	value, PTT_ID
+val	UP CODE	上线码	value, PTT_ID
+val	DOWN CODE	下线码	value, PTT_ID
+val	UP+DOWN\nCODE	上线+\n下线码	value, PTT_ID
 val	APOLLO\nQUINDAR	阿波罗\n提示音	value, PTT_ID
 val	ALL	全部	value, PONMSG
 val	SOUND	声音	value, PONMSG
@@ -126,7 +126,7 @@ val	TX	发射	value, RX_TX
 val	RX	接收	value, RX_TX
 val	TX/RX	收发	value, RX_TX
 val	CLASSIC	经典	value, SET_PTT
-val	ONEPUSH	按住发射	value, SET_PTT
+val	ONEPUSH	按一下发射	value, SET_PTT
 val	VISUAL	图形	value, SET_TOT
 val	KEYS	按键	value, SET_LCK
 val	KEYS\nACTIONS	按键\n操作	value, SET_LCK
@@ -156,14 +156,14 @@ val	LOCK\nKEYPAD	锁定\n键盘	value, side keys
 val	VFO A\nVFO B	VFO A\nVFO B	value, side keys
 val	VFO\nMEM	VFO\n信道	value, side keys
 val	MODE	模式	value, side keys
-val	RX MODE	接收模式	value, side keys
-val	MAIN ONLY	仅主接收	value, side keys
+val	RX MODE	收发模式	value, side keys
+val	MAIN ONLY	仅主信道	value, side keys
 val	PTT	PTT	value, side keys
 val	WIDE\nNARROW	宽\n窄	value, side keys
 val	MUTE	静音	value, side keys
 val	RxA	接收A	value, side keys
-val	RF LOG	射频日志	value, side keys
-val	BEAM	波束	value, side keys
+val	RF LOG	收发记录	value, side keys
+val	BEAM	信道对传	value, side keys
 val	POWER\nHIGH	高\n功率	value, side keys
 val	REMOVE\nOFFSET	清除\n频差	value, side keys
 val	FOX HUNT	猎狐	value, side keys
@@ -174,7 +174,7 @@ val	MIX	混合	value
 val	READ\nMANUAL	阅读\n手册	value
 val	CFG M	配置M	value
 val	NOT SET	未设置	value
-val	Inside\nF Lock\nPlan	频率锁定\n范围内	value
+val	Inside\nF Lock\nPlan	频段限制\n范围内	value
 msg	SURE?	确定？	menu
 msg	WAIT!	请稍候！	menu
 msg	items	项目	screen
@@ -232,7 +232,7 @@ name	DSC RX	DSC接收	list of apps
 name	ATIS RX	ATIS接收	list of apps
 name	Bad Apple	坏苹果	list of apps
 name	Beacon	信标	list of apps
-name	Beam	波束	list of apps
+name	Beam	信道对传	list of apps
 name	Breakout	打砖块	list of apps
 name	ChannelBook	信道簿	list of apps
 name	Clock	时钟	list of apps
@@ -260,7 +260,7 @@ name	POCSAG RX	POCSAG接收	list of apps
 name	QR Map	二维码地图	list of apps
 name	RapidRoll	快速滚动	list of apps
 name	Resistor	电阻色环	list of apps
-name	RF Log	射频日志	list of apps
+name	RF Log	收发记录	list of apps
 name	Sat	卫星	list of apps
 name	Sig Finder	信号搜索	list of apps
 name	SW Radio	短波收音	list of apps
