@@ -87,6 +87,7 @@ SHORTCUTS = {
     "aprslog": cdefine("app_overlay.h", "APP_SHORTCUT_APRSLOG"),
     "gpsinfo": cdefine("app_overlay.h", "APP_SHORTCUT_GPSINFO"),
     "scan": cdefine("app_overlay.h", "APP_SHORTCUT_SCAN"),
+    "input": cdefine("app_overlay.h", "APP_SHORTCUT_INPUT"),
     "clock": cdefine("app_overlay.h", "APP_SHORTCUT_CLOCK"),
 }
 CAPABILITIES = {

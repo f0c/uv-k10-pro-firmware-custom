@@ -247,8 +247,9 @@ void APP_ShowMissing(const char *name)
 {
     UI_DisplayClear();
     UI_StatusClear();
-    UI_PrintStringSmallNormal("INSTALL APP", 0, 127, 2);
-    UI_PrintStringSmallBold(name, 0, 127, 4);
+    UI_PrintMessage("INSTALL APP", 0, 127, 2);
+    char text[33];
+    UI_PrintStringSmallBold(K10_LANG_Text(K10_LANG_APP, name, text, sizeof(text)), 0, 127, 4);
     ST7565_BlitStatusLine();
     ST7565_BlitFullScreen();
     gBeepToPlay = BEEP_NONE;
@@ -431,7 +432,7 @@ void APP_MenuOpen(uint8_t run_slot)
                 char number[4];
                 /* Keep the final 7-pixel cell entirely before the capsule's
                  * right edge; UI_PrintStringSmallNormal() does not clip. */
-                char name[APP_NAME_TEXT_MAX + 1u];
+                char name[33];
                 char size[6];
 
                 /* This is the logical list position, never the physical slot. */
@@ -443,7 +444,7 @@ void APP_MenuOpen(uint8_t run_slot)
                 UI_PrintStringSmallNormal(number, 2u, 0, fbLine);
                 app_header_t hdr;
                 APP_SlotInfo(slot, &hdr);
-                app_copy(name, sizeof(name), hdr.name, APP_NAME_LEN);
+                app_copy(name, APP_NAME_TEXT_MAX + 1u, hdr.name, APP_NAME_LEN);
                 if (show_version)
                 {   /* "v1.5": as wide as a size, so a long version is cut */
                     size[0] = 'v';
@@ -451,7 +452,7 @@ void APP_MenuOpen(uint8_t run_slot)
                 }
                 else
                     app_format_size(size, hdr.code_size);
-                UI_PrintStringSmallNormal(name, APP_NAME_TEXT_X, 0, fbLine);
+                UI_PrintStringSmallNormal(K10_LANG_Text(K10_LANG_APP, name, name, sizeof(name)), APP_NAME_TEXT_X, 0, fbLine);
                 GUI_DisplaySmallest(size,
                                     (uint8_t)(LCD_WIDTH - 2u - strlen(size) * 4u),
                                     (uint8_t)(fbLine * 8u + 2u), false, true);

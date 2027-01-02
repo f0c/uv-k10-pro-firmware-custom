@@ -48,7 +48,7 @@ KEY_INVALID = 19
 # Services run by the firmware itself: they only draw into gStatusLine /
 # gFrameBuffer or compute. Every other function pointer is stubbed below; data
 # pointers (fb, status_line, sys_*) are kept as the firmware sets them.
-REAL = {"display_clear", "status_clear", "draw_line", "draw_rect", "print_bold",
+REAL = {"k10_lang", "k10_lang_width", "display_clear", "status_clear", "draw_line", "draw_rect", "print_bold",
         "print_tiny", "print_normal", "print_inverse", "display_freq", "print_string",
         "draw_frequency", "draw_battery", "append_i32", "append_u32", "idivmod",
         "uidivmod", "nav_dir", "sys_battery_percent", "beam_draw"}

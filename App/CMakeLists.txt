@@ -83,6 +83,9 @@ enable_feature(ENABLE_K10
     app/k10_rflog.c
     app/k10_track.c
 )
+enable_feature(ENABLE_K10_LANG      # language packs, LANGUAGE-PACKS.md
+    k10_lang.c
+)
 enable_feature(ENABLE_K10_BLE_DEBUG)   # BLE test lines (R/E/G/Q), throughput test,
                                       # 0x07E8 link diagnostics: off in releases
 enable_feature(ENABLE_K10_TX)   # K10 TX path checked against stock 0x8006a98:

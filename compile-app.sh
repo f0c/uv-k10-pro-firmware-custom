@@ -41,7 +41,7 @@ APP_VMA=${APP_VMA:-0x20000280}      # pinned overlay VMA (Core/py32f071xb.ld)
 # Test helpers remain available as explicit targets, but are not built by the
 # default/All selection. APRS.app supersedes the four former standalone APRS
 # screens: keep their sources, but do not expose them through compile-app.sh.
-ALL_EXCLUDED_APPS=(handoffa handoffb vfotest)
+ALL_EXCLUDED_APPS=(handoffa handoffb vfotest langinput gnssbridge)
 HIDDEN_APPS=(aprsrx aprstx aprsedit aprsdigi)
 if [ "${APP_TARGET:-}" = "k10" ]; then
     POOL_PAGES=428                  # APP_K10_POOL_PAGES

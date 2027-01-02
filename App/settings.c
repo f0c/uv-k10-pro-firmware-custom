@@ -29,6 +29,7 @@
 #endif
 #include "misc.h"
 #include "settings.h"
+#include "k10_lang.h"
 #include "ui/menu.h"
 
 #define SETTINGS_SCAN_MIX_ADDR 0x00A170u
@@ -938,6 +939,38 @@ void SETTINGS_ApplyChannelScanDisplayInfo(VFO_Info_t *vfo, uint16_t channel, con
 }
 #endif
 
+#ifdef ENABLE_K10_LANG
+/* A name is 10 characters of ASCII, as always, or UTF-8 in up to 15 of the 16 bytes of its record:
+ * the last 6 count only when there is something else than ASCII in the first 10. */
+static void FetchName(char *s, const uint16_t channel, const uint8_t most)
+{
+    uint8_t i = 0, n = 10;
+    uint8_t name[16];
+
+    if (RADIO_CheckValidChannel(channel, false, 0)) {
+        PY25Q16_ReadBuffer(0x004000 + (channel * 16), name, sizeof(name));
+        for (; i < n && name[i] >= 32 && name[i] != 0xFF; i++) {
+            if (name[i] >= 0x80)
+                n = most;
+            s[i] = (char)name[i];
+        }
+    }
+    s[i] = 0;
+    K10_LANG_Trim(s);
+    for (i = (uint8_t)strlen(s); i && s[i - 1] == ' '; )
+        s[--i] = 0;
+}
+
+void SETTINGS_FetchChannelName(char *s, const uint16_t channel)
+{
+    FetchName(s, channel, 10);
+}
+
+void SETTINGS_FetchChannelNameLong(char *s, const uint16_t channel)
+{
+    FetchName(s, channel, 15);
+}
+#else
 void SETTINGS_FetchChannelName(char *s, const uint16_t channel)
 {
     if (s == NULL)
@@ -964,6 +997,7 @@ void SETTINGS_FetchChannelName(char *s, const uint16_t channel)
     while (i >= 0 && s[i] == 32)  // trim trailing spaces
         s[i--] = 0;               // null term
 }
+#endif
 
 void SETTINGS_FactoryReset(bool bIsAll)
 {
@@ -1587,7 +1621,14 @@ void SETTINGS_SaveChannelName(uint16_t channel, const char * name)
 {
     uint16_t offset = channel * 16;
     uint8_t buf[16] = {0};
+#ifdef ENABLE_K10_LANG
+    strncpy((char *)buf, name, 10);
+    strncpy((char *)buf, name, K10_LANG_Wide((char *)buf) ? 15u : 10u);
+    buf[15] = 0;
+    K10_LANG_Trim((char *)buf);
+#else
     memcpy(buf, name, MIN(strlen(name), 10u));
+#endif
     // 0x0F50
     PY25Q16_WriteBuffer(0x004000 + offset, buf, 0x10, false);
 }

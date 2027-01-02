@@ -41,6 +41,8 @@ void ACTION_AprsLog(void);
 void ACTION_ScanApp(uint8_t mode);   /* APP_SCAN_* (apps/app_api.h) */
 void ACTION_Gnss(void);
 void ACTION_Clock(void);
+bool ACTION_TextInput(char *text);   /* the edit box, 16 bytes: the app with APP_SHORTCUT_INPUT changes it. False: there is none */
+int  ACTION_AppText(char *p, uint16_t n);   /* APP_K10_TEXT */
 void ACTION_Apps(void);
 void ACTION_Ble(void);
 void ACTION_K10Side3(bool bLongPress);

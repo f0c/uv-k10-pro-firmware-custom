@@ -1627,6 +1627,37 @@ static bool MENU_IsEditingName() {
         && edit_index >= 0;
 }
 
+#ifdef ENABLE_K10_LANG
+/* The character at the cursor becomes c, which has n bytes. The box has at least 10 bytes and at
+ * most 15: the spaces at its end make room. False: it is full. */
+static bool edit_put(const char *c, uint8_t n)
+{
+    const uint8_t at = (uint8_t)edit_index, m = K10_LANG_Size(edit + at);
+    uint8_t       len = (uint8_t)strlen(edit);
+
+    while (len - m + n > 15) {
+        if (edit[len - 1u] != ' ' || len <= at + m)
+            return false;
+        edit[--len] = '\0';
+    }
+    memmove(edit + at + n, edit + at + m, len - at - m + 1u);
+    memcpy(edit + at, c, n);
+    for (len = (uint8_t)(len - m + n); len < 10u; len++) {
+        edit[len]      = ' ';
+        edit[len + 1u] = '\0';
+    }
+    return true;
+}
+
+static void edit_set(char c) { edit_put(&c, 1); }
+#define EDIT_SET(c)  edit_set(c)
+#define EDIT_END()   (!edit[edit_index])
+
+#else
+#define EDIT_SET(c)  (edit[edit_index] = (c))
+#define EDIT_END()   (edit_index >= 10)
+#endif
+
 /* Load the edit box with the channel name, or the callsign in upper case,
  * padded with spaces; the copy tells on the way out whether it changed. */
 static void MENU_StartNameEdit(void)
@@ -1635,7 +1666,7 @@ static void MENU_StartNameEdit(void)
     if (edit_is_uppercase)
         SETTINGS_FetchMyCall(edit);
     else
-        SETTINGS_FetchChannelName(edit, gSubMenuSelection);
+        SETTINGS_FetchChannelNameLong(edit, gSubMenuSelection);
 
     size_t len = strlen(edit);
     if (len < 10)
@@ -1686,14 +1717,14 @@ static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 
     if (MENU_IsTextMenu() && edit_index >= 0)
     {   // currently editing the channel name or the callsign
-        if (edit_index >= 10)
+        if (EDIT_END())
             return;
 
         uint8_t key_idx = Key - KEY_0;
 
         if (bKeyHeld)
         {
-            edit[edit_index] = '0' + key_idx;
+            EDIT_SET((char)('0' + key_idx));
             edit_last_key = 255;
             
             gRequestDisplayScreen = DISPLAY_MENU;
@@ -1719,7 +1750,7 @@ static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         {
             c -= 32;
         }
-        edit[edit_index] = c;
+        EDIT_SET(c);
 
         gRequestDisplayScreen = DISPLAY_MENU;
         return;
@@ -1945,6 +1976,10 @@ static void MENU_Key_EXIT(bool bKeyPressed, bool bKeyHeld)
             if (edit_index > 0)
             {   // step back one character while editing the channel name
                 edit_index--;
+#ifdef ENABLE_K10_LANG
+                while (edit_index && ((uint8_t)edit[edit_index] & 0xC0u) == 0x80u)
+                    edit_index--;
+#endif
                 edit_last_key = 255;
                 gAskForConfirmation = 0;
                 gRequestDisplayScreen = DISPLAY_MENU;
@@ -2158,16 +2193,22 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
             return;
         }
         else
-        if (edit_index >= 0 && edit_index < 10)
+        if (edit_index >= 0 && !EDIT_END())
         {   // editing the channel name characters
             edit_last_key = 255;
 
+#ifdef ENABLE_K10_LANG
+            edit_index  = bKeyHeld ? (int)strlen(edit) : edit_index + K10_LANG_Size(edit + edit_index);
+            if (!EDIT_END())
+                return;
+#else
             if (bKeyHeld) {
                 edit_index = 10;
             }
             else if (++edit_index < 10) {
                 return;
             }
+#endif
 
             // exit
             gFlagAcceptSetting  = false;
@@ -2328,10 +2369,10 @@ static void MENU_Key_STAR(const bool bKeyPressed, const bool bKeyHeld)
     if (MENU_IsTextMenu() && edit_index >= 0)
     {   // currently editing the channel name or the callsign
 
-        if (edit_index < 10)
+        if (!EDIT_END())
         {   // a callsign takes '/' (F4XXX/P), a name '-' or '*'
-            edit[edit_index] = UI_MENU_GetCurrentMenuId() == MENU_MY_CALL ? '/' :
-                               !bKeyHeld ? '-' : '*';
+            EDIT_SET(UI_MENU_GetCurrentMenuId() == MENU_MY_CALL ? '/' :
+                               !bKeyHeld ? '-' : '*');
             edit_last_key = 255;
 
             gRequestDisplayScreen = DISPLAY_MENU;
@@ -2425,7 +2466,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 
     if (MENU_IsTextMenu() && gIsInSubMenu && edit_index >= 0)
     {   // change the character
-        if (edit_index < 10 && Direction != 0)
+        if (!EDIT_END() && Direction != 0)
         {
             const char   unwanted[] = "$%&!\"':;?^`|{}_";
             char         c          = edit[edit_index] + Direction;
@@ -2438,7 +2479,7 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
                     i = 0;
                 }
             }
-            edit[edit_index] = (c < 32) ? 126 : (c > 126) ? 32 : c;
+            EDIT_SET((c < 32) ? 126 : (c > 126) ? 32 : c);
             edit_last_key = 255;
 
             gRequestDisplayScreen = DISPLAY_MENU;
@@ -2581,11 +2622,17 @@ void MENU_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 
                 gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
 
-                if (edit_index < 10)
+                if (!EDIT_END())
                 {
                     if (bKeyHeld)
-                        edit[edit_index] = '#';
+                        EDIT_SET('#');
 
+#ifdef ENABLE_K10_LANG
+                    /* after abc and ABC the app that types other characters, if there is one */
+                    if (!bKeyHeld && edit_is_uppercase && UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME)
+                        if (ACTION_TextInput(edit))
+                            edit_index = 0;
+#endif
                     edit_is_uppercase = !edit_is_uppercase;
                     edit_last_key = 255;
 

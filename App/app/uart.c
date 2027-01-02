@@ -62,6 +62,7 @@
 
 #include "functions.h"
 #include "misc.h"
+#include "k10_lang.h"
 #include "scheduler.h"
 #include "settings.h"
 #include "version.h"
@@ -1213,6 +1214,9 @@ static bool K10_StockCommand(uint32_t Port, uint8_t *b)
             PY25Q16_WriteBufferPhysical(addr, b + 16, n);
         } else {
             PY25Q16_WriteBufferPhys(addr, b + 16, n);
+#ifdef ENABLE_K10_LANG
+            K10_LANG_Written(addr, n);
+#endif
         }
         memcpy(r + 4, b + 4, 4);
         k10_reply(Port, 0x02C6, r, 4);

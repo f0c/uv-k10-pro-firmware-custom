@@ -7,7 +7,8 @@
  *   1  map: north up, here in the middle, the track, the waypoints. 2 / 8 (or A/B) the scale
  *   2  the way to a waypoint: name, distance, bearing, an arrow that turns with the course,
  *      speed and the time it takes. 2 / 8 (or A/B) choose the waypoint, 0 held for 1 s deletes it
- * MENU marks this place, * starts or stops recording, EXIT leaves; recording goes on.
+ * MENU marks this place, * starts or stops recording, EXIT leaves; recording goes on. The status bar
+ * has REC while it records, *REC in small type when it does not.
  */
 #include <stdint.h>
 #include <stdbool.h>
@@ -256,6 +257,7 @@ static void draw(void)
     o = text(o, g.full ? T_FULL : (uint16_t)(T_FIX + g.at.fix * T_FIX_STRIDE)); *o = 0;
     A->print_tiny(s, 20, 1, true, true);
     if (g.at.on) { *text(s, T_REC) = 0; A->print_inverse(s, 60, 0, true, true, 73); }
+    else { s[0] = '*'; *text(s + 1, T_REC) = 0; A->print_tiny(s, 58, 1, true, true); }
     A->draw_battery();
     if (g.page) drawWay();
     else if (g.placed) drawMap();
@@ -264,13 +266,24 @@ static void draw(void)
     A->blit_full();
 }
 
+/* rec: recording was switched on (1) or off (0) here. The firmware keeps that only once the app has
+ * ended; the config survives the radio being switched off in the app, and the next start asks again. */
+static void keep(uint8_t rec)
+{
+    const uint8_t cfg[3] = { g.scale, g.wp, rec };
+    A->cfg_save(cfg, sizeof cfg);
+}
+
 static void press(uint8_t k)
 {
     const int8_t d = k == APP_KEY_2 ? 1 : k == APP_KEY_8 ? -1 : 0;
     g.dirty = true;
     if (k == APP_KEY_UP || k == APP_KEY_DOWN) g.page ^= 1u;
     else if (k == APP_KEY_MENU) mark();
-    else if (k == APP_KEY_STAR) track(0, (uint16_t)(APP_K10_TRACK_ON | (g.at.on ? 0u : 0x100u)));
+    else if (k == APP_KEY_STAR) {
+        track(0, (uint16_t)(APP_K10_TRACK_ON | (g.at.on ? 0u : 0x100u)));
+        keep(!g.at.on);
+    }
     else if (d && !g.page) { if (d > 0 ? g.scale > 0 : g.scale < SCALES - 1u) g.scale = (uint8_t)(g.scale - d); }
     else if (d && g.wp != NONE) choose((uint8_t)(g.wp + d), d);
 }
@@ -278,13 +291,14 @@ static void press(uint8_t k)
 __attribute__((section(".text.entry"), used))
 void app_main(const app_api_t *api)
 {
-    uint8_t cfg[2];
+    uint8_t cfg[3] = { NONE, NONE, NONE };
     g.api = api;
     api->backlight_on();
     api->asset_read(D_SIN, g.sin, sizeof g.sin);
     api->cfg_load(cfg, sizeof cfg);
     g.scale = cfg[0] < SCALES ? cfg[0] : 3u;
     choose(cfg[1] < APP_K10_WP_MAX ? cfg[1] : 0, 1);
+    if (cfg[2] < 2u) track(0, (uint16_t)(APP_K10_TRACK_ON | cfg[2] << 8));
     g.prevKey = api->get_key();
     uint16_t held = 0;
     uint8_t t = 0;
@@ -317,6 +331,5 @@ void app_main(const app_api_t *api)
         api->backlight_update();
         api->delay_ms(10);
     }
-    cfg[0] = g.scale; cfg[1] = g.wp;
-    api->cfg_save(cfg, sizeof cfg);
+    keep(NONE);
 }

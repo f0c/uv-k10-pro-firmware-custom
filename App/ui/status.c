@@ -421,13 +421,24 @@ void UI_DisplayStatus()
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
     if (gScreenToDisplay == DISPLAY_MENU) {
         // "MENU" at category level, otherwise the uppercased category name.
-        char text[sizeof(CategoryNames[0])];   // longest label ("Channels") + NUL
+        char text[K10_LANG_NAME];
         uint8_t n = 0;
 
         if (gMenuLevel == MENU_LEVEL_CAT)
             strcpy(text, "MENU");
         else
             FW_ASSETS_STRCPY(text, CategoryNames, gMenuCategory);
+#ifdef ENABLE_K10_LANG
+        if (!K10_LANG_Large())                 // CJK cannot be read here: 8 pixels, inverted
+            K10_LANG_Text(gMenuLevel == MENU_LEVEL_CAT ? K10_LANG_MSG : K10_LANG_CAT, text, text, sizeof(text));
+        if (K10_LANG_Wide(text)) {             // no 3x5 glyphs: the 8 pixel ones
+            memset(line, 0, 36u);
+            const uint8_t w = K10_LANG_Draw(text, line + 1, FONT_SMALL_PITCH, NULL, 33u);
+            for (uint8_t i = 0; i < w + 1u; i++)
+                line[i] ^= 0xFFu;
+        } else
+#endif
+        {
 
         // & 0xDF uppercases letters ("GNSS/BLE" has more than letters).
         for (; text[n] != '\0'; n++)
@@ -437,6 +448,7 @@ void UI_DisplayStatus()
         // Clear through the last pixel of the three-letter receiver-mode bitmap.
         memset(line, 0, 36u);
         GUI_DisplaySmallestInverse(text, 2, 0, true, true, (uint8_t)(2u + n * 4u));
+        }
     }
 #endif
 

@@ -839,7 +839,7 @@ static void app_beam_get(app_beam_channel_t *out)
     out->step_setting        = vfo->STEP_SETTING;
     out->band                = vfo->Band;
     if (IS_MR_CHANNEL(vfo->CHANNEL_SAVE))
-        SETTINGS_FetchChannelName(out->name, vfo->CHANNEL_SAVE);
+        SETTINGS_FetchChannelNameLong(out->name, vfo->CHANNEL_SAVE);
     else
         memcpy(out->name, vfo->Name, sizeof(out->name));
 }
@@ -3090,7 +3090,11 @@ static const app_api_t app_api = {
     .si_refclk        = K10_PROTO_SiRefclk,
     .k10_aprs         = K10_APRS_AppService,
     .k10_pic          = app_k10_pic,
-    .k10_tune         = app_k10_tune
+    .k10_tune         = app_k10_tune,
+#ifdef ENABLE_K10_LANG
+    .k10_lang         = K10_LANG_Text,
+    .k10_lang_width   = K10_LANG_Width,
+#endif
 #endif
 };
 

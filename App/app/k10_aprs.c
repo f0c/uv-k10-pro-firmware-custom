@@ -20,6 +20,8 @@
 #include "external/printf/printf.h"
 #include "functions.h"
 #include "misc.h"
+#include "k10_lang.h"
+#include "app/action.h"
 #include "app/k10_proto.h"
 #include "app/app.h"
 #include "app/chFrScanner.h"
@@ -865,6 +867,10 @@ int K10_APRS_AppService(uint8_t op, void *p, uint16_t n)
         return K10_RFLOG_App(n);
     case APP_K10_TRACK:
         return K10_TRACK_App(p, n);
+#ifdef ENABLE_K10_LANG
+    case APP_K10_TEXT:
+        return ACTION_AppText(p, n);
+#endif
     case APP_K10_SAVE_CH:
         return APP_StagedChannel(n);
     }
@@ -944,7 +950,8 @@ bool K10_APRS_PopupDraw(void)
     if (gPop && gPopMsg) {
         UI_DisplayClear();
         UI_PrintStringSmallBold("APRS", 0, 127, 2);
-        UI_PrintStringSmallNormal(gPopMsg, 0, 127, 4);
+        char text[33];
+        UI_PrintStringSmallNormal(K10_LANG_Text(K10_LANG_MSG, gPopMsg, text, sizeof(text)), 0, 127, 4);
         ST7565_BlitFullScreen();
         return true;
     }
@@ -965,6 +972,36 @@ bool K10_APRS_PopupDraw(void)
         if (gRec.frame[p] == '`' || gRec.frame[p] == '\'')
             p += 9;
     }
+#ifdef ENABLE_K10_LANG
+    /* lines of whole characters, as many as fit; five a page, and the path after the last page */
+    uint16_t line = 0;
+    while (p < n) {
+        char     t[64];
+        uint8_t  k = 0, w = 0;
+        while (p < n && k < sizeof(t) - 5u) {
+            char c[5] = { 0 };
+            memcpy(c, gRec.frame + p, n - p < 4u ? n - p : 4u);
+            const uint8_t m = K10_LANG_Size(c);
+            if (m == 1u && ((uint8_t)c[0] < ' ' || (uint8_t)c[0] > '~'))
+                c[0] = '.';
+            c[m] = 0;
+            const uint8_t v = K10_LANG_Width(c, 6);
+            if (w + v > 127u)
+                break;
+            memcpy(t + k, c, m);
+            k += m; w += v; p += m;
+        }
+        t[k] = 0;
+        if (line / 5u == gPopPage)
+            UI_PrintStringSmallNormal(t, 0, 0, (uint8_t)(2u + line % 5u));
+        line++;
+    }
+    gPopPages = (uint8_t)(2u + (line ? (line - 1u) / 5u : 0u));
+    sprintf(s, "%u/%u", gPopPage + 1u, gPopPages);
+    GUI_DisplaySmallest(s, 116, 9, false, true);
+    if (gPopPage + 1u == gPopPages)
+        popup_path(gRec.frame);
+#else
     gPopPages = (uint8_t)(2u + (n > p ? (n - p - 1u) / 105u : 0u));
     sprintf(s, "%u/%u", gPopPage + 1u, gPopPages);
     GUI_DisplaySmallest(s, 116, 9, false, true);
@@ -982,6 +1019,7 @@ bool K10_APRS_PopupDraw(void)
         s[k] = 0;
         UI_PrintStringSmallNormal(s, 0, 0, line);
     }
+#endif
     ST7565_BlitFullScreen();
     return true;
 }

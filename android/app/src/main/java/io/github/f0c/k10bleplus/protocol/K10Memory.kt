@@ -221,7 +221,7 @@ data class K10Channel(
 
     fun encodeName(): ByteArray {
         val out = ByteArray(16)
-        val bytes = name.utf8Prefix(10)
+        val bytes = nameBytes(name)
         System.arraycopy(bytes, 0, out, 0, bytes.size)
         return out
     }
@@ -233,6 +233,16 @@ data class K10Channel(
         )
 
         fun empty(index: Int): K10Channel = K10Channel(index = index)
+
+        /** A name: 10 characters of ASCII, or UTF-8 in up to 15 bytes of its 16 when one of the first 10 is not ASCII. */
+        fun nameBytes(name: String): ByteArray {
+            val n = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFC)
+            val long = n.utf8Prefix(15)
+            return if (long.take(10).all { it >= 0 }) n.utf8Prefix(10) else long
+        }
+        fun nameFrom(raw: ByteArray): String = raw.readCString(0, if (raw.readCString(0, 10).any { it.code > 127 }) 15 else 10).trimEnd('\uFFFD')
+        /** What of a name fits. */
+        fun clipName(name: String): String = String(nameBytes(name), Charsets.UTF_8)
 
         fun fromMHz(rxMHz: Double): Long = max(0L, (rxMHz * 100_000.0).roundToLong())
 
@@ -258,7 +268,7 @@ data class K10Channel(
 
             val rxCt = if (rxCodeType == 1) K10MemoryMap.ctcssTenths(rxCode) else 0
             val txCt = if (txCodeType == 1) K10MemoryMap.ctcssTenths(txCode) else 0
-            val chName = nameRaw?.readCString(0, 10) ?: ""
+            val chName = nameRaw?.let { nameFrom(it) } ?: ""
 
             return K10Channel(
                 index = index,

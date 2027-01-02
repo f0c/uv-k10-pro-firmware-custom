@@ -14,7 +14,7 @@ def pt(e, n, tag=0xA5, utc=1798600000): return struct.pack("<IiihBB", utc, *off(
 def wp(e, n, name, state=0xA5): return struct.pack("<B3xIii16s", state, 1798600000, *off(e, n), name.encode())
 class Nav(sc.Emu):
     def __init__(self, keys=(), shots=(), points=(), wps=(), live=None, head=None, cfg=b"\xff" * 16, ms=None):
-        self.flash = bytearray(b"\xff" * 0xF000); self.said = []
+        self.flash = bytearray(b"\xff" * 0xF000); self.said = []; self.kept = []
         for i, w in enumerate(wps): self.flash[i * 32:i * 32 + 32] = w
         start = 0 if head is None else head - len(points)
         for i, p in enumerate(points): a = 0x1000 + (start + i) % 3584 * 16; self.flash[a:a + 16] = p
@@ -34,6 +34,7 @@ class Nav(sc.Emu):
             elif op == 4: self.flash[arg * 32] = 0
             self.ret(r & 0xFFFFFFFF)
         elif n == "k10_aprs" and self.r(0) & 0xFF == 7: u.mem_write(self.r(1), struct.pack("<iI", self.live.get("utc", 1798611785), 28800)); self.ret(1)
+        elif n == "cfg_save": self.kept.append(bytes(u.mem_read(self.r(0), self.r(1) & 255))[2:])
         else: super().on_stub(u, addr, size, data)
     def shot(self, name):
         rows = next(r for l, t, r in self.taken if l == name)
@@ -64,6 +65,9 @@ s = Nav(wps=W, keys=[(1000, "DOWN", 100)], shots=[("nav-stand", 1800)]).run().sh
 e = Nav(wps=[wp(1, 1, "A")], keys=[(1000, "MENU", 100), (2000, "DOWN", 100), (3000, "0", 1500), (5500, "STAR", 100), (6500, "STAR", 100), (7500, "EXIT", 100)], shots=[("nav-marked", 2800), ("nav-off", 6200), ("x", 9000)]).run()
 check(e.wps() == [(0xA5, "A"), (0, "14:23:05")] and struct.unpack_from("<ii", e.flash, 40) == (LAT, LON), "MENU marks this place, named after the time; 0 held deletes it")
 check([x for x in e.said if x[0] == 1] == [(1, 0), (1, 1)] and e.returned, "* stops and starts recording")
+check(e.kept == [b"\0", b"\1", b"\xff"], "  kept at once for a radio switched off in the app, and done with on the way out")
+for c, want in ((1, [(1, 1)]), (0, [(1, 0)]), (255, [])): e = Nav(cfg=bytes([3, 0, c]) + b"\xff" * 13, live=dict(on=0), shots=[("nav-norec", 900)]).run(); check([x for x in e.said if x[0] == 1] == want, f"switched off in the app with {c}: {want}")
+e.shot("nav-norec")
 e = Nav(wps=[wp(1, 1, "A")], keys=[(1000, "DOWN", 100), (2000, "0", 500)], ms=4000).run(); check(e.wps() == [(0xA5, "A")], "a short 0 deletes nothing")
 e = Nav(live=dict(utc=0), keys=[(1000, "MENU", 100)], shots=[("x", 1800)]).run(); check(e.wps() == [(0xA5, "WP")], f"the clock not set: {e.wps()}")
 e = Nav(wps=[wp(1, 1, "A")] * 128, keys=[(1000, "MENU", 100)], shots=[("nav-full", 1800)]).run(); check(e.said == [(3, 0)] and e.shot("nav-full"), "no room for more")

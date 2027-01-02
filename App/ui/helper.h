@@ -20,7 +20,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "k10_lang.h"
+
+#ifdef ENABLE_K10_LANG
+#define UI_TEXT_SIZE 33u                /* a translation has up to 3 bytes for a character */
+#else
 #define UI_TEXT_SIZE 17u
+#endif
 
 typedef enum {
     UI_TEXT_VFO_NORMAL = 0,
@@ -74,6 +80,7 @@ void UI_PrintString(const char *pString, uint8_t Start, uint8_t End, uint8_t Lin
 void UI_PrintStringSmallNormal(const char *pString, uint8_t Start, uint8_t End, uint8_t Line);
 void UI_PrintStringSmallNormalInverse(const char *pString, uint8_t Start, uint8_t End, uint8_t Line);
 void UI_PrintStringSmallBold(const char *pString, uint8_t Start, uint8_t End, uint8_t Line);
+void UI_PrintStringBuffer(const char *pString, uint8_t *buffer, const uint8_t *font);
 void UI_PrintStringSmallBufferNormal(const char *pString, uint8_t *buffer);
 void UI_PrintStringSmallBufferBold(const char *pString, uint8_t * buffer);
 void UI_PrintStringSmall(const char *pString, uint8_t Start, uint8_t End, uint8_t Line, const uint8_t *font);
@@ -91,6 +98,8 @@ void UI_DisplayFrequency(const char *string, uint8_t X, uint8_t Y, bool center);
 #endif
 
 void UI_DisplayPopup(const char *string);
+/* a message of the firmware, in the language of the pack, small */
+void UI_PrintMessage(const char *msg, uint8_t Start, uint8_t End, uint8_t Line);
 
 void UI_DrawPixelBuffer(uint8_t (*buffer)[128], uint8_t x, uint8_t y, bool black);
 #ifdef ENABLE_FEAT_F4HWN

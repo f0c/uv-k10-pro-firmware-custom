@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include "k10_lang.h"
+int ACTION_AppText(char *p, uint16_t n);
 #define __disable_irq()
 #define __enable_irq()
 #define ADC1 (&ADC1R)
@@ -107,7 +109,7 @@ bool GPIO_IsPttPressed(void); bool SerialConfigInProgress(void);
 /* app_api.h asserts 32-bit offsets: what k10_aprs.c uses of it */
 typedef struct { int32_t lat_cas, lon_cas; } app_gps_position_t;
 enum { APP_K10_APRS_POSITION = 0, APP_K10_APRS_LOG_TX = 1, APP_K10_APRS_ONESHOT = 2, APP_K10_APRS_LOG_COUNT = 3, APP_K10_APRS_LOG_GET = 4,
-       APP_K10_APRS_LOG_RX = 5, APP_K10_APRS_VIEW = 6, APP_K10_TIME = 7, APP_K10_APRS_ACK = 12 , APP_K10_GNSS = 9, APP_K10_SCAN_RESULT = 10, APP_K10_SAVE_CH = 11, APP_K10_RFLOG = 20, APP_K10_TRACK = 21 };
+       APP_K10_APRS_LOG_RX = 5, APP_K10_APRS_VIEW = 6, APP_K10_TEXT = 23, APP_K10_TIME = 7, APP_K10_APRS_ACK = 12 , APP_K10_GNSS = 9, APP_K10_SCAN_RESULT = 10, APP_K10_SAVE_CH = 11, APP_K10_RFLOG = 20, APP_K10_TRACK = 21 };
 static int K10_RFLOG_App(uint16_t n) { (void)n; return 0; }
 static int K10_TRACK_App(void *p, uint16_t n) { (void)p; (void)n; return 0; } int beaconed, smartDue; static bool K10_TRACK_BeaconDue(void) { return smartDue; } static void K10_TRACK_Beaconed(void) { beaconed++; smartDue = 0; }
 typedef struct { char when[12]; uint8_t dir, pad; uint16_t len; uint8_t frame[232]; } app_k10_aprs_rec_t;

@@ -1133,6 +1133,38 @@ def f4hwn_set_scn_to_storage(value):
     """Convert the firmware menu index to the inverted stored SetScn bit."""
     return 0 if int(value) else 1
 
+# A channel name has a record of 16 bytes: 10 characters of ASCII, or UTF-8 in up to 15 bytes when one
+# of the first 10 bytes is not ASCII (firmware 2.0.2 with language packs; before, only what is ASCII shows).
+def name_to_bytes(text):
+    import unicodedata
+    text = "".join(c for c in unicodedata.normalize("NFC", text) if c >= " " and c != "\x7f")
+    def cut(size):
+        out = b""
+        for c in text:
+            b = c.encode("utf-8", "ignore")
+            if len(out) + len(b) > size:
+                break
+            out += b
+        return out
+    long = cut(15)
+    return (cut(10) if long[:10].isascii() else long).ljust(10).ljust(16, b"\x00")
+
+
+def name_from_bytes(raw):
+    out = b""
+    for b in raw[:15]:
+        if b < 32 or b == 0xFF or len(out) == 10 and out.isascii():
+            break
+        out += bytes([b])
+    return out.decode("utf-8", "ignore").rstrip()
+
+
+class AnyText(str):
+    """valid_characters: everything that can be printed"""
+    def __contains__(self, c):
+        return c >= " " and c != "\x7f"
+
+
 @directory.register
 class UVK10ProRadioBLE(chirp_common.CloneModeRadio):
     """Quansheng UV-K10 Pro running K10 Pro BLE 2.0"""
@@ -1282,6 +1314,10 @@ class UVK10ProRadioBLE(chirp_common.CloneModeRadio):
 
     # Return information about this radio's features, including
     # how many memories it has, what bands it supports, etc
+    def filter_name(self, name):
+        """what of the name fits"""
+        return name_from_bytes(name_to_bytes(name))
+
     def get_features(self):
         rf = chirp_common.RadioFeatures()
         rf.has_bank = False
@@ -1303,7 +1339,7 @@ class UVK10ProRadioBLE(chirp_common.CloneModeRadio):
         rf.valid_cross_modes = ["Tone->Tone", "Tone->DTCS", "DTCS->Tone",
                                 "->Tone", "->DTCS", "DTCS->", "DTCS->DTCS"]
 
-        rf.valid_characters = chirp_common.CHARSET_ASCII
+        rf.valid_characters = AnyText(chirp_common.CHARSET_ASCII)
         rf.valid_modes = ["FM", "NFM", "AM", "NAM", "USB"]
 
         rf.valid_skips = [""]
@@ -1552,11 +1588,7 @@ class UVK10ProRadioBLE(chirp_common.CloneModeRadio):
             mem.immutable = ["name", "scanlists"]
         else:
             _mem2 = self._memobj.channelname[ch_num]
-            for char in _mem2.name:
-                if str(char) == "\xFF" or str(char) == "\x00":
-                    break
-                mem.name += str(char)
-            mem.name = mem.name.rstrip()
+            mem.name = name_from_bytes(_mem2.get_raw())
 
         # Convert your low-level frequency to Hertz
         mem.freq = int(_mem.freq)*10
@@ -3582,8 +3614,7 @@ class UVK10ProRadioBLE(chirp_common.CloneModeRadio):
         # channels >200 are the 14 VFO chanells and don't have names
         if number < MR_CHANNELS_MAX:
             _mem_chname = self._memobj.channelname[number]
-            tag = memory.name.ljust(10) + "\x00"*6
-            _mem_chname.name = tag  # Store the alpha tag
+            _mem_chname.set_raw(name_to_bytes(memory.name))  # the alpha tag
 
         # tone data
         self._set_tone(memory, _mem_chan)

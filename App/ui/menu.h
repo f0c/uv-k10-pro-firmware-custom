@@ -25,6 +25,8 @@
 
 // Menu list (menu_list.def): IDs in internal flash, names in the firmware
 // assets. The menu display area only has room for 6 characters.
+#include "k10_lang.h"
+
 #define MENU_NAME_SIZE 7
 
 enum

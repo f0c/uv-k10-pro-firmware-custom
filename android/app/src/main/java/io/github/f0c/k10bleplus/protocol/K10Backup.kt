@@ -74,7 +74,7 @@ object K10Backup {
             val was = there[i]?.takeIf { it.rxFreq10Hz == hz } ?: K10Channel.empty(i)
             val rx = tone("rxctcss"); val tx = tone("txctcss")
             out[i] = was.copy(
-                rxFreq10Hz = hz, name = (cols["name"]?.let { r.getOrNull(it) } ?: "").take(10),
+                rxFreq10Hz = hz, name = K10Channel.clipName(cols["name"]?.let { r.getOrNull(it) } ?: ""),
                 txOffset10Hz = K10Channel.fromMHz(at("offsetmhz").toDoubleOrNull() ?: 0.0),
                 offsetDir = when (at("offsetdir")) { "+", "PLUS" -> K10OffsetDirection.PLUS; "-", "MINUS" -> K10OffsetDirection.MINUS; else -> K10OffsetDirection.NONE },
                 rxCtcssTenths = rx, txCtcssTenths = tx,

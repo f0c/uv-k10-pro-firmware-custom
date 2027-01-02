@@ -1069,18 +1069,32 @@ typedef struct app_api {
      * set up anew: set_af and audio_path again. The loader restores the VFO when
      * the app returns. False: refused. */
     bool     (*k10_tune)(const app_k10_tune_t *t);
+
+    /* ---- UV-K10 Pro language pack (LANGUAGE-PACKS.md; probe api_size >= APP_API_SIZE_K10_LANG
+     * and the slot itself: NULL in a build without) ----
+     * k10_lang: the translation of a text, in buf (UTF-8, cut to size), or the text itself when the
+     *   pack has none. Classes: APP_LANG_APP the texts of apps, APP_LANG_IME the
+     *   input tables: the keys typed ("64", then "64*" for the next page) give a page of candidates.
+     * k10_lang_width: columns a text takes, pitch 8 in print_string, 7 in print_bold, 6 in
+     *   print_normal. Those three draw UTF-8, print_tiny does not. */
+    const char *(*k10_lang)(uint32_t class_, const char *text, char *buf, uint8_t size);
+    uint8_t  (*k10_lang_width)(const char *text, uint8_t pitch);
 #endif
 } app_api_t;
 #define APP_API_SIZE_K10 456u
 #define APP_API_SIZE_K10_APRS 460u
 #define APP_API_SIZE_K10_PIC  464u
 #define APP_API_SIZE_K10_TUNE 468u
+#define APP_API_SIZE_K10_LANG 476u
+#define APP_LANG_APP 0x77AC3DB9u   /* "app/" */
+#define APP_LANG_IME 0x62E3FFDFu   /* "ime/" */
+#define APP_LANG_PICK 25u          /* the buffer for a page of candidates */
 enum { APP_K10_PIC_NEXT = 0, APP_K10_PIC_READ = 1, APP_K10_PIC_WRITE = 2, APP_K10_PIC_ERASE = 3 };
 #define K10_PIC_AT(slot, offset) (((uint32_t)(slot) << 24) | (uint32_t)(offset))
 typedef struct { uint8_t rx; char name[7]; } app_k10_pic_t;   /* rx: received pictures go there */
 enum { APP_K10_APRS_POSITION = 0, APP_K10_APRS_LOG_TX = 1, APP_K10_APRS_ONESHOT = 2,
        APP_K10_APRS_LOG_COUNT = 3, APP_K10_APRS_LOG_GET = 4, APP_K10_APRS_LOG_RX = 5,
-       APP_K10_APRS_VIEW = 6, APP_K10_TIME = 7, APP_K10_SI = 8, APP_K10_APRS_ACK = 12, APP_K10_RFLOG = 20, APP_K10_TRACK = 21, APP_K10_FM = 22,
+       APP_K10_APRS_VIEW = 6, APP_K10_TIME = 7, APP_K10_SI = 8, APP_K10_APRS_ACK = 12, APP_K10_RFLOG = 20, APP_K10_TRACK = 21, APP_K10_FM = 22, APP_K10_TEXT = 23,
        APP_K10_GNSS = 9, APP_K10_SCAN_RESULT = 10, APP_K10_SAVE_CH = 11 };
 /* Firmware 2.0, for the resident screens that became apps:
  * APP_K10_GNSS: the menu's GNSS setting, 0 or 1; n = 1 changes it first (kept in flash
@@ -1095,6 +1109,10 @@ enum { APP_K10_APRS_POSITION = 0, APP_K10_APRS_LOG_TX = 1, APP_K10_APRS_ONESHOT 
  *   0, 3, points done, 0, then RSSI and SNR of each.
  * APP_K10_FM (firmware 2.0.0x28): the BK1080, while fm_enter has it on. n = volume 0 to 63, or 0xFFFF:
  *   as it is; p[0] = RSSI in dBuV, p[1] = SNR in dB (up to 15). Returns 1.
+ * APP_K10_TEXT (build with language packs): the channel name an app packed with "--shortcut input"
+ *   was opened for, by F in the name editor. n = 0: p (16 bytes) gets it, UTF-8, padded with spaces
+ *   to 10; else p holds n bytes, up to 15, that replace it (the user still has to save). Returns
+ *   its length, or -1: the app was opened some other way.
  * APP_K10_SAVE_CH: n = 0xFFFF: the selected VFO's channel (a memory below APP_MR_COUNT);
  *   else, after vfo_stage: store what it staged in memory n and select that. 1 when done. */
 enum { APP_K10_SI_ANSWER = 1, APP_K10_SI_TUNED = 2 /* on the radio */, APP_K10_SI_QUIET = 4 /* searching: no audio to the phone */,
@@ -1195,7 +1213,7 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, rflog_ctl) == 432u &&
                offsetof(app_api_t, flash_ctl) == 436u &&
 #if defined(ENABLE_K10) || defined(APP_K10)
-               sizeof(app_api_t) == APP_API_SIZE_K10_TUNE,
+               sizeof(app_api_t) == APP_API_SIZE_K10_LANG,
 #else
                sizeof(app_api_t) == 440u,
 #endif

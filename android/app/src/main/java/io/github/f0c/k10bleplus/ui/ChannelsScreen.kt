@@ -286,7 +286,7 @@ private fun ChannelEditorDialog(
         title = { Text(String.format(Locale.US, "CH-%03d", channel.index + 1)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it.take(10) }, label = { Text("Name (max 10)") }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = K10Channel.clipName(it) }, label = { Text("Name (max 10)") }, singleLine = true)
                 OutlinedTextField(
                     value = rxText, onValueChange = { rxText = it }, label = { Text("RX Freq (MHz)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true
@@ -363,7 +363,7 @@ private fun ChannelEditorDialog(
                         txDcsType = if (txDcs) channel.txDcsType else 0,
                         busyLock = busyLock,
                         txLock = txLock,
-                        name = name.take(10)
+                        name = K10Channel.clipName(name)
                     )
                 )
             }) { Text(stringResource(R.string.save)) }

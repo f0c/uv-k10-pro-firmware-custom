@@ -111,6 +111,10 @@ void UI_LoadText(char *buffer, uint32_t size, UI_Text_t text)
 #if defined(ENABLE_K10) && !defined(ENABLE_FEAT_F4HWN_FW_ASSETS)
     strncpy(buffer, UI_NthString(gUiText, (uint8_t)text), size - 1u);
     buffer[size - 1u] = '\0';
+    /* these are drawn in the 3x5 font, which has ASCII only, or taken apart */
+    if (!((1u << text) & (1u << UI_TEXT_SCAN_LIST | 1u << UI_TEXT_TRIPLE_WATCH | 1u << UI_TEXT_QUAD_WATCH |
+                          1u << UI_TEXT_APP_TITLE | 1u << UI_TEXT_APP_ERROR)))
+        K10_LANG_Text(K10_LANG_MSG, buffer, buffer, (uint8_t)size);
 #else
     FW_ASSETS_ReadStr(buffer, gUiText[text], MIN(size, sizeof(gUiText[0])));
 #endif
@@ -142,6 +146,12 @@ void UI_GenerateChannelStringEx(char *pString, const bool bShowPrefix, const uin
 
 void UI_PrintStringBuffer(const char *pString, uint8_t *buffer, const uint8_t *font)
 {
+#ifdef ENABLE_K10_LANG
+    if (K10_LANG_Wide(pString)) {
+        K10_LANG_Draw(pString, buffer, font ? FONT_SMALL_WIDTH + 1u : FONT_SMALL_PITCH, font, LCD_WIDTH);
+        return;
+    }
+#endif
     const size_t Length = strlen(pString);
     const unsigned int char_spacing = FONT_SMALL_PITCH;
 #ifdef ENABLE_K10
@@ -187,6 +197,14 @@ void UI_PrintStringWithFont(const char *pString, uint8_t Start, uint8_t End,
 void UI_PrintString(const char *pString, uint8_t Start, uint8_t End, uint8_t Line, uint8_t Width)
 #endif
 {
+#ifdef ENABLE_K10_LANG
+    if (End > Start) {
+        const uint8_t available = End - Start + 1u, required = K10_LANG_Width(pString, Width);
+        if (available > required)
+            Start += (available - required) / 2u;
+    }
+    K10_LANG_Draw(pString, gFrameBuffer[Line] + Start, Width, NULL, LCD_WIDTH - Start);
+#else
     size_t i;
     size_t Length = strlen(pString);
 
@@ -216,6 +234,7 @@ void UI_PrintString(const char *pString, uint8_t Start, uint8_t End, uint8_t Lin
             #endif
         }
     }
+#endif
 }
 
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT
@@ -227,6 +246,15 @@ void UI_PrintString(const char *pString, uint8_t Start, uint8_t End, uint8_t Lin
 
 void UI_PrintStringSmall(const char *pString, uint8_t Start, uint8_t End, uint8_t Line, const uint8_t *font)
 {
+#ifdef ENABLE_K10_LANG
+    const uint8_t pitch = font ? FONT_SMALL_WIDTH + 1u : FONT_SMALL_PITCH;
+    if (End > Start) {
+        const int spare = End - Start - K10_LANG_Width(pString, pitch);
+        if (spare > 0)
+            Start += (spare + 1) / 2;
+    }
+    K10_LANG_Draw(pString, gFrameBuffer[Line] + Start, pitch, font, LCD_WIDTH - Start);
+#else
     const size_t Length = strlen(pString);
     unsigned int char_spacing = FONT_SMALL_PITCH;
 #ifdef ENABLE_K10
@@ -239,6 +267,7 @@ void UI_PrintStringSmall(const char *pString, uint8_t Start, uint8_t End, uint8_
     }
 
     UI_PrintStringBuffer(pString, gFrameBuffer[Line] + Start, font);
+#endif
 }
 
 
@@ -262,6 +291,9 @@ void UI_PrintStringSmallNormalInverse(const char *pString, uint8_t Start, uint8_
 
     uint8_t x_start = Start;
     uint8_t x_end   = Start + (len * char_width) + 1;
+#ifdef ENABLE_K10_LANG
+    x_end = Start + K10_LANG_Width(pString, char_width) + 1;
+#endif
 
     if (End != 0 && x_end > End)
         x_end = End;
@@ -410,6 +442,10 @@ static void sort(int16_t *a, int16_t *b)
         uint8_t glyph[3];
 
         c -= 0x20;
+#ifdef ENABLE_K10_LANG
+        if (c > '~' - 0x20)             /* the font ends there */
+            c = '?' - 0x20;
+#endif
         FONT_3X5_READ(gFont3x5[c], glyph, sizeof(glyph));
         for (int i = 0; i < 3; ++i) {
           pixels = glyph[i];
@@ -501,6 +537,12 @@ void UI_DrawRectangleBuffer(uint8_t (*buffer)[128], int16_t x1, int16_t y1, int1
 }
 
 
+void UI_PrintMessage(const char *msg, uint8_t Start, uint8_t End, uint8_t Line)
+{
+    char text[UI_TEXT_SIZE];
+    UI_PrintStringSmallNormal(K10_LANG_Text(K10_LANG_MSG, msg, text, sizeof(text)), Start, End, Line);
+}
+
 void UI_DisplayPopup(const char *string)
 {
     UI_DisplayClear();
@@ -520,7 +562,7 @@ void UI_DisplayPopup(const char *string)
     // }
     // DrawRectangle(9,9, 118,38, true);
     UI_PrintString(string, 9, 118, 2, 8);
-    UI_PrintStringSmallNormal("Press EXIT", 9, 118, 6);
+    UI_PrintMessage("Press EXIT", 9, 118, 6);
 }
 
 void UI_DisplayClear(void)

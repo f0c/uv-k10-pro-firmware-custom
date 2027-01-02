@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "app/action.h"
+#include "k10_lang.h"
 #include "app/app.h"
 #include "app/chFrScanner.h"
 #include "app/common.h"
@@ -691,6 +692,41 @@ void ACTION_ScanApp(uint8_t mode)
     gRequestDisplayScreen = mode == APP_SCAN_MENU ? DISPLAY_MENU : DISPLAY_MAIN;
     gUpdateStatus = true;
 }
+
+#ifdef ENABLE_K10_LANG
+static char *gInputText;            /* while the app runs: the text it was opened for */
+
+bool ACTION_TextInput(char *text)
+{
+    gInputText = text;
+    const uint8_t rc = APP_LaunchOverlayShortcut(APP_SHORTCUT_INPUT);
+    gInputText = NULL;
+    if (rc == APP_ERR_MAGIC)
+        return false;                   /* no such app: F goes on between abc and ABC */
+    if (rc != APP_OK && rc != APP_CHAIN_ABORTED)
+        APP_ShowError(rc);
+    APP_WaitKeyRelease();
+    gRequestDisplayScreen = DISPLAY_MENU;
+    gUpdateStatus = true;
+    return true;
+}
+
+int ACTION_AppText(char *p, uint16_t n)
+{
+    if (!gInputText)
+        return -1;
+    if (n) {
+        memset(gInputText, 0, 16);
+        memcpy(gInputText, p, n < 15u ? n : 15u);
+        K10_LANG_Trim(gInputText);
+        for (uint8_t i = (uint8_t)strlen(gInputText); i < 10u; i++)
+            gInputText[i] = ' ';
+    } else {
+        memcpy(p, gInputText, 16);
+    }
+    return (int)strlen(gInputText);
+}
+#endif
 
 /* the menu's Clock */
 void ACTION_Clock(void)

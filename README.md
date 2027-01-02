@@ -279,14 +279,16 @@ are in the `GNSS/BLE` menu category.
 | 0x100000 | multiboot state A / B |
 | 0x102000 | firmware slots 1-4 (128 KiB each) |
 | 0x182000, 0x192000 | config banks 3, 4 |
-| 0x1A2000-0x1FEFFF | not used (the app slots of 1.1.x and earlier) |
+| 0x1A2000-0x1FEFFF | reserved (the app slots of 1.1.x and earlier), but for: |
+| 0x1A6000-0x1E3FFF | language pack, if one is installed ([LANGUAGE-PACKS.md](LANGUAGE-PACKS.md)) |
 | 0x1FF000 | stock device info, untouched |
 | 0x200000-0x2FFFFF | app pool, pages 0-255 of 4 KiB (the headers of 96 apps or picture containers are pages 0-95) |
 | 0x300000-0x31FFFF | SSTV colour picture of 1.3.x, still sent when there is no other |
 | 0x320000-0x320FFF | satellite pass for Sat (4 KiB) |
 | 0x321000-0x321FFF | up to 8 satellite passes taken along, for Sat and SSTV |
 | 0x330000 | Si4732 channels |
-| 0x331000-0x33FFFF | not used |
+| 0x331000 | waypoints |
+| 0x332000-0x33FFFF | track |
 | 0x340000-0x353FFF | firmware fonts and texts (builds that keep them outside) |
 | 0x354000-0x3FFFFF | app pool, pages 256-427, numbered downward |
 

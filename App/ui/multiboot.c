@@ -229,8 +229,8 @@ void UI_MultibootShowConfigError(uint8_t err)
 #endif
     UI_DisplayClear();
     UI_StatusClear();
-    UI_PrintStringSmallNormal("CFG ERROR", 2, 126, 2);
-    UI_PrintStringSmallNormal(mb_error_text(err), 2, 126, 4);
+    UI_PrintMessage("CFG ERROR", 2, 126, 2);
+    UI_PrintMessage(mb_error_text(err), 2, 126, 4);
     UI_LoadText(prompt, sizeof(prompt), UI_TEXT_PRESS_ANY_KEY);
     UI_PrintStringSmallNormal(prompt, 2, 126, 6);
     ST7565_BlitStatusLine();
@@ -323,9 +323,9 @@ __attribute__((noinline)) static void mb_prepare_progress_screen(const char *tit
 {
     UI_DisplayClear();
     mb_status_bar();
-    UI_PrintStringSmallNormal(title, 2, 126, 1);
-    UI_PrintStringSmallNormal("DO NOT POWER OFF", 2, 126, 3);
-    UI_PrintStringSmallNormal(detail, 2, 126, 5);
+    UI_PrintMessage(title, 2, 126, 1);
+    UI_PrintMessage("DO NOT POWER OFF", 2, 126, 3);
+    UI_PrintMessage(detail, 2, 126, 5);
     /* Empty gauge that the RAM copier fills as it reflashes. */
     mb_draw_progress_outline();
     ST7565_BlitStatusLine();
@@ -351,7 +351,7 @@ static void mb_backup_prepare(void)
     UI_DisplayClear();
     UI_StatusClear();
     UI_PrintStringSmallNormal("Init Main", 2, 126, 1);
-    UI_PrintStringSmallNormal("DO NOT POWER OFF", 2, 126, 3);
+    UI_PrintMessage("DO NOT POWER OFF", 2, 126, 3);
     mb_draw_progress_outline();
     ST7565_BlitStatusLine();
     ST7565_BlitFullScreen();
@@ -386,7 +386,7 @@ static void mb_confirm_screen(uint8_t slot)
 
     UI_DisplayClear();
     mb_status_bar();
-    UI_PrintStringSmallNormal(title, 2, 126, 3);
+    UI_PrintMessage(title, 2, 126, 3);
     UI_DrawMenuKeyHints("CONFIRM", "BACK");
     ST7565_BlitStatusLine();
     ST7565_BlitFullScreen();

@@ -11,6 +11,12 @@
 #include "k10_aprs_rx.c"
 #include "k10_audio.c"
 #include "k10_aprs.c"
+#ifdef ENABLE_K10_LANG
+#include "lang_chars.c"
+int ACTION_AppText(char *p, uint16_t n) { return -1; }
+uint8_t K10_LANG_Width(const char *s, uint8_t pitch) { uint8_t w = 0; while (*s) { w += (uint8_t)*s < 0x80 ? pitch : 8; s += K10_LANG_Size(s); } return w; }
+const char *K10_LANG_Text(uint32_t class, const char *english, char *out, uint8_t size) { return english; }
+#endif
 
 /* ---- stubs ---- */
 int gCurrentFunction = FUNCTION_INCOMING, gScreenToDisplay = DISPLAY_MAIN;
@@ -289,7 +295,7 @@ int main(void)
     ck(!K10_APRS_PopupOn() && K10_APRS_Unseen(), "gone after 6 s, nobody has looked: the A stays"); K10_APRS_PopupClose(); ck(K10_APRS_Unseen(), "  a key without the popup leaves it");
     { app_k10_aprs_rec_t r; K10_APRS_AppService(APP_K10_APRS_LOG_COUNT, NULL, 0); ck(K10_APRS_Unseen(), "  the log only counted: still there"); K10_APRS_AppService(APP_K10_APRS_LOG_GET, &r, 0); ck(!K10_APRS_Unseen(), "  the log read: gone"); }
     {   /* left and right in the popup: the rest of the text, then path, time and signal */
-        uint8_t f[170]; addr(f, "APZK5", 0, false); addr(f + 7, "Q9ABC", 9, false); addr(f + 14, "Q8XYZ", 1, false); f[20] |= 0x80; addr(f + 21, "WIDE1", 0, false); f[27] |= 0x80; addr(f + 28, "WIDE2", 1, true); f[35] = 3; f[36] = 0xF0;
+        uint8_t f[200]; addr(f, "APZK5", 0, false); addr(f + 7, "Q9ABC", 9, false); addr(f + 14, "Q8XYZ", 1, false); f[20] |= 0x80; addr(f + 21, "WIDE1", 0, false); f[27] |= 0x80; addr(f + 28, "WIDE2", 1, true); f[35] = 3; f[36] = 0xF0;
         int k = 37; k += sprintf((char *)f + k, ":Q0TEST-7 :"); for (int i = 0; i < 110; i++) f[k++] = (uint8_t)('A' + i % 26); f[k] = f[k + 1] = 0;
         memcpy(pend, f, k + 2); pend_n = (uint16_t)(k + 2); K10_APRS_Service10ms();
         ck(K10_APRS_PopupDraw() && !strncmp(scr[2], ":Q0TEST-7 :ABC", 14) && scr[6][20], "a long message: the first page"); memset(scr, 0, sizeof scr);
@@ -301,6 +307,13 @@ int main(void)
         memcpy(pend, txf, txn + 2); pend_n = (uint16_t)(txn + 2); K10_APRS_Service10ms(); K10_APRS_PopupDraw(); ck(!strcmp(scr[0], "Q9ABC-9") && nfwd == 3, "  another frame meanwhile: logged and sent on, this one stays"); memset(scr, 0, sizeof scr);
         K10_APRS_PopupClose(); ck(!K10_APRS_PopupOn() && K10_APRS_Unseen(), "  any other key closes it, the other one is not seen yet");
         pend_n = (uint16_t)(txn + 2); K10_APRS_Service10ms(); K10_APRS_PopupDraw(); ck(!strncmp(scr[0], "Q0TEST-9", 8), "  the next one opens on its first page"); memset(scr, 0, sizeof scr); K10_APRS_PopupClose(); ck(!K10_APRS_Unseen(), "  closed: seen");
+#ifdef ENABLE_K10_LANG
+        /* characters of three bytes, 15 a line (8 pixels each), the last one cut short */
+        k = 37; k += sprintf((char *)f + k, ":Q0TEST-7 :"); for (int i = 0; i < 36; i++) k += sprintf((char *)f + k, "\xE4\xB8%c", 0x80 + i); f[k++] = 0xE4; f[k++] = 0xB8; f[k] = f[k + 1] = 0;
+        memcpy(pend, f, k + 2); pend_n = (uint16_t)(k + 2); K10_APRS_Service10ms(); memset(scr, 0, sizeof scr); K10_APRS_PopupDraw();
+        ck(!strncmp(scr[2], ":Q0TEST-7 :\xE4\xB8\x80", 14) && strlen(scr[2]) == 11 + 7 * 3 && strlen(scr[3]) == 45 && strlen(scr[4]) == 14 * 3 + 2 && !scr[5][0] && !memcmp(scr[3], "\xE4\xB8\x87", 3), "UTF-8: lines of whole characters"); show("UTF-8");
+        K10_APRS_PopupTurn(1); memset(scr, 0, sizeof scr); K10_APRS_PopupDraw(); ck(!strncmp(scr[2], ">APZK5", 6), "  then the path"); memset(scr, 0, sizeof scr); K10_APRS_PopupClose();
+#endif
     }
 
     printf("position parsers (APRS spec examples)\n");

@@ -35,6 +35,7 @@
     #include "app/rxtx_log.h"
 #endif
 #include "misc.h"
+#include "k10_lang.h"
 #include "radio.h"
 #include "settings.h"
 #include "version.h"
@@ -148,6 +149,10 @@ void Main(void)
      * blank: the assets of a freshly flashed firmware are written by UV Studio
      * once it runs. */
     FW_ASSETS_Init(MB_GetRunningSlot());
+#endif
+
+#ifdef ENABLE_K10_LANG
+    K10_LANG_Check(false);
 #endif
 
     boot_counter_10ms = 250;   // 2.5 sec

@@ -18,6 +18,7 @@ typedef struct { FC freq_config_RX, freq_config_TX; uint32_t TX_OFFSET_FREQUENCY
 #define ENABLE_FEAT_F4HWN 1
 #define ENABLE_KEEP_MEM_NAME 1
 #define ENABLE_K10 1
+#define ENABLE_K10_LANG 1
 #define IS_MR_CHANNEL(c) ((c) < 1024)
 #define IS_FREQ_CHANNEL(c) ((c) >= 1024)
 #define FREQ_CHANNEL_FIRST 1024
@@ -25,7 +26,7 @@ typedef struct { FC freq_config_RX, freq_config_TX; uint32_t TX_OFFSET_FREQUENCY
 static uint8_t F[0x10000]; static void PY25Q16_WriteBuffer(uint32_t a, const void *p, uint32_t n, bool x) { memcpy(F + a, p, n); }
 """ + part("App/misc.h", "typedef union {\n    struct {\n        uint16_t\n            band", "} ChannelAttributes_t;") + r"""
 static uint16_t attr; static void MR_SetChannelAttributes(uint16_t c, ChannelAttributes_t *a) { attr = a->__val; }
-""" + part("App/settings.c", "void SETTINGS_SaveChannelName(", "\n}\n") + part("App/settings.c", "void SETTINGS_UpdateChannel(", "\n}\n") + part("App/settings.c", "void SETTINGS_SaveChannel(uint16_t", "\n}\n") \
+""" + part("App/k10_lang.c", "bool K10_LANG_Wide(", "void K10_LANG_Trim(char *s)\n{") + part("App/k10_lang.c", "    char *p = s + strlen(s);", "\n}\n") + part("App/settings.c", "void SETTINGS_SaveChannelName(", "\n}\n") + part("App/settings.c", "void SETTINGS_UpdateChannel(", "\n}\n") + part("App/settings.c", "void SETTINGS_SaveChannel(uint16_t", "\n}\n") \
  + part("App/dcs.c", "const uint16_t CTCSS_Options[50]", "};") + part("App/driver/k10_ble.c", "uint16_t K10_BLE_Crc8408(", "\n}\n") + "enum {\n    OUTPUT_POWER_USER" + part("App/settings.h", ",\n    OUTPUT_POWER_LOW1", "};") \
  + part("App/app/k10_proto.h", "typedef struct __attribute__((packed)) {\n    uint8_t  Status;", "} K10_SiStatus_t;") + part("App/app/k10_rflog.c", "typedef struct {\n    uint32_t freq;", "} rec_t;") \
  + part("App/apps/app_api.h", "#define APP_K10_TRACK_BASE", "} app_k10_live_t;") + "#define APP_NAME_LEN 16\n" + part("App/apps/app_config_proxy.h", "#define APP_CONFIG_PROXY_MAGIC", "\n") + part("App/apps/app_config_proxy.h", "typedef struct app_config_proxy", "} app_config_proxy_t;") + src("App/apps/sat_pass.h") + r"""
@@ -65,7 +66,9 @@ def run(lines):
 SESSION = 0x4B313050
 CH = [("simplex", dict(rx=14464000, offset=0, dir=0, power=2, wide=1, mod=0, step=4, rxTone=0, txTone=0, busyLock=0, txLock=0, compander=0, scanlist=0, name="APRS"), 2),
       ("repeater", dict(rx=43875000, offset=500000, dir=2, power=0, wide=0, mod=0, step=5, rxTone=885, txTone=1318, busyLock=1, txLock=1, compander=2, scanlist=5, name="BJ-Rpt.1"), 5),
-      ("airband", dict(rx=11810000, offset=0, dir=0, power=1, wide=1, mod=1, step=6, rxTone=0, txTone=0, busyLock=0, txLock=1, compander=0, scanlist=255, name="TOWER-1234"), 1)]
+      ("airband", dict(rx=11810000, offset=0, dir=0, power=1, wide=1, mod=1, step=6, rxTone=0, txTone=0, busyLock=0, txLock=1, compander=0, scanlist=255, name="TOWER-1234"), 1),
+      ("utf8", dict(rx=43950000, offset=0, dir=0, power=2, wide=1, mod=0, step=4, rxTone=0, txTone=0, busyLock=0, txLock=0, compander=0, scanlist=0, name="福州中继1"), 5),
+      ("umlaut", dict(rx=43950000, offset=0, dir=0, power=2, wide=1, mod=0, step=4, rxTone=0, txTone=0, busyLock=0, txLock=0, compander=0, scanlist=0, name="KölnDB0XX"), 5)]
 for n, g, band in CH: ask.append("channel " + " ".join(str(g[k]) for k in ("rx", "offset", "dir", "power", "wide", "mod", "step", "rxTone", "txTone", "busyLock", "txLock", "compander", "scanlist")) + f" {band} 0 {g['name']}"); want.append(("channel", n, g))
 # requests: written down here, the firmware reads them back
 live = [("both", dict(rx=145990000, tx=437800000, txTone=670, rxTone=0, noAck=0, vfo=0, mod=0, bw=0, squelch=0)), ("asItIs", dict(rx=437550000, tx=0, txTone=65535, rxTone=65535, noAck=1, vfo=255, mod=255, bw=255, squelch=None))]

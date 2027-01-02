@@ -68,6 +68,9 @@ f = change(gps_enabled=False, ble_enabled=True); check(f[0xA15D] & 0x20 and f[0x
 p = Radio(FLASH); r = open_radio(p); r.sync_in(); m = chirp_common.Memory(); m.number = 900; m.freq = 144640000; m.name = "APRS"; m.duplex = ""; m.mode = "FM"; m.power = D.K10_POWER_LEVELS[1]; m.tuning_step = 12.5
 r.set_memory(m); r.sync_out(); c = 899 * 16
 check(struct.unpack("<I", p.f[c:c + 4])[0] == 14464000 and p.f[c + 12] >> 2 & 7 == 1 and p.f[0x4000 + c:0x4004 + c] == b"APRS", "a channel, at LOW 1")
+for t, want in (("福州中继1", "福州中继1"), ("中文中文中文", "中文中文中"), ("Köln DB0XX", "Köln DB0XX"), ("ABCDEFGHIJKL", "ABCDEFGHIJ"), ("ABCDEFGHIJ中", "ABCDEFGHIJ"), ("Ko\u0308ln", "Köln"), ("", "")):
+    m.name = t; r.set_memory(m); raw = bytes(r._memobj.channelname[899].get_raw()); check(r.get_memory(900).name == want == r.filter_name(t) and len(raw) == 16 and raw[15] == 0 and not any("character" in str(x) for x in r.validate_memory(m)), f"channel name {t!r}: {want!r}")
+m.name = "APRS"; r.set_memory(m)
 n = r.get_memory(900); check(n.freq == 144640000 and n.name.strip() == "APRS" and str(n.power) == str(D.K10_POWER_LEVELS[1]), "read back")
 got = sum(not r.get_memory(k).empty for k in range(1, 200)); print("     channels in the first 199:", got)
 sys.exit(bad > 0)

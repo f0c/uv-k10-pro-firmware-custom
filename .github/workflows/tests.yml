@@ -16,7 +16,7 @@ jobs:
       - name: Tests
         run: |
           fail=0
-          for t in vectors gps rflog tune rx misc slot; do
+          for t in vectors gps rflog tune rx misc slot lang; do
             echo "::group::$t"
             python3 tools/k10-$t-test/test.py || { fail=1; echo "::error::k10-$t-test failed"; }
             echo "::endgroup::"

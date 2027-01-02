@@ -232,6 +232,7 @@ typedef struct {
 #define APP_SHORTCUT_GPSINFO  0x07u   /* GNSS status page on the UV-K10 Pro */
 #define APP_SHORTCUT_SCAN     0x0Du   /* Freq Scan: K10 frequency counter and tone detection (this port) */
 #define APP_SHORTCUT_RFLOG    0x09u
+#define APP_SHORTCUT_INPUT    0x0Au   /* text input in another script, from the channel name editor (this port) */
 #define APP_SHORTCUT_SAT      0x0Bu   /* Sat: opened by the pass the phone sent (this port) */
 #define APP_SHORTCUT_SWRADIO  0x0Cu   /* SW Radio: opened when the phone starts the Si4732 (this port) */
 #define APP_SHORTCUT_CLOCK    0x0Fu   /* Clock: sets the time, from the menu (this port) */

@@ -2075,21 +2075,25 @@ void UI_DisplayMain(void)
                     case MDF_NAME:      // show the channel name
                     case MDF_NAME_FREQ: // show the channel name and frequency
 
-                        SETTINGS_FetchChannelName(String, displayChannel);
+                        SETTINGS_FetchChannelNameLong(String, displayChannel);
                         if (String[0] == 0)
                         {   // no channel name, show the channel number instead
                             sprintf(String, "CH-%04u", displayChannel + 1);
                         }
 
                         if (gEeprom.CHANNEL_DISPLAY_MODE == MDF_NAME) {
+#ifndef ENABLE_K10_LANG
                             String[10] = 0;
+#endif
                             UI_PrintString(String, 33, 0, line, 8);
                         }
                         else {
 #ifdef ENABLE_FEAT_F4HWN
                             if (isMainOnly() && !MO_APRS)
                             {
+#ifndef ENABLE_K10_LANG
                                 String[10] = 0;
+#endif
                                 UI_PrintString(String, 33, 0, line, 8);
                             }
                             else

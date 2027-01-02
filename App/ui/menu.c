@@ -688,10 +688,33 @@ void UI_MENU_BuildCategoryScreen(void)
     }
 }
 
+// A name of the list on the left: pos 0 the one before, 1 the current one, 2 the next. The two
+// around it are small; with a CJK language pack all are large, for 8 pixels are too few for those
+// characters, and the current one is inverted.
+static void UI_MENU_DrawListName(const char *name, uint8_t pos, uint8_t width)
+{
+#ifdef ENABLE_K10_LANG
+    if (K10_LANG_Large()) {
+        UI_PrintString(name, 1, 0, pos * 2u, 8);
+        if (pos == 1u)
+            for (uint8_t i = 0; i < width; i++) {
+                gFrameBuffer[2][i] ^= 0xFEu;
+                gFrameBuffer[3][i] ^= 0xFFu;        // to the last row: a g reaches it
+            }
+        return;
+    }
+#endif
+    (void)width;
+    if (pos == 1u)
+        UI_PrintString(name, 0, 0, 2, 8);
+    else
+        UI_PrintStringSmallNormal(name, 0, 0, pos ? 4 : 1);
+}
+
 // Rendu de l'ecran des categories (niveau 1).
 static void UI_MENU_DrawCategories(void)
 {
-    char str[16];
+    char str[K10_LANG_NAME];
     const unsigned int sep = 64;          // separateur decale a droite : noms longs (ex. "Channels")
     const unsigned int x1  = sep + 2;
     const unsigned int x2  = LCD_WIDTH - 1;
@@ -711,14 +734,14 @@ static void UI_MENU_DrawCategories(void)
     if (count > 1)
     {
         FW_ASSETS_STRCPY(str, CategoryNames, gCatOrder[prev]);
-        UI_PrintStringSmallNormal(str, 0, 0, 1);
+        UI_MENU_DrawListName(K10_LANG_Text(K10_LANG_CAT, str, str, sizeof(str)), 0, sep);
     }
     FW_ASSETS_STRCPY(str, CategoryNames, gCatOrder[cur]);
-    UI_PrintString(str, 0, 0, 2, 8);
+    UI_MENU_DrawListName(K10_LANG_Text(K10_LANG_CAT, str, str, sizeof(str)), 1, sep);
     if (count > 1)
     {
         FW_ASSETS_STRCPY(str, CategoryNames, gCatOrder[next]);
-        UI_PrintStringSmallNormal(str, 0, 0, 4);
+        UI_MENU_DrawListName(K10_LANG_Text(K10_LANG_CAT, str, str, sizeof(str)), 2, sep);
     }
 
     sprintf(str, "%02u/%02u", 1 + cur, count);
@@ -726,7 +749,12 @@ static void UI_MENU_DrawCategories(void)
 
     sprintf(str, "%02u", UI_MENU_CategoryItemCount(gCatOrder[cur]));
     UI_PrintString(str, x1, x2, 1, 8);
-    UI_PrintStringSmallNormal("items", x1, x2, 5);
+#ifdef ENABLE_K10_LANG
+    if (K10_LANG_Large())
+        UI_PrintString(K10_LANG_Text(K10_LANG_MSG, "items", str, sizeof(str)), x1, x2, 4, 8);
+    else
+#endif
+    UI_PrintMessage("items", x1, x2, 5);
 
     ST7565_BlitFullScreen();
 }
@@ -911,11 +939,11 @@ static void UI_MENU_DrawScanMixEditor(void)
     }
 }
 
-// Name of MenuList entry `index`, read into `buffer` (MENU_NAME_SIZE bytes).
+// Name of MenuList entry `index`, read into `buffer` (K10_LANG_NAME bytes).
 static const char *UI_MENU_Name(uint8_t index, char *buffer)
 {
     FW_ASSETS_STRCPY(buffer, MenuListName, index);
-    return buffer;
+    return K10_LANG_Text(K10_LANG_MENU, buffer, buffer, K10_LANG_NAME);
 }
 
 /* Format the bottom-left counter for the menus whose selection is a page,
@@ -941,6 +969,40 @@ static bool UI_MENU_FormatPageIndicator(char *buffer, int menu)
 
 /* The 10-character edit box shared by ChName and MyCall: the text on line 2,
  * a dash under each cell with a caret at the cursor, and the letter case. */
+#ifdef ENABLE_K10_LANG
+static void UI_MENU_DrawEditBox(uint8_t x1, uint8_t x2)
+{
+    char one[5] = { 0 };
+
+    UI_PrintString(edit, x1, 0, 2, 8);      /* from the left: the cells follow the widths */
+    if (!edit[edit_index])
+        return;
+
+    uint8_t x = x1 - 1;
+    for (uint8_t i = 0, n; edit[i]; i += n)
+    {
+        n = K10_LANG_Size(edit + i);
+        memcpy(one, edit + i, 4);
+        one[n] = '\0';
+        const uint8_t w = K10_LANG_Width(one, 8);
+        if (x + w > x2 + 3u)
+            break;
+        if (i != edit_index)
+        {
+            if (edit[i] != 'g' && edit[i] != 'j' && n == 1u)
+                UI_DrawLineBuffer(gFrameBuffer, x, 29, x + 6, 29, 1);
+        }
+        else
+        {
+            UI_DrawLineBuffer(gFrameBuffer, x + w / 2u - 2, 30, x + w / 2u, 30, 1);
+            UI_DrawPixelBuffer(gFrameBuffer, x + w / 2u - 1, 29, 1);
+        }
+        x += w;
+    }
+
+    UI_PrintStringSmallNormal(edit_is_uppercase ? "ABC" : "abc", 77, 0, 4);
+}
+#else
 static void UI_MENU_DrawEditBox(uint8_t x1, uint8_t x2)
 {
     UI_PrintString(edit, x1, x2, 2, 8);
@@ -965,6 +1027,7 @@ static void UI_MENU_DrawEditBox(uint8_t x1, uint8_t x2)
 
     UI_PrintStringSmallNormal(edit_is_uppercase ? "ABC" : "abc", 77, 0, 4);
 }
+#endif
 
 void UI_DisplayMenu(void)
 {
@@ -973,7 +1036,7 @@ void UI_DisplayMenu(void)
     const unsigned int menu_item_x2    = LCD_WIDTH - 1;
     unsigned int       i;
     char               String[64];  // bigger cuz we can now do multi-line in one string (use '\n' char)
-    char               menuName[MENU_NAME_SIZE];
+    char               menuName[K10_LANG_NAME];
     char               top_right_badge[16];
     uint8_t            top_right_badge_line = 1;
 
@@ -1048,17 +1111,17 @@ void UI_DisplayMenu(void)
                 if (prev_index < 0) {
                     prev_index = menu_count - 1;
                 }
-                UI_PrintStringSmallNormal(UI_MENU_Name(gMenuIndices[prev_index], menuName), 0, 0, 1);
+                UI_MENU_DrawListName(UI_MENU_Name(gMenuIndices[prev_index], menuName), 0, 48);
 
                 // current menu item - keep big n fat
-                UI_PrintString(UI_MENU_Name(gMenuIndices[menu_index], menuName), 0, 0, 2, 8);
+                UI_MENU_DrawListName(UI_MENU_Name(gMenuIndices[menu_index], menuName), 1, 48);
 
                 // trailing menu item - small text
                 int next_index = menu_index + 1;
                 if (next_index >= menu_count) {
                     next_index = 0;
                 }
-                UI_PrintStringSmallNormal(UI_MENU_Name(gMenuIndices[next_index], menuName), 0, 0, 4);
+                UI_MENU_DrawListName(UI_MENU_Name(gMenuIndices[next_index], menuName), 2, 48);
 
 
                 // draw the menu index number/count
@@ -1359,7 +1422,7 @@ void UI_DisplayMenu(void)
         {
             if(gSubMenuSelection == MR_CHANNELS_MAX)
             {
-                UI_PrintString("None", menu_item_x1, menu_item_x2, 2, 8);
+                UI_PrintString(K10_LANG_Text(K10_LANG_MSG, "None", String, sizeof(String)), menu_item_x1, menu_item_x2, 2, 8);
                 already_printed = true;
                 break;
             }
@@ -1377,7 +1440,7 @@ void UI_DisplayMenu(void)
                     UI_PrintString(String, menu_item_x1, menu_item_x2, 5, 8);
                 }
 
-                SETTINGS_FetchChannelName(String, gSubMenuSelection);
+                SETTINGS_FetchChannelNameLong(String, gSubMenuSelection);
                 UI_PrintString(String[0] ? String : "--", menu_item_x1, menu_item_x2, 2, 8);
                 already_printed = true;
                 break;
@@ -1400,7 +1463,7 @@ void UI_DisplayMenu(void)
                     edit_index = -1;
                 if (edit_index < 0)
                 {   // show the channel name
-                    SETTINGS_FetchChannelName(String, gSubMenuSelection);
+                    SETTINGS_FetchChannelNameLong(String, gSubMenuSelection);
                     char *pPrintStr = String[0] ? String : "--";
                     UI_PrintString(pPrintStr, menu_item_x1, menu_item_x2, 2, 8);
                 }
@@ -1971,6 +2034,8 @@ void UI_DisplayMenu(void)
     if (!already_printed)
     {   // we now do multi-line text in a single string
 
+        K10_LANG_Text(K10_LANG_VAL, String, String, sizeof(String));
+
         unsigned int y;
         unsigned int lines = 1;
         unsigned int len   = strlen(String);
@@ -2032,7 +2097,7 @@ void UI_DisplayMenu(void)
     }
 
     if ((m == MENU_R_CTCS || m == MENU_R_DCS) && gCssBackgroundScan)
-        UI_PrintString("SCAN", menu_item_x1, menu_item_x2, 4, 8);
+        UI_PrintString(K10_LANG_Text(K10_LANG_MSG, "SCAN", String, sizeof(String)), menu_item_x1, menu_item_x2, 4, 8);
 
 #ifdef ENABLE_DTMF_CALLING
     if (m == MENU_D_LIST && gIsDtmfContactValid) {
@@ -2096,8 +2161,8 @@ void UI_DisplayMenu(void)
 #endif
          m == MENU_DEL_CH) && gAskForConfirmation)
     {   // display confirmation
-        char *pPrintStr = (gAskForConfirmation == 1) ? "SURE?" : "WAIT!";
-        UI_PrintString(pPrintStr, menu_item_x1, menu_item_x2, 5, 8);
+        const char *pPrintStr = (gAskForConfirmation == 1) ? "SURE?" : "WAIT!";
+        UI_PrintString(K10_LANG_Text(K10_LANG_MSG, pPrintStr, String, sizeof(String)), menu_item_x1, menu_item_x2, 5, 8);
     }
 
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT

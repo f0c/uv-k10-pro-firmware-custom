@@ -86,7 +86,9 @@ static const uint8_t cdc_descriptor[] = {
     0x00
 };
 
-USB_MEM_ALIGNX uint8_t read_buffer[128];
+/* One packet, not more: the driver ends a read when it is full or a packet is short. With 128 a
+ * command of 64 or 192 bytes waited for an empty packet that not every host sends (#6). */
+USB_MEM_ALIGNX uint8_t read_buffer[64];
 // USB_MEM_ALIGNX uint8_t write_buffer[4];
 
 static cdc_acm_rx_buf_t client_rx_buf = {0};

@@ -961,7 +961,7 @@ static VFO_Info_t *FullWatchLoadPriority(uint8_t priority, uint16_t channel, con
         vfo->pRX->Frequency = 43300000;
 #endif
 
-    SETTINGS_FetchChannelName(vfo->Name, channel);
+    SETTINGS_FetchChannelNameLong(vfo->Name, channel);
     RADIO_ConfigureSquelchAndOutputPower(vfo);
     return vfo;
 }
