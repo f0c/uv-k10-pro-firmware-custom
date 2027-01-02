@@ -116,12 +116,15 @@ jobs:
         cp android/app/build/outputs/apk/release/app-release.apk "build/Android/k10bleplus-android.v$v.apk"
         rm -f /tmp/release.keystore
 
+    - uses: actions/setup-python@v5          # one that Pillow below has a ready-made package for
+      with: { python-version: '3.12' }
+
     - name: Lay out the release
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
         v=${{ steps.ver.outputs.version }}
-        python3 -m pip install --quiet --user --break-system-packages pillow==10.4.0
+        python3 -m pip install --quiet --only-binary :all: pillow==10.4.0
         python3 tools/release_languages.py --out site
         python3 tools/release_manifest.py --version "$v" \
           --fw build/K10/f4hwn.k10.bin --apps build/Apps-K10 --out site
