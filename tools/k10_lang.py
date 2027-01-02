@@ -81,7 +81,7 @@ def english():
         if i not in ("SCAN_LIST", "TRIPLE_WATCH", "QUAD_WATCH", "APP_TITLE", "APP_ERROR"): add("msg", t, "screen, " + i)
     for l in re.findall(r"gPopMsg = (.*?);", source("app/k10_aprs.c")):
         for t in re.findall(STR, l): add("msg", t, "APRS")
-    left = set(re.search(r"ALL_EXCLUDED_APPS=\((.*?)\)", text := open(os.path.join(ROOT, "compile-app.sh")).read()).group(1).split()) | {a for l in re.findall(r"HIDDEN_APPS=\((.*?)\)", text) for a in l.split()}
+    left = set(re.search(r"ALL_EXCLUDED_APPS=\((.*?)\)", text := open(os.path.join(ROOT, "compile-app.sh"), encoding="utf-8").read()).group(1).split()) | {a for l in re.findall(r"HIDDEN_APPS=\((.*?)\)", text) for a in l.split()}
     for d in sorted(os.listdir(os.path.join(ROOT, "App", "apps"))):
         b = os.path.join(ROOT, "App", "apps", d, "build.sh")
         if d in left or not os.path.exists(b): continue
