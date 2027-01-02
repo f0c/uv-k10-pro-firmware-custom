@@ -11,23 +11,30 @@ uv-k1-k5v3-firmware-custom（v8.0）移植而来，保持上游的做法：电�
 APRS 等可选功能是外置 flash 里的小程序。
 
 > [!WARNING]
-> **Version 2.0.1. Coming from 1.x: back up the whole external flash first, and install all the apps again:** they are
+> **Version 2.0.2. Coming from 1.x: back up the whole external flash first, and install all the apps again:** they are
 > stored in a new way, and those of 1.x are not started. Channels, settings and calibration stay
 > where they are. Then check your callsign in the menu `MyCall`.
 > Install it with the [web flasher](https://f0c.github.io/uv-k10-pro-flasher/): [steps, and going back to 1.x](#flash-it--刷机).
-> What is new, and what has not been tried on a radio yet: [2.0.1](release-notes/v2.0.1.md), [2.0.0](release-notes/v2.0.0.md).
+> What is new, and what has not been tried on a radio yet: [2.0.2](release-notes/v2.0.2.md), [2.0.1](release-notes/v2.0.1.md), [2.0.0](release-notes/v2.0.0.md).
 >
-> **Coming from 2.0.0:** flash the firmware, then install **Sat** and **SSTV** again; the other apps are unchanged.
+> **Coming from 2.0.1:** flash the firmware, then install **NAV** again. From 2.0.0, install **Sat** and **SSTV** again too. The other apps are unchanged.
 >
 > Keep the stock firmware at hand. Use it at your own risk.
 >
-> **2.0.1 版。从 1.x 升级：请先备份整片外置 Flash，装完后所有小程序要重装一遍**：小程序换了存放方式，1.x 的不会启动。
+> **2.0.2 版。从 1.x 升级：请先备份整片外置 Flash，装完后所有小程序要重装一遍**：小程序换了存放方式，1.x 的不会启动。
 > 信道、设置和校准都保留在原处。装完请在菜单 `MyCall` 里核对呼号。
-> 用[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)安装，[步骤和退回 1.x 的方法](#flash-it--刷机)；新内容和还没上机试过的部分见更新说明 [2.0.1](release-notes/v2.0.1.md)、[2.0.0](release-notes/v2.0.0.md)。
+> 用[刷机网页](https://f0c.github.io/uv-k10-pro-flasher/)安装，[步骤和退回 1.x 的方法](#flash-it--刷机)；新内容和还没上机试过的部分见更新说明 [2.0.2](release-notes/v2.0.2.md)、[2.0.1](release-notes/v2.0.1.md)、[2.0.0](release-notes/v2.0.0.md)。
 >
-> **从 2.0.0 升级：** 刷好固件后，重新安装 **Sat** 和 **SSTV**，其余小程序没有变。
+> **从 2.0.1 升级：** 刷好固件后，重新安装 **NAV**。从 2.0.0 升级还要重新安装 **Sat** 和 **SSTV**。其余小程序没有变。
 >
 > 请保留原厂固件。风险自负。
+
+## Other languages / 多语言
+
+The menus are in English. From 2.0.2 a language pack can translate them, and channel names may be written in other scripts.
+There is no pack to install yet: **translators are welcome**, see [LANGUAGE-PACKS.md](LANGUAGE-PACKS.md).
+
+菜单是英文的。从 2.0.2 起可以装语言包翻译菜单，信道名也能用其他文字。**现在还没有可以安装的语言包，欢迎参与翻译**，见 [LANGUAGE-PACKS.md](LANGUAGE-PACKS.md)。
 
 ## User Manual / 使用说明 (2.0)
 
