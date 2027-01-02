@@ -1,0 +1,6 @@
+language: zh-Hans
+version: 1
+translators: AI-assisted draft
+reviewed by: not reviewed
+font: to be selected
+font licence: to be documented

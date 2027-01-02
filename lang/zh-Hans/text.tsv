@@ -1,0 +1,280 @@
+# class	English	translation	note
+# \n is a line break. An empty translation: the radio shows the English.
+menu	Step	步进	menu name
+menu	Power	功率	menu name
+menu	RxDCS	收DCS	menu name
+menu	RxCTCS	收亚音	menu name
+menu	TxDCS	发DCS	menu name
+menu	TxCTCS	发亚音	menu name
+menu	TxODir	发偏向	menu name
+menu	TxOffs	发偏移	menu name
+menu	W/N	宽窄	menu name
+menu	BusyCL	忙锁	menu name
+menu	Compnd	倒频	menu name
+menu	Mode	模式	menu name
+menu	TXLock	发射锁	menu name
+menu	ChList	信道表	menu name
+menu	ChSave	存信道	menu name
+menu	ChDele	删信道	menu name
+menu	ChName	信道名	menu name
+menu	ScList	扫描表	menu name
+menu	ScPri	扫描优先	menu name
+menu	PriCh1	优先1	menu name
+menu	PriCh2	优先2	menu name
+menu	ScnRev	扫描恢复	menu name
+menu	F1Shrt	F1短按	menu name
+menu	F1Long	F1长按	menu name
+menu	F2Shrt	F2短按	menu name
+menu	F2Long	F2长按	menu name
+menu	F3Shrt	F3短按	menu name
+menu	F3Long	F3长按	menu name
+menu	M Long	菜单长按	menu name
+menu	KeyLck	键盘锁	menu name
+menu	TxTOut	发射限时	menu name
+menu	BatSav	省电	menu name
+menu	Mic	麦克风	menu name
+menu	MicBar	麦克风条	menu name
+menu	ChDisp	信道显示	menu name
+menu	POnMsg	开机画面	menu name
+menu	BLTime	背光时间	menu name
+menu	BLTxRx	背光触发	menu name
+menu	Beep	按键音	menu name
+menu	Roger	结束提示	menu name
+menu	STE	静噪尾音	menu name
+menu	RP STE	中继尾音	menu name
+menu	1 Call	单键呼叫	menu name
+menu	UPCode	上行码	menu name
+menu	DWCode	下行码	menu name
+menu	PTT ID	PTT识别	menu name
+menu	D ST	码时长	menu name
+menu	D Prel	码前导	menu name
+menu	D Live	码实时	menu name
+menu	VOX	声控发射	menu name
+menu	SysInf	系统信息	menu name
+menu	RxMode	接收模式	menu name
+menu	Sql	静噪	menu name
+menu	SetPTT	PTT模式	menu name
+menu	SetTOT	限时模式	menu name
+menu	SetEOT	结束提示	menu name
+menu	SetCtr	控制方式	menu name
+menu	SetInv	反相	menu name
+menu	SetLck	锁定方式	menu name
+menu	SetMet	电平显示	menu name
+menu	SetGUI	界面设置	menu name
+menu	SetTmr	计时设置	menu name
+menu	GNSS	GNSS	menu name
+menu	BLE	蓝牙	menu name
+menu	Clock	时钟	menu name
+menu	TimeZn	时区	menu name
+menu	SetOff	偏移设置	menu name
+menu	SetNFM	窄带FM	menu name
+menu	SetCfg	配置	menu name
+menu	MyCall	本机呼号	menu name
+menu	AprsAk	APRS确	menu name
+menu	AprsBn	APRS信	menu name
+menu	AprsPh	APRS路	menu name
+menu	RfLog	射频日志	menu name
+menu	F Lock	频率锁定	menu name
+menu	Reset	重置	menu name
+cat	GNSS/BLE	卫星/蓝牙	category
+cat	Channels	信道	category
+cat	Scan	扫描	category
+cat	Keys	按键	category
+cat	Power	功率	category
+cat	Display	显示	category
+cat	Timers	计时	category
+cat	Audio	音频	category
+cat	Radio	无线电	category
+cat	DTMF	DTMF	category
+cat	Service	服务	category
+cat	All	全部	category
+val	LOW	低	value, TXP
+val	MID	中	value, TXP
+val	HIGH	高	value, TXP
+val	OFF	关	value, SFT_D
+val	WIDE	宽	value, W_N
+val	NARROW	窄	value, W_N
+val	ON	开	value, OFF_ON
+val	MAIN\nONLY	仅主接收	value, RXMode
+val	DUAL RX\nRESPOND	双接收\n应答	value, RXMode
+val	CROSS\nBAND	跨段\n转发	value, RXMode
+val	MAIN TX\nDUAL RX	主发射\n双接收	value, RXMode
+val	FREQ	频率	value, MDF
+val	CHANNEL\nNUMBER	信道\n编号	value, MDF
+val	NAME	名称	value, MDF
+val	NAME\n+\nFREQ	名称\n+\n频率	value, MDF
+val	UP CODE	上行码	value, PTT_ID
+val	DOWN CODE	下行码	value, PTT_ID
+val	UP+DOWN\nCODE	上下行\n码	value, PTT_ID
+val	APOLLO\nQUINDAR	阿波罗\n提示音	value, PTT_ID
+val	ALL	全部	value, PONMSG
+val	SOUND	声音	value, PONMSG
+val	MESSAGE	消息	value, PONMSG
+val	VOLTAGE	电压	value, PONMSG
+val	NONE	无	value, PONMSG
+val	ROGER	结束提示音	value, ROGER
+val	MDC	MDC	value, ROGER
+val	VFO	VFO	value, RESET
+val	DEFAULT\n144-148\n430-440	默认\n144-148\n430-440	value, F_LOCK
+val	FCC HAM\n144-148\n420-450	美国业余\n144-148\n420-450	value, F_LOCK
+val	CA HAM\n144-148\n430-450	加拿大业余\n144-148\n430-450	value, F_LOCK
+val	CE HAM\n144-146\n430-440	欧洲业余\n144-146\n430-440	value, F_LOCK
+val	GB HAM\n144-148\n430-440	英国业余\n144-148\n430-440	value, F_LOCK
+val	DISABLE\nALL	全部\n禁用	value, F_LOCK
+val	UNLOCK\nALL	全部\n解锁	value, F_LOCK
+val	TX	发射	value, RX_TX
+val	RX	接收	value, RX_TX
+val	TX/RX	收发	value, RX_TX
+val	CLASSIC	经典	value, SET_PTT
+val	ONEPUSH	按住发射	value, SET_PTT
+val	VISUAL	图形	value, SET_TOT
+val	KEYS	按键	value, SET_LCK
+val	KEYS\nACTIONS	按键\n操作	value, SET_LCK
+val	KEYS\nPTT	按键\nPTT	value, SET_LCK
+val	KEYS\nACTIONS\nPTT	按键\n操作\nPTT	value, SET_LCK
+val	TINY	微型	value, SET_MET
+val	NARROWER	更窄	value, SET_NFM
+val	KEY_MENU	菜单键	value, SET_KEY
+val	KEY_UP	上键	value, SET_KEY
+val	KEY_DOWN	下键	value, SET_KEY
+val	KEY_EXIT	退出键	value, SET_KEY
+val	KEY_STAR	星号键	value, SET_KEY
+val	SPECTRUM	频谱	value, side keys
+val	GNSS	GNSS	value, side keys
+val	BLE	蓝牙	value, side keys
+val	APRS	APRS	value, side keys
+val	APRS LOG	APRS日志	value, side keys
+val	APPS	应用	value, side keys
+val	FLASH\nLIGHT	手电筒	value, side keys
+val	POWER	功率	value, side keys
+val	MONITOR	监听	value, side keys
+val	SCAN	扫描	value, side keys
+val	VOX	声控	value, side keys
+val	FM RADIO	FM收音机	value, side keys
+val	1750Hz	1750Hz	value, side keys
+val	LOCK\nKEYPAD	锁定\n键盘	value, side keys
+val	VFO A\nVFO B	VFO A\nVFO B	value, side keys
+val	VFO\nMEM	VFO\n信道	value, side keys
+val	MODE	模式	value, side keys
+val	RX MODE	接收模式	value, side keys
+val	MAIN ONLY	仅主接收	value, side keys
+val	PTT	PTT	value, side keys
+val	WIDE\nNARROW	宽\n窄	value, side keys
+val	MUTE	静音	value, side keys
+val	RxA	接收A	value, side keys
+val	RF LOG	射频日志	value, side keys
+val	BEAM	波束	value, side keys
+val	POWER\nHIGH	高\n功率	value, side keys
+val	REMOVE\nOFFSET	清除\n频差	value, side keys
+val	FOX HUNT	猎狐	value, side keys
+val	BEACON	信标	value, side keys
+val	TONE CALL	音调呼叫	value, side keys
+val	STOP	停止	value
+val	MIX	混合	value
+val	READ\nMANUAL	阅读\n手册	value
+val	CFG M	配置M	value
+val	NOT SET	未设置	value
+val	Inside\nF Lock\nPlan	频率锁定\n范围内	value
+msg	SURE?	确定？	menu
+msg	WAIT!	请稍候！	menu
+msg	items	项目	screen
+msg	None	无	screen
+msg	SCAN	扫描	screen
+msg	Press EXIT	按退出键	screen
+msg	CFG ERROR	配置错误	screen
+msg	DO NOT POWER OFF	请勿关机	screen
+msg	INSTALL APP	安装应用	screen
+msg	OK	确定	firmware slots, error
+msg	empty	空	firmware slots, error
+msg	new header	新标头	firmware slots, error
+msg	incomplete	不完整	firmware slots, error
+msg	bad size	大小错误	firmware slots, error
+msg	CRC ERROR	CRC错误	firmware slots, error
+msg	SPI ERROR	SPI错误	firmware slots, error
+msg	bad index	索引错误	firmware slots, error
+msg	auth	认证	firmware slots, error
+msg	RAM LOAD ERROR	RAM加载错误	firmware slots, error
+msg	error	错误	firmware slots, error
+msg	Writing / Verify	正在写入/校验	firmware slots
+msg	Restore Main	恢复主固件	firmware slots
+msg	Restore Main?	恢复主固件？	firmware slots
+msg	MENU	菜单	status bar
+msg	BUSY	信道忙	screen, VFO_BUSY
+msg	BAT LOW	电量低	screen, VFO_BAT_LOW
+msg	TX DISABLE	禁止发射	screen, VFO_TX_DISABLE
+msg	TIMEOUT	超时	screen, VFO_TIMEOUT
+msg	VOLT HIGH	电压过高	screen, VFO_VOLT_HIGH
+msg	LOW BATTERY	电量不足	screen, LOW_BATTERY
+msg	UNLOCK KEYBOARD	解锁键盘	screen, UNLOCK_KEYBOARD
+msg	Press any key	按任意键	screen, PRESS_ANY_KEY
+msg	NO APPS	无应用	screen, NO_APPS
+msg	BAD SLOT	存储槽错误	screen, BAD_SLOT
+msg	NO APP	无应用	screen, NO_APP
+msg	UPDATE APP	更新应用	screen, UPDATE_APP
+msg	UPDATE FIRMWARE	更新固件	screen, UPDATE_FIRMWARE
+msg	REINSTALL APP	重新安装应用	screen, REINSTALL_APP
+msg	AUTH	认证	screen, AUTH
+msg	NOT SUPPORTED	不支持	screen, NOT_SUPPORTED
+msg	ERROR	错误	screen, ERROR
+msg	STOP THE SCAN	请停止扫描	APRS
+msg	INSTALL APP APRS	请安装APRS应用	APRS
+msg	SET MyCall (MENU)	请在菜单设置呼号	APRS
+msg	NO TX HERE	此处禁止发射	APRS
+msg	BEACON SENT	信标已发送	APRS
+msg	NOT SENT	未发送	APRS
+name	ACARS RX	ACARS接收	list of apps
+name	AF Scope	音频示波	list of apps
+name	AF Spectro	音频频谱	list of apps
+name	AIS RX	AIS接收	list of apps
+name	APRS	APRS	list of apps
+name	APRS Log	APRS日志	list of apps
+name	DSC RX	DSC接收	list of apps
+name	ATIS RX	ATIS接收	list of apps
+name	Bad Apple	坏苹果	list of apps
+name	Beacon	信标	list of apps
+name	Beam	波束	list of apps
+name	Breakout	打砖块	list of apps
+name	ChannelBook	信道簿	list of apps
+name	Clock	时钟	list of apps
+name	Cube3D	3D方块	list of apps
+name	CW Decode	CW解码	list of apps
+name	CW Keyer	CW键控	list of apps
+name	CW Mem	CW记忆	list of apps
+name	CW Mem Edit	CW编辑	list of apps
+name	CW QSO Auto	CW通联	list of apps
+name	CW Trainer	CW训练	list of apps
+name	CW USB	CW USB	list of apps
+name	FlashMap	闪存图	list of apps
+name	BroadcastFM	调频广播	list of apps
+name	FoxHunt	猎狐	list of apps
+name	Freq Scan	频率扫描	list of apps
+name	GeoNav	地理导航	list of apps
+name	GNSS	GNSS	list of apps
+name	Hell Maze	迷宫	list of apps
+name	KISS TNC	KISS TNC	list of apps
+name	Minesweeper	扫雷	list of apps
+name	NAV	导航	list of apps
+name	Plasma	等离子	list of apps
+name	PMR446	PMR446	list of apps
+name	POCSAG RX	POCSAG接收	list of apps
+name	QR Map	二维码地图	list of apps
+name	RapidRoll	快速滚动	list of apps
+name	Resistor	电阻色环	list of apps
+name	RF Log	射频日志	list of apps
+name	Sat	卫星	list of apps
+name	Sig Finder	信号搜索	list of apps
+name	SW Radio	短波收音	list of apps
+name	Snake	贪吃蛇	list of apps
+name	Sokoban	推箱子	list of apps
+name	Sonde	探空仪	list of apps
+name	Sonde M10	M10探空仪	list of apps
+name	Sonde M20	M20探空仪	list of apps
+name	Sonde MRZ	MRZ探空仪	list of apps
+name	Sonde RS41	RS41探空仪	list of apps
+name	SpaceImpact	太空冲击	list of apps
+name	Spectrum	频谱	list of apps
+name	Spectrum3D	3D频谱	list of apps
+name	SSTV	慢扫描电视	list of apps
+name	SystemInfo	系统信息	list of apps
+name	Tetris	俄罗斯方块	list of apps
+name	ToneCall	音调呼叫	list of apps
